@@ -1,13 +1,41 @@
 @import "tailwindcss";
 
 @theme {
-  --color-water-50: #eff8ff;
-  --color-water-100: #dbeefe;
-  --color-water-500: #1d7fd8;
-  --color-water-600: #1566b5;
-  --color-water-700: #144f8a;
-  --color-ink: #0f1b2d;
+  /* Brand palette: #A0E0EF light aqua, #60C1E5 sky, #005A9C blue, #1B365D navy */
+  --color-water-50: #f1fafd;
+  --color-water-100: #dcf3f9;
+  --color-water-200: #A0E0EF;
+  --color-water-400: #60C1E5;
+  --color-water-500: #60C1E5;
+  --color-water-600: #005A9C;
+  --color-water-700: #004a80;
+  --color-navy: #1B365D;
+  --color-navy-700: #005A9C;
+  --color-ink: #1B365D;
   --font-sans: "Inter", "Segoe UI", system-ui, sans-serif;
+
+  --animate-fade-up: fade-up 0.45s cubic-bezier(0.2, 0.7, 0.2, 1) both;
+  --animate-spin-slow: spin 1.6s linear infinite;
+  --animate-wave: wave 3.2s linear infinite;
+  --animate-flow: flow 0.9s linear infinite;
+  --animate-glow: glow 2s ease-in-out infinite;
+
+  @keyframes fade-up {
+    from { opacity: 0; transform: translateY(10px); }
+    to { opacity: 1; transform: none; }
+  }
+  @keyframes wave {
+    from { transform: translateX(0); }
+    to { transform: translateX(-50%); }
+  }
+  @keyframes flow {
+    from { background-position: 0 0; }
+    to { background-position: 28px 0; }
+  }
+  @keyframes glow {
+    0%, 100% { box-shadow: 0 0 0 0 rgb(16 185 129 / 0.35); }
+    50% { box-shadow: 0 0 0 8px rgb(16 185 129 / 0); }
+  }
 }
 
 html, body, #root {
@@ -15,5 +43,53 @@ html, body, #root {
 }
 
 body {
-  @apply bg-slate-50 text-ink antialiased;
+  @apply text-ink antialiased;
+  background: #ffffff;
 }
+
+/* Moving stripes for a pipe that carries flow. */
+.pipe-flow {
+  background-image: repeating-linear-gradient(90deg, rgb(255 255 255 / 0.55) 0 8px, transparent 8px 14px);
+  background-size: 28px 100%;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.001ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.001ms !important;
+  }
+}
+
+/* Scrollbars: Mirrant-style always-visible track in the sidebar, soft one for the page. */
+.side-scroll {
+  scrollbar-width: thin;
+  scrollbar-color: rgb(255 255 255 / 0.45) rgb(255 255 255 / 0.08);
+}
+.side-scroll::-webkit-scrollbar { width: 8px; }
+.side-scroll::-webkit-scrollbar-button { display: none; height: 0; }
+.side-scroll::-webkit-scrollbar-track { background: rgb(255 255 255 / 0.08); border-radius: 999px; margin: 6px 0; }
+.side-scroll::-webkit-scrollbar-thumb { background: rgb(255 255 255 / 0.45); border-radius: 999px; border: 0; }
+.side-scroll::-webkit-scrollbar-thumb:hover { background: #60C1E5; }
+
+html {
+  scrollbar-width: thin;
+  scrollbar-color: #60C1E5 #f1f5f9;
+}
+::-webkit-scrollbar { width: 10px; height: 10px; }
+::-webkit-scrollbar-button { display: none; height: 0; }
+::-webkit-scrollbar-track { background: #f1f5f9; }
+::-webkit-scrollbar-thumb { background: #60C1E5; border-radius: 999px; border: 2px solid #f1f5f9; }
+::-webkit-scrollbar-thumb:hover { background: #005A9C; }
+
+/* Process schematics (WTP / IPS): moving water in SVG pipes, spinning impellers, tank waves. */
+@keyframes pipe-dash { to { stroke-dashoffset: -28; } }
+@keyframes impeller { to { transform: rotate(360deg); } }
+@keyframes svg-wave { from { transform: translateX(0); } to { transform: translateX(-60px); } }
+@keyframes bubble { 0% { transform: translateY(0); opacity: 0; } 20% { opacity: 0.9; } 100% { transform: translateY(-38px); opacity: 0; } }
+@keyframes sweep { to { transform: rotate(360deg); } }
+.pipe-water { stroke-dasharray: 10 18; animation: pipe-dash 0.8s linear infinite; }
+.impeller { transform-box: fill-box; transform-origin: center; animation: impeller 0.9s linear infinite; }
+.svg-wave { animation: svg-wave 2.6s linear infinite; }
+.bubble { animation: bubble 2.4s ease-in infinite; }
+.sweep { transform-box: fill-box; transform-origin: center; animation: sweep 6s linear infinite; }

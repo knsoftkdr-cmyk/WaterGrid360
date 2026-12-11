@@ -22,11 +22,11 @@ def test_every_device_profile_expands_to_unique_tags():
 
 
 def test_pump_house_profile_matches_mirrant_tabs():
-    # Pedda Vaduguru: 2 pressure transmitters, 2 flowmeters, 4 pumps, 4 energy meters, D48
-    dev = {"profile": "pump_house", "pt": 2, "fm": 2, "pumps": 4, "em": 4, "digital": ["D48"]}
+    # Pedda Vaduguru: 2 pressure transmitters, 2 flowmeters, 4 pumps, 4 energy meters, D45-D48
+    dev = {"profile": "pump_house", "pt": 2, "fm": 2, "pumps": 4, "em": 4, "digital": ["D45", "D46", "D47", "D48"]}
     codes = {t.code for t in expand_profile(dev)}
     assert {"SUMP_LEVEL", "PT1", "PT2", "FM2_FLOW_RATE", "P4_STATUS", "EM4_MONTHLY_KWH", "D48"} <= codes
-    assert len(codes) == 1 + 2 + 2 * 3 + 4 * 3 + 4 * 3 + 1
+    assert len(codes) == 1 + 2 + 2 * 3 + 4 * 3 + 4 * 3 + 4
 
 
 def test_chlorine_range_flags_the_observed_328_mg_per_l():

@@ -66,7 +66,10 @@ def expand_profile(device: dict) -> list[TagSpec]:
     if profile == "level":
         return [_level("LEVEL", "Level", device.get("range_max", 10))]
     if profile == "flowmeter":
-        return _flowmeter("", "")
+        return _flowmeter("", "") + [
+            TagSpec("HOURLY_VOLUME", "Hourly volume", "volume", "m3", "hourly_total", 0, None),
+            TagSpec("DAILY_VOLUME", "Daily volume", "volume", "m3", "daily_total", 0, None),
+        ]
     if profile == "analyser_clear":
         return [
             TagSpec("PH", "pH", "ph", "pH", "instant", 0, 14),
@@ -90,6 +93,12 @@ def expand_profile(device: dict) -> list[TagSpec]:
             tags += _pump(n)
         for k in range(1, device["em"] + 1):
             tags += _energy(k)
+        if device.get("station_energy"):
+            tags += [
+                TagSpec("STATION_TOTAL_KWH", "Station energy total", "energy", "kWh", "counter", 0, None),
+                TagSpec("STATION_DAILY_KWH", "Station energy today", "energy", "kWh", "daily_counter", 0, None),
+                TagSpec("STATION_MONTHLY_KWH", "Station energy this month", "energy", "kWh", "monthly_counter", 0, None),
+            ]
         tags += [TagSpec(d, f"Digital input {d}", "digital", None, "digital") for d in device.get("digital", [])]
         return tags
     if profile == "wtp":

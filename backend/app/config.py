@@ -15,6 +15,9 @@ class Settings(BaseSettings):
     app_env: str = "local"
     cors_origins: str = "http://localhost:5173"
     mirrant_export_dir: str = "../mirrant_exports"
+    # "export": the imported Mirrant export files are the dataset, so "now" is the last reading in them.
+    # "live": an IOsense API feed keeps the data current, so "now" is the wall clock.
+    data_mode: str = "export"
 
     @property
     def cors_origin_list(self) -> list[str]:

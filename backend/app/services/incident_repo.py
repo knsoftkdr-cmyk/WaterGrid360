@@ -1,0 +1,173 @@
+"""Storage for incidents, their timeline and evidence. Every change also goes to wg.audit_log."""
+
+from psycopg.types.json import Jsonb
+
+from .incident_flow import SEVERITY_FROM_QUALITY, WorkflowError, plan
+
+SELECT = """
+    select i.id, i.ref, i.title, i.description, i.category, i.severity, i.status,
+           i.reported_by, i.assigned_to, i.due_at, i.resolution, i.resolved_by, i.approved_by,
+           i.created_at, i.updated_at, i.closed_at, i.quality_issue_id,
+           s.code as site_code, s.name as site_name, d.code as device_code, d.name as device_name,
+           (select count(*) from wg.incident_evidence e where e.incident_id = i.id) as evidence_count
+    from wg.incident i
+    left join wg.site s on s.id = i.site_id
+    left join wg.device d on d.id = i.device_id
+"""
+ORDER = (" order by case i.status when 'closed' then 1 else 0 end,"
+         " case i.severity when 'critical' then 0 when 'high' then 1 when 'medium' then 2 else 3 end,"
+         " i.updated_at desc")
+
+
+class IncidentRepo:
+    def __init__(self, conn):
+        self.conn = conn
+
+    def _audit(self, actor: str, action: str, incident_id, detail: dict) -> None:
+        self.conn.execute(
+            "insert into wg.audit_log(actor, action, entity, entity_id, detail) values (%s, %s, 'incident', %s, %s)",
+            (actor, action, str(incident_id), Jsonb(detail)),
+        )
+
+    def _event(self, incident_id, actor, action, from_status, to_status, note) -> None:
+        self.conn.execute(
+            "insert into wg.incident_event(incident_id, actor, action, from_status, to_status, note) "
+            "values (%s, %s, %s, %s, %s, %s)",
+            (incident_id, actor, action, from_status, to_status, note),
+        )
+
+    def summary(self) -> dict:
+        rows = self.conn.execute("select status, severity, count(*) n from wg.incident group by 1, 2").fetchall()
+        return {"rows": rows}
+
+    def list(self, status: str | None = None, site: str | None = None, assigned_to: str | None = None) -> list[dict]:
+        where, args = [], []
+        if status == "active":
+            where.append("i.status <> 'closed'")
+        elif status:
+            where.append("i.status = %s")
+            args.append(status)
+        if site:
+            where.append("s.code = %s")
+            args.append(site)
+        if assigned_to:
+            where.append("lower(i.assigned_to) = lower(%s)")
+            args.append(assigned_to)
+        sql = SELECT + (" where " + " and ".join(where) if where else "") + ORDER
+        return self.conn.execute(sql, args).fetchall()
+
+    def get(self, incident_id: str) -> dict | None:
+        row = self.conn.execute(SELECT + " where i.id::text = %s or i.ref = %s", (incident_id, incident_id)).fetchone()
+        if row is None:
+            return None
+        row["events"] = self.conn.execute(
+            "select at, actor, action, from_status, to_status, note from wg.incident_event "
+            "where incident_id = %s order by at, id", (row["id"],)
+        ).fetchall()
+        row["evidence"] = self.conn.execute(
+            "select id, at, actor, kind, description, url from wg.incident_evidence where incident_id = %s order by at, id",
+            (row["id"],),
+        ).fetchall()
+        return row
+
+    def create(self, *, title: str, severity: str, category: str, actor: str, description: str | None = None,
+               site_code: str | None = None, device_code: str | None = None, quality_issue_id: str | None = None,
+               assigned_to: str | None = None, due_at=None) -> dict:
+        with self.conn.transaction():
+            site_id = device_id = None
+            if quality_issue_id:
+                q = self.conn.execute(
+                    "select i.id, i.severity, r.name rule_name, t.name tag_name, coalesce(t.device_id, i.device_id) device_id,"
+                    " d.site_id, s.name site_name, d.code device_code, s.code site_code "
+                    "from wg.quality_issue i join wg.quality_rule r on r.code = i.rule_code "
+                    "left join wg.tag t on t.id = i.tag_id "
+                    "left join wg.device d on d.id = coalesce(t.device_id, i.device_id) "
+                    "left join wg.site s on s.id = d.site_id where i.id::text = %s", (quality_issue_id,)
+                ).fetchone()
+                if q is None:
+                    raise LookupError("Data quality issue not found")
+                taken = self.conn.execute(
+                    "select ref from wg.incident where quality_issue_id = %s and status <> 'closed'", (q["id"],)
+                ).fetchone()
+                if taken:
+                    raise WorkflowError(f"This issue already has an open incident ({taken['ref']})")
+                site_id, device_id = q["site_id"], q["device_id"]
+            if device_code:
+                d = self.conn.execute("select id, site_id from wg.device where code = %s", (device_code,)).fetchone()
+                if d is None:
+                    raise LookupError(f"Unknown device {device_code}")
+                device_id, site_id = d["id"], d["site_id"]
+            if site_code and not site_id:
+                s = self.conn.execute("select id from wg.site where code = %s", (site_code,)).fetchone()
+                if s is None:
+                    raise LookupError(f"Unknown site {site_code}")
+                site_id = s["id"]
+            status = "assigned" if assigned_to else "open"
+            row = self.conn.execute(
+                "insert into wg.incident(title, description, category, severity, status, site_id, device_id,"
+                " quality_issue_id, reported_by, assigned_to, due_at) "
+                "values (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s) returning id, ref",
+                (title, description, category, severity, status, site_id, device_id, quality_issue_id,
+                 actor, assigned_to, due_at),
+            ).fetchone()
+            self._event(row["id"], actor, "create", None, "open", description)
+            if assigned_to:
+                self._event(row["id"], actor, f"assign → {assigned_to}", "open", "assigned", None)
+            if quality_issue_id:
+                self.conn.execute(
+                    "update wg.quality_issue set status = case when status = 'open' then 'acknowledged' else status end,"
+                    " updated_at = now() where id = %s", (quality_issue_id,))
+                self.conn.execute(
+                    "insert into wg.quality_issue_event(issue_id, actor, action, note) values (%s, %s, %s, %s)",
+                    (quality_issue_id, actor, f"incident {row['ref']} opened", None))
+            self._audit(actor, "create", row["id"], {"ref": row["ref"], "title": title, "severity": severity})
+        return self.get(str(row["id"]))
+
+    def act(self, incident_id: str, action: str, actor: str, *, note: str | None = None,
+            assigned_to: str | None = None, resolution: str | None = None) -> dict | None:
+        with self.conn.transaction():
+            cur = self.conn.execute(
+                "select i.id, i.ref, i.status, i.resolved_by, i.quality_issue_id,"
+                " (select count(*) from wg.incident_evidence e where e.incident_id = i.id) evidence_count "
+                "from wg.incident i where i.id::text = %s or i.ref = %s for update", (incident_id, incident_id)
+            ).fetchone()
+            if cur is None:
+                return None
+            step = plan(action, cur["status"], actor, assigned_to=assigned_to, note=note, resolution=resolution,
+                        evidence_count=cur["evidence_count"], resolved_by=cur["resolved_by"])
+            sets = dict(step.sets, status=step.to_status)
+            cols = ", ".join(f"{k} = %s" for k in sets)
+            closed = "" if step.to_status == cur["status"] else (
+                ", closed_at = now()" if step.to_status == "closed" else ", closed_at = null")
+            self.conn.execute(f"update wg.incident set {cols}, updated_at = now(){closed} where id = %s",
+                              [*sets.values(), cur["id"]])
+            label = f"assign → {assigned_to}" if action == "assign" else action
+            self._event(cur["id"], actor, label, cur["status"], step.to_status, resolution if action == "submit" else note)
+            if action == "approve" and cur["quality_issue_id"]:
+                self.conn.execute("update wg.quality_issue set status = 'resolved', updated_at = now() where id = %s",
+                                  (cur["quality_issue_id"],))
+                self.conn.execute(
+                    "insert into wg.quality_issue_event(issue_id, actor, action, note) values (%s, %s, %s, %s)",
+                    (cur["quality_issue_id"], actor, f"resolved via {cur['ref']}", None))
+            self._audit(actor, action, cur["id"], {"ref": cur["ref"], "from": cur["status"], "to": step.to_status,
+                                                    "note": note, "assigned_to": assigned_to})
+        return self.get(str(cur["id"]))
+
+    def add_evidence(self, incident_id: str, actor: str, kind: str, description: str, url: str | None) -> dict | None:
+        with self.conn.transaction():
+            cur = self.conn.execute(
+                "select id, ref, status from wg.incident where id::text = %s or ref = %s for update",
+                (incident_id, incident_id)).fetchone()
+            if cur is None:
+                return None
+            if cur["status"] in ("closed", "pending_approval"):
+                raise WorkflowError("Evidence can only be added while the incident is being worked on")
+            self.conn.execute(
+                "insert into wg.incident_evidence(incident_id, actor, kind, description, url) values (%s, %s, %s, %s, %s)",
+                (cur["id"], actor, kind, description, url))
+            self._event(cur["id"], actor, f"evidence ({kind})", cur["status"], cur["status"], description)
+            self._audit(actor, "evidence", cur["id"], {"ref": cur["ref"], "kind": kind})
+        return self.get(str(cur["id"]))
+
+
+__all__ = ["IncidentRepo", "SEVERITY_FROM_QUALITY", "WorkflowError"]

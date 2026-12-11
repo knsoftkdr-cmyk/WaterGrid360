@@ -1,0 +1,187 @@
+// Interactive trend explorer: up to four tags on one time axis, hover tooltip, brush zoom,
+// one Y axis per unit, click-to-hide legend and per-series statistics.
+import { Download, X } from 'lucide-react'
+import { useMemo, useState } from 'react'
+import { Brush, CartesianGrid, Line, LineChart, ReferenceLine, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts'
+import { api, download, qa, type Series, type TagRow } from '../api'
+import { fmtNum, formatIST, useLoad } from '../hooks'
+import { RANGES } from './TrendChart'
+import { Loading, Notice } from './ui'
+
+export const SERIES_COLORS = ['#005A9C', '#f59e0b', '#10b981', '#e11d48']
+export const MAX_SERIES = 4
+
+type Row = { t: number } & Record<string, number | null>
+
+function merge(list: Series[]): Row[] {
+  // Change-only storage: a value holds until the next change, so forward-fill on the union of timestamps.
+  const pts = list.map((s) => s.points.filter((p) => p.v !== null).map((p) => [new Date(p.t).getTime(), p.v as number] as const))
+  const times = [...new Set(pts.flatMap((p) => p.map(([t]) => t)))].sort((a, b) => a - b)
+  const end = list.length ? new Date(list[0].end).getTime() : 0
+  if (times.length && end > times[times.length - 1]) times.push(end)
+  const idx = pts.map(() => 0)
+  const cur: (number | null)[] = pts.map(() => null)
+  return times.map((t) => {
+    const row: Row = { t }
+    pts.forEach((p, i) => {
+      while (idx[i] < p.length && p[idx[i]][0] <= t) cur[i] = p[idx[i]++][1]
+      const last = list[i].tag.last_ts ? new Date(list[i].tag.last_ts!).getTime() : Infinity
+      row[list[i].tag.code] = t <= last ? cur[i] : null
+    })
+    return row
+  })
+}
+
+const tick = (hours: number) => (ms: number) =>
+  new Date(ms).toLocaleString('en-IN', {
+    timeZone: 'Asia/Kolkata',
+    ...(hours <= 24 ? { hour: '2-digit', minute: '2-digit' } : { day: '2-digit', month: 'short' }),
+  })
+
+export function MultiTrend({ deviceCode, tags, selected, onRemove, height = 340 }: {
+  deviceCode: string
+  tags: TagRow[]
+  selected: string[]
+  onRemove?: (code: string) => void
+  height?: number
+}) {
+  const [hours, setHours] = useState(24)
+  const [hidden, setHidden] = useState<Set<string>>(new Set())
+  const key = `${deviceCode}|${selected.join(',')}|${hours}`
+  const res = useLoad(() => Promise.all(selected.map((c) => api.series(deviceCode, c, hours))), key)
+  const list = res.data ?? []
+  const data = useMemo(() => merge(list), [list])
+
+  const units = [...new Set(list.map((s) => s.tag.unit ?? ''))]
+  const axisOf = (unit: string | null) => (units.indexOf(unit ?? '') === 0 ? 'left' : 'right')
+  const colorOf = (code: string) => SERIES_COLORS[selected.indexOf(code) % SERIES_COLORS.length]
+  const byCode = new Map(tags.map((t) => [t.code, t]))
+
+  const stats = list.map((s) => {
+    const vs = data.map((r) => r[s.tag.code]).filter((v): v is number => v !== null && v !== undefined)
+    if (!vs.length) return { s, n: 0 }
+    return { s, n: vs.length, min: Math.min(...vs), max: Math.max(...vs), avg: vs.reduce((a, b) => a + b, 0) / vs.length, last: vs[vs.length - 1] }
+  })
+
+  return (
+    <div>
+      <div className="mb-3 flex flex-wrap items-center justify-between gap-3">
+        <div className="flex flex-wrap gap-2">
+          {selected.map((c) => {
+            const t = byCode.get(c)
+            const off = hidden.has(c)
+            return (
+              <span key={c} className={`group inline-flex items-center gap-2 rounded-full border px-3 py-1 text-xs font-medium transition ${off ? 'border-slate-200 text-slate-400' : 'border-slate-200 bg-white text-slate-700 shadow-sm'}`}>
+                <button type="button" title={off ? 'Show' : 'Hide'} onClick={() => setHidden((h) => { const n = new Set(h); if (n.has(c)) n.delete(c); else n.add(c); return n })}
+                  className="inline-flex items-center gap-2">
+                  <span className="h-2.5 w-2.5 rounded-full" style={{ background: off ? '#cbd5e1' : colorOf(c) }} />
+                  {t?.name ?? c}{t?.unit ? <span className="text-slate-400">({t.unit})</span> : null}
+                </button>
+                {onRemove && selected.length > 1 && (
+                  <button type="button" title="Remove" onClick={() => onRemove(c)} className="text-slate-300 hover:text-red-500"><X size={13} /></button>
+                )}
+              </span>
+            )
+          })}
+        </div>
+        <div className="inline-flex rounded-lg bg-slate-100 p-0.5">
+          {RANGES.map((r) => (
+            <button key={r.label} type="button" onClick={() => setHours(r.hours)}
+              className={`rounded-md px-2.5 py-1 text-xs font-semibold transition ${hours === r.hours ? 'bg-water-400 text-navy shadow-sm' : 'text-slate-500 hover:text-ink'}`}>
+              {r.label}
+            </button>
+          ))}
+        </div>
+      </div>
+
+      {res.loading && !res.data ? (
+        <div style={{ height }}><Loading /></div>
+      ) : res.error ? (
+        <Notice kind="error">{res.error}</Notice>
+      ) : !data.length ? (
+        <div style={{ height }} className="flex items-center justify-center rounded-xl border border-dashed border-slate-200 text-sm text-slate-500">
+          No readings in this period. Try a longer range.
+        </div>
+      ) : (
+        <div className="animate-fade-up">
+          <ResponsiveContainer width="100%" height={height}>
+            <LineChart data={data} margin={{ top: 8, right: 8, bottom: 0, left: 0 }}>
+              <CartesianGrid stroke="#eef2f6" vertical={false} />
+              <XAxis dataKey="t" type="number" scale="time" domain={['dataMin', 'dataMax']} tickFormatter={tick(hours)} tick={{ fontSize: 11, fill: '#64748b' }} tickLine={false} axisLine={{ stroke: '#e2e8f0' }} minTickGap={40} />
+              <YAxis yAxisId="left" tick={{ fontSize: 11, fill: '#64748b' }} tickLine={false} axisLine={false} width={56} tickFormatter={(v) => fmtNum(v)}
+                label={units[0] ? { value: units[0], angle: -90, position: 'insideLeft', fill: '#94a3b8', fontSize: 11 } : undefined} />
+              {units.length > 1 && (
+                <YAxis yAxisId="right" orientation="right" tick={{ fontSize: 11, fill: '#64748b' }} tickLine={false} axisLine={false} width={56} tickFormatter={(v) => fmtNum(v)}
+                  label={{ value: units.slice(1).join(' / '), angle: 90, position: 'insideRight', fill: '#94a3b8', fontSize: 11 }} />
+              )}
+              {list.length === 1 && list[0].tag.range_max !== null && (
+                <ReferenceLine yAxisId="left" y={list[0].tag.range_max!} stroke="#ef4444" strokeDasharray="4 4" label={{ value: 'expected max', fill: '#ef4444', fontSize: 10, position: 'insideTopRight' }} />
+              )}
+              <Tooltip
+                cursor={{ stroke: '#60C1E5', strokeWidth: 1.5 }}
+                content={({ active, payload, label }) =>
+                  active && payload?.length ? (
+                    <div className="rounded-lg border border-slate-200 bg-white/95 px-3 py-2 text-xs shadow-lg backdrop-blur">
+                      <div className="mb-1 font-semibold text-slate-600">{formatIST(new Date(label as number).toISOString())}</div>
+                      {payload.map((p) => {
+                        const t = byCode.get(String(p.dataKey))
+                        return (
+                          <div key={String(p.dataKey)} className="flex items-center justify-between gap-4">
+                            <span className="flex items-center gap-1.5"><span className="h-2 w-2 rounded-full" style={{ background: p.color }} />{t?.name ?? String(p.dataKey)}</span>
+                            <b className="tabular-nums">{fmtNum(p.value as number, t?.unit)}</b>
+                          </div>
+                        )
+                      })}
+                    </div>
+                  ) : null
+                }
+              />
+              {list.map((s) => (
+                <Line key={s.tag.code} yAxisId={axisOf(s.tag.unit)} dataKey={s.tag.code} hide={hidden.has(s.tag.code)}
+                  type="stepAfter" stroke={colorOf(s.tag.code)} strokeWidth={2} dot={false} connectNulls={false}
+                  activeDot={{ r: 4, strokeWidth: 2, stroke: '#fff' }} isAnimationActive animationDuration={700} />
+              ))}
+              <Brush dataKey="t" height={26} stroke="#60C1E5" fill="#f1fafd" travellerWidth={8} tickFormatter={tick(hours)} />
+            </LineChart>
+          </ResponsiveContainer>
+          <p className="mt-1 text-[11px] text-slate-400">Drag the handles under the chart to zoom. Click a name above to hide or show it. Times in IST.</p>
+        </div>
+      )}
+
+      {stats.length > 0 && (
+        <div className="mt-4 overflow-x-auto rounded-lg border border-slate-200">
+          <table className="w-full text-xs">
+            <thead className="bg-slate-50 text-[11px] uppercase tracking-wider text-slate-500">
+              <tr>
+                <th className="px-3 py-2 text-left">Tag</th>
+                <th className="px-3 py-2 text-right">Min</th>
+                <th className="px-3 py-2 text-right">Avg</th>
+                <th className="px-3 py-2 text-right">Max</th>
+                <th className="px-3 py-2 text-right">Last</th>
+                <th className="px-3 py-2 text-right">Export</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-slate-100">
+              {stats.map((x) => (
+                <tr key={x.s.tag.code}>
+                  <td className="px-3 py-2"><span className="mr-2 inline-block h-2 w-2 rounded-full" style={{ background: colorOf(x.s.tag.code) }} />{x.s.tag.name}</td>
+                  {x.n ? (
+                    <>
+                      <td className="px-3 py-2 text-right tabular-nums">{fmtNum(x.min, x.s.tag.unit)}</td>
+                      <td className="px-3 py-2 text-right tabular-nums">{fmtNum(x.avg, x.s.tag.unit)}</td>
+                      <td className="px-3 py-2 text-right tabular-nums">{fmtNum(x.max, x.s.tag.unit)}</td>
+                      <td className="px-3 py-2 text-right font-semibold tabular-nums">{fmtNum(x.last, x.s.tag.unit)}</td>
+                    </>
+                  ) : <td colSpan={4} className="px-3 py-2 text-right text-slate-400">no readings in range</td>}
+                  <td className="px-3 py-2 text-right">
+                    <button type="button" onClick={() => download(qa.exportUrl(deviceCode, x.s.tag.code, hours), `${x.s.tag.code}.csv`).catch(() => {})} className="inline-flex items-center gap-1 text-water-600 hover:underline"><Download size={12} />CSV</button>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+    </div>
+  )
+}

@@ -64,6 +64,30 @@ class RegistryRepo:
                    (select count(*) from wg.device) as devices,
                    (select count(*) from wg.tag)    as tags,
                    (select count(*) from wg.device where status = 'stale') as stale_devices,
-                   (select count(*) from wg.quality_issue where status <> 'resolved') as open_quality_issues
+                   (select count(*) from wg.quality_issue where status <> 'resolved') as open_quality_issues,
+                   (select max(ts) from wg.tag_latest) as as_of
             """
         ).fetchone()
+
+    DEVICE_SELECT = """
+        select d.code, d.name, d.vendor_device_id, d.vendor_device_type, d.status, d.last_calibration_on, d.notes,
+               s.code as site_code, s.name as site_name, s.site_type,
+               count(t.id) as tag_count,
+               count(tl.tag_id) as tags_with_data,
+               max(tl.ts) as last_data_at,
+               coalesce(bool_or((tl.quality & 64) <> 0), false) as has_sample,
+               coalesce(bool_and((tl.quality & 64) <> 0), false) as all_sample,
+               (select count(*) from wg.quality_issue i
+                 where i.status <> 'resolved' and i.severity <> 'info'
+                   and (i.device_id = d.id or i.tag_id in (select id from wg.tag where device_id = d.id))) as open_issues
+        from wg.device d
+        join wg.site s on s.id = d.site_id
+        left join wg.tag t on t.device_id = d.id
+        left join wg.tag_latest tl on tl.tag_id = t.id
+    """
+
+    def list_devices(self) -> list[dict]:
+        return self.conn.execute(self.DEVICE_SELECT + " group by d.id, s.id order by d.name").fetchall()
+
+    def get_device(self, code: str) -> dict | None:
+        return self.conn.execute(self.DEVICE_SELECT + " where d.code = %s group by d.id, s.id", (code,)).fetchone()

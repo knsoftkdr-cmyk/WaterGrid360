@@ -2,7 +2,7 @@
 
 Water operations platform for the **JC Nagi Reddy RWS Scheme, Tadipatri**. It reads Mirrant (IOsense) telemetry read-only and turns it into one operational picture: asset registry, data quality, incidents and work orders.
 
-The plan is in [docs/DEVELOPMENT_PLAN.md](docs/DEVELOPMENT_PLAN.md). The Mirrant findings are in [docs/Mirrant_Cloud_Live_Discovery_2026-12-09.md](docs/Mirrant_Cloud_Live_Discovery_2026-12-09.md).
+The plan is in [docs/DEVELOPMENT_PLAN.md](docs/DEVELOPMENT_PLAN.md). Progress on DATA-01 to DATA-08 is tracked in [docs/DATA_TRACKER.md](docs/DATA_TRACKER.md), which also lists the commands for import, quality checks and reconciliation. The Mirrant findings are in [docs/Mirrant_Cloud_Live_Discovery_2026-12-09.md](docs/Mirrant_Cloud_Live_Discovery_2026-12-09.md).
 
 ## Stack
 
