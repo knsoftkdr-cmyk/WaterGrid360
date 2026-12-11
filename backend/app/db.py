@@ -1,0 +1,43 @@
+"""Database connection pool (psycopg 3) for Supabase Postgres."""
+
+from collections.abc import Iterator
+
+from psycopg.rows import dict_row
+from psycopg_pool import ConnectionPool
+
+from .config import get_settings
+
+_pool: ConnectionPool | None = None
+
+
+class DatabaseNotConfigured(RuntimeError):
+    pass
+
+
+def get_pool() -> ConnectionPool:
+    global _pool
+    if _pool is None:
+        settings = get_settings()
+        if not settings.database_configured:
+            raise DatabaseNotConfigured("DATABASE_URL is not set. Add it to the project .env file.")
+        _pool = ConnectionPool(
+            settings.database_url,
+            min_size=1,
+            max_size=5,
+            kwargs={"row_factory": dict_row, "prepare_threshold": None},  # safe with Supabase pooler
+            open=True,
+        )
+    return _pool
+
+
+def close_pool() -> None:
+    global _pool
+    if _pool is not None:
+        _pool.close()
+        _pool = None
+
+
+def get_conn() -> Iterator:
+    """FastAPI dependency: one pooled connection per request."""
+    with get_pool().connection() as conn:
+        yield conn

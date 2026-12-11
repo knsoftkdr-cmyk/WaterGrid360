@@ -1,0 +1,69 @@
+"""Read queries for the asset registry."""
+
+
+class RegistryRepo:
+    def __init__(self, conn):
+        self.conn = conn
+
+    def list_sites(self) -> list[dict]:
+        return self.conn.execute(
+            """
+            select s.code, s.name, s.name_te, s.site_type, s.status,
+                   count(distinct d.id) as device_count,
+                   count(t.id) as tag_count,
+                   max(tl.ts) as last_data_at
+            from wg.site s
+            left join wg.device d on d.site_id = s.id
+            left join wg.tag t on t.device_id = d.id
+            left join wg.tag_latest tl on tl.tag_id = t.id
+            group by s.id
+            order by s.site_type, s.name
+            """
+        ).fetchall()
+
+    def get_site(self, code: str) -> dict | None:
+        site = self.conn.execute(
+            "select s.id, s.code, s.name, s.name_te, s.site_type, s.status, s.notes, "
+            " extensions.st_y(s.location::extensions.geometry) as lat, "
+            " extensions.st_x(s.location::extensions.geometry) as lon "
+            "from wg.site s where s.code = %s",
+            (code,),
+        ).fetchone()
+        if site is None:
+            return None
+        site["aliases"] = [
+            r["alias"] for r in self.conn.execute("select alias from wg.site_alias where site_id = %s", (site["id"],))
+        ]
+        site["devices"] = self.conn.execute(
+            "select d.code, d.name, d.vendor_device_id, d.vendor_device_type, d.status, d.last_calibration_on, d.notes,"
+            " (select count(*) from wg.tag t where t.device_id = d.id) as tag_count "
+            "from wg.device d where d.site_id = %s order by d.name",
+            (site["id"],),
+        ).fetchall()
+        del site["id"]
+        return site
+
+    def list_tags(self, device_code: str) -> list[dict]:
+        return self.conn.execute(
+            """
+            select t.code, t.name, t.quantity, t.unit, t.kind, t.range_min, t.range_max,
+                   tl.ts as last_ts, tl.value as last_value, tl.quality as last_quality
+            from wg.tag t
+            join wg.device d on d.id = t.device_id
+            left join wg.tag_latest tl on tl.tag_id = t.id
+            where d.code = %s
+            order by t.code
+            """,
+            (device_code,),
+        ).fetchall()
+
+    def summary(self) -> dict:
+        return self.conn.execute(
+            """
+            select (select count(*) from wg.site)   as sites,
+                   (select count(*) from wg.device) as devices,
+                   (select count(*) from wg.tag)    as tags,
+                   (select count(*) from wg.device where status = 'stale') as stale_devices,
+                   (select count(*) from wg.quality_issue where status <> 'resolved') as open_quality_issues
+            """
+        ).fetchone()
