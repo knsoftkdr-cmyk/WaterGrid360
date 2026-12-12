@@ -65,9 +65,14 @@ class IncidentRepo:
             "where incident_id = %s order by at, id", (row["id"],)
         ).fetchall()
         row["evidence"] = self.conn.execute(
-            "select id, at, actor, kind, description, url from wg.incident_evidence where incident_id = %s order by at, id",
+            "select e.id, e.at, e.actor, e.kind, e.description, e.url, f.filename, f.content_type, f.size_bytes "
+            "from wg.incident_evidence e left join wg.evidence_file f on f.evidence_id = e.id "
+            "where e.incident_id = %s order by e.at, e.id",
             (row["id"],),
         ).fetchall()
+        row["work_orders"] = self.conn.execute(
+            "select id, ref, task, assigned_to, due_at, status, created_by, created_at, done_by, done_at, done_note "
+            "from wg.work_order where incident_id = %s order by created_at, ref", (row["id"],)).fetchall()
         return row
 
     def create(self, *, title: str, severity: str, category: str, actor: str, description: str | None = None,
@@ -128,13 +133,15 @@ class IncidentRepo:
         with self.conn.transaction():
             cur = self.conn.execute(
                 "select i.id, i.ref, i.status, i.resolved_by, i.quality_issue_id,"
-                " (select count(*) from wg.incident_evidence e where e.incident_id = i.id) evidence_count "
+                " (select count(*) from wg.incident_evidence e where e.incident_id = i.id) evidence_count,"
+                " (select count(*) from wg.work_order w where w.incident_id = i.id and w.status = 'open') open_work_orders "
                 "from wg.incident i where i.id::text = %s or i.ref = %s for update", (incident_id, incident_id)
             ).fetchone()
             if cur is None:
                 return None
             step = plan(action, cur["status"], actor, assigned_to=assigned_to, note=note, resolution=resolution,
-                        evidence_count=cur["evidence_count"], resolved_by=cur["resolved_by"])
+                        evidence_count=cur["evidence_count"], resolved_by=cur["resolved_by"],
+                        open_work_orders=cur["open_work_orders"])
             sets = dict(step.sets, status=step.to_status)
             cols = ", ".join(f"{k} = %s" for k in sets)
             closed = "" if step.to_status == cur["status"] else (
@@ -153,7 +160,8 @@ class IncidentRepo:
                                                     "note": note, "assigned_to": assigned_to})
         return self.get(str(cur["id"]))
 
-    def add_evidence(self, incident_id: str, actor: str, kind: str, description: str, url: str | None) -> dict | None:
+    def add_evidence(self, incident_id: str, actor: str, kind: str, description: str, url: str | None,
+                     file: dict | None = None) -> dict | None:
         with self.conn.transaction():
             cur = self.conn.execute(
                 "select id, ref, status from wg.incident where id::text = %s or ref = %s for update",
@@ -162,12 +170,69 @@ class IncidentRepo:
                 return None
             if cur["status"] in ("closed", "pending_approval"):
                 raise WorkflowError("Evidence can only be added while the incident is being worked on")
-            self.conn.execute(
-                "insert into wg.incident_evidence(incident_id, actor, kind, description, url) values (%s, %s, %s, %s, %s)",
-                (cur["id"], actor, kind, description, url))
+            ev = self.conn.execute(
+                "insert into wg.incident_evidence(incident_id, actor, kind, description, url) values (%s, %s, %s, %s, %s)"
+                " returning id", (cur["id"], actor, kind, description, url)).fetchone()
+            if file:
+                self.conn.execute(
+                    "insert into wg.evidence_file(evidence_id, filename, content_type, size_bytes, sha256, data) "
+                    "values (%s, %s, %s, %s, %s, %s)",
+                    (ev["id"], file["filename"], file["content_type"], len(file["data"]), file["sha256"], file["data"]))
             self._event(cur["id"], actor, f"evidence ({kind})", cur["status"], cur["status"], description)
-            self._audit(actor, "evidence", cur["id"], {"ref": cur["ref"], "kind": kind})
+            self._audit(actor, "evidence", cur["id"], {"ref": cur["ref"], "kind": kind,
+                                                       **({"file": file["filename"], "sha256": file["sha256"]} if file else {})})
         return self.get(str(cur["id"]))
+
+    def evidence_file(self, evidence_id: int) -> dict | None:
+        return self.conn.execute(
+            "select f.filename, f.content_type, f.data from wg.evidence_file f where f.evidence_id = %s",
+            (evidence_id,)).fetchone()
+
+    # ---- work orders: field tasks inside an incident ------------------------------------------------
+    def add_work_order(self, incident_id: str, actor: str, task: str, assigned_to: str | None, due_at) -> dict | None:
+        with self.conn.transaction():
+            cur = self.conn.execute(
+                "select id, ref, status from wg.incident where id::text = %s or ref = %s for update",
+                (incident_id, incident_id)).fetchone()
+            if cur is None:
+                return None
+            if cur["status"] in ("closed", "pending_approval"):
+                raise WorkflowError("Work orders can only be added while the incident is being worked on")
+            wo = self.conn.execute(
+                "insert into wg.work_order(incident_id, task, assigned_to, due_at, created_by) values (%s, %s, %s, %s, %s)"
+                " returning ref", (cur["id"], task, assigned_to, due_at, actor)).fetchone()
+            who = f" → {assigned_to}" if assigned_to else ""
+            self._event(cur["id"], actor, f"work order {wo['ref']}{who}", cur["status"], cur["status"], task)
+            self._audit(actor, "work order", cur["id"], {"ref": cur["ref"], "work_order": wo["ref"], "task": task,
+                                                         "assigned_to": assigned_to})
+        return self.get(str(cur["id"]))
+
+    def work_order(self, wo_id: str) -> dict | None:
+        return self.conn.execute(
+            "select w.*, i.ref incident_ref, i.status incident_status, i.assigned_to incident_owner "
+            "from wg.work_order w join wg.incident i on i.id = w.incident_id where w.id::text = %s or w.ref = %s",
+            (wo_id, wo_id)).fetchone()
+
+    def finish_work_order(self, wo_id: str, actor: str, status: str, note: str | None) -> dict | None:
+        with self.conn.transaction():
+            wo = self.conn.execute(
+                "select w.id, w.ref, w.status, w.incident_id, i.status incident_status from wg.work_order w "
+                "join wg.incident i on i.id = w.incident_id where w.id::text = %s or w.ref = %s for update",
+                (wo_id, wo_id)).fetchone()
+            if wo is None:
+                return None
+            if wo["status"] != "open":
+                raise WorkflowError(f"{wo['ref']} is already {wo['status']}")
+            if wo["incident_status"] in ("closed", "pending_approval"):
+                raise WorkflowError("The incident is not being worked on")
+            self.conn.execute(
+                "update wg.work_order set status = %s, done_by = %s, done_at = now(), done_note = %s where id = %s",
+                (status, actor, note, wo["id"]))
+            word = "done" if status == "done" else "cancelled"
+            self._event(wo["incident_id"], actor, f"work order {wo['ref']} {word}", wo["incident_status"],
+                        wo["incident_status"], note)
+            self._audit(actor, f"work order {word}", wo["incident_id"], {"work_order": wo["ref"], "note": note})
+        return self.get(str(wo["incident_id"]))
 
 
 __all__ = ["IncidentRepo", "SEVERITY_FROM_QUALITY", "WorkflowError"]

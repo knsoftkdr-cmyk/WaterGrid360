@@ -1,4 +1,4 @@
-"""Command line: python -m app.cli [migrate|seed|setup|import [DIR]|quality|retention|reconcile|sample [--clear]
+"""Command line: python -m app.cli [migrate|seed|setup|import [DIR]|quality|retention|reconcile|sample [--clear]|alerts
                                   |adduser USERNAME --name "Full Name" --role admin|passwd USERNAME]"""
 
 import argparse
@@ -20,7 +20,7 @@ from .services.sample_data import clear_sample, load_sample
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="python -m app.cli")
-    parser.add_argument("command", choices=["migrate", "seed", "setup", "import", "quality", "retention", "reconcile", "sample", "adduser", "passwd"])
+    parser.add_argument("command", choices=["migrate", "seed", "setup", "import", "quality", "retention", "reconcile", "sample", "adduser", "passwd", "alerts"])
     parser.add_argument("path", nargs="?", help="export folder for 'import' (default: MIRRANT_EXPORT_DIR)")
     parser.add_argument("--clear", action="store_true", help="sample: remove all sample data")
     parser.add_argument("--name", help="adduser: full name")
@@ -60,6 +60,11 @@ def main(argv: list[str] | None = None) -> int:
             settings.database_url, row_factory=dict_row, prepare_threshold=None, autocommit=True
         ) as conn:
             print(QualityEngine(conn).run())
+    if args.command == "alerts":
+        from .services.alerts import AlertEngine
+
+        with psycopg.connect(settings.database_url, row_factory=dict_row, prepare_threshold=None) as conn:
+            print(AlertEngine(conn, settings.data_mode).run())
     if args.command == "reconcile":
         root = Path(args.path or settings.mirrant_export_dir)
         if not root.is_absolute():

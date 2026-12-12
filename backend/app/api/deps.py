@@ -79,3 +79,17 @@ def require(permission: str):
         return user
 
     return check
+
+
+def get_analytics_repo():
+    from ..services.analytics import AnalyticsRepo
+
+    with _conn() as conn:
+        yield AnalyticsRepo(conn)
+
+
+def get_alert_repo():
+    from ..services.alerts import AlertRepo
+
+    with _conn() as conn:
+        yield AlertRepo(conn)

@@ -1,7 +1,7 @@
-import { ArrowLeft, Camera, CheckCircle2, FileText, Gauge, Link2, MessageSquare, ShieldCheck, StickyNote } from 'lucide-react'
-import { useState, type ReactNode } from 'react'
+import { ArrowLeft, Camera, CheckCircle2, ClipboardCheck, FileText, Gauge, Link2, MessageSquare, Paperclip, ShieldCheck, StickyNote, X } from 'lucide-react'
+import { useEffect, useState, type ReactNode } from 'react'
 import { Link, useParams } from 'react-router-dom'
-import { incidents, type Incident } from '../api'
+import { incidents, type Incident, type WorkOrder } from '../api'
 import { ago, CATEGORY_LABEL, field, SeverityPill, StatusPill, Stepper } from '../components/incidentUi'
 import { Card, Loading, Notice } from '../components/ui'
 import { useAuth, useMe, usePeople } from '../auth'
@@ -25,6 +25,8 @@ export function IncidentDetail() {
   const [assignee, setAssignee] = useState('')
   const [resolution, setResolution] = useState('')
   const [ev, setEv] = useState({ kind: 'note', description: '', url: '' })
+  const [file, setFile] = useState<File | null>(null)
+  const [fileKey, setFileKey] = useState(0)
   const i = res.data
 
   if (res.error) return <Notice kind="error">{res.error}</Notice>
@@ -46,9 +48,17 @@ export function IncidentDetail() {
   const act = (action: string, extra: { note?: string; assigned_to?: string; resolution?: string } = {}) =>
     run(() => incidents.act(i.ref, { action, ...extra }), () => { setNote(''); setAssignee(''); setResolution('') })
   const addEvidence = () => run(
-    () => incidents.evidence(i.ref, { kind: ev.kind, description: ev.description.trim(), url: ev.url.trim() || undefined }),
-    () => setEv({ kind: 'note', description: '', url: '' }),
+    () => file
+      ? incidents.uploadEvidence(i.ref, file, ev.description.trim(), file.type === 'application/pdf' ? 'document' : 'photo')
+      : incidents.evidence(i.ref, { kind: ev.kind, description: ev.description.trim(), url: ev.url.trim() || undefined }),
+    () => { setEv({ kind: 'note', description: '', url: '' }); setFile(null); setFileKey((k) => k + 1) },
   )
+  const pickFile = (f: File | null) => {
+    setErr(null)
+    if (f && !['image/jpeg', 'image/png', 'image/webp', 'application/pdf'].includes(f.type)) return setErr('Choose a JPG, PNG or WebP photo, or a PDF')
+    if (f && f.size > 8 * 1024 * 1024) return setErr('The file is larger than 8 MB')
+    setFile(f)
+  }
   const working = ['open', 'assigned', 'in_progress'].includes(i.status)
   const ownFix = !!i.resolved_by && i.resolved_by.toLowerCase() === me.username.toLowerCase()
   const mine = (i.assigned_to ?? '').toLowerCase() === me.username.toLowerCase()
@@ -89,6 +99,8 @@ export function IncidentDetail() {
             </dl>
           </Card>
 
+          <WorkOrders i={i} busy={busy} run={run} working={working} />
+
           <Card title={`Evidence (${i.evidence?.length ?? 0})`}>
             <ul className="space-y-2.5">
               {(i.evidence ?? []).map((e) => (
@@ -96,6 +108,7 @@ export function IncidentDetail() {
                   <span className="mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-water-100 text-water-700">{KIND_ICON[e.kind]}</span>
                   <div className="min-w-0 flex-1">
                     <div className="whitespace-pre-wrap text-ink">{e.description}</div>
+                    {e.filename && <EvidenceFile id={e.id} name={e.filename} type={e.content_type ?? ''} size={e.size_bytes ?? 0} />}
                     {e.url && <a href={e.url} target="_blank" rel="noreferrer noopener" className="break-all text-[12px] text-water-600 hover:underline">{e.url}</a>}
                     <div className="mt-0.5 text-[11px] text-slate-400">{e.kind} · {nameOf(e.actor)} · {formatIST(e.at)}</div>
                   </div>
@@ -105,13 +118,26 @@ export function IncidentDetail() {
             </ul>
             {working && canDo && (
               <div className="mt-4 grid gap-2 border-t border-slate-100 pt-4 sm:grid-cols-[130px_1fr]">
-                <select value={ev.kind} onChange={(e) => setEv({ ...ev, kind: e.target.value })} className={field}>
+                <select value={file ? 'file' : ev.kind} disabled={!!file} onChange={(e) => setEv({ ...ev, kind: e.target.value })} className={field}>
+                  {file && <option value="file">{file.type === 'application/pdf' ? 'document' : 'photo'}</option>}
                   {['note', 'photo', 'reading', 'document', 'link'].map((k) => <option key={k}>{k}</option>)}
                 </select>
                 <input value={ev.description} onChange={(e) => setEv({ ...ev, description: e.target.value })} placeholder="e.g. Manual DPD test: 0.8 mg/L free chlorine" className={field} />
                 <span />
                 <div className="flex gap-2">
-                  <input value={ev.url} onChange={(e) => setEv({ ...ev, url: e.target.value })} placeholder="Link to photo / file (optional, https://…)" className={field} />
+                  {file ? (
+                    <span className="mt-1 flex flex-1 items-center gap-2 rounded-lg border border-water-200 bg-water-50 px-3 py-2 text-[12.5px] text-navy">
+                      <Paperclip size={14} /><span className="truncate">{file.name}</span><span className="text-slate-400">{(file.size / 1024).toFixed(0)} KB</span>
+                      <button type="button" onClick={() => { setFile(null); setFileKey((k) => k + 1) }} className="ml-auto text-slate-400 hover:text-slate-600"><X size={14} /></button>
+                    </span>
+                  ) : (
+                    <input value={ev.url} onChange={(e) => setEv({ ...ev, url: e.target.value })} placeholder="Link (optional, https://…)" className={field} />
+                  )}
+                  <label className={`${btn} mt-1 inline-flex shrink-0 cursor-pointer items-center gap-1 border border-slate-200 bg-white text-slate-700 hover:bg-slate-50`} title="Attach a photo or PDF (max 8 MB)">
+                    <Camera size={14} /> Photo / PDF
+                    <input key={fileKey} type="file" accept="image/jpeg,image/png,image/webp,application/pdf" capture="environment" className="hidden"
+                      onChange={(e) => pickFile(e.target.files?.[0] ?? null)} />
+                  </label>
                   <button type="button" disabled={busy || ev.description.trim().length < 3} onClick={addEvidence} className={`${btn} mt-1 shrink-0 bg-navy text-white hover:bg-water-600`}>Add</button>
                 </div>
               </div>
@@ -189,5 +215,115 @@ export function IncidentDetail() {
         </div>
       </div>
     </>
+  )
+}
+
+/** A stored photo or PDF. Fetched with the sign-in header, then shown from a local object URL. */
+function EvidenceFile({ id, name, type, size }: { id: number; name: string; type: string; size: number }) {
+  const [url, setUrl] = useState<string | null>(null)
+  const [open, setOpen] = useState(false)
+  const image = type.startsWith('image/')
+  useEffect(() => {
+    if (!image) return
+    let u: string | null = null
+    incidents.evidenceUrl(id).then((x) => { u = x; setUrl(x) }).catch(() => setUrl(null))
+    return () => { if (u) URL.revokeObjectURL(u) }
+  }, [id, image])
+  const openPdf = async () => {
+    const u = await incidents.evidenceUrl(id)
+    window.open(u, '_blank', 'noopener')
+  }
+  if (!image) {
+    return (
+      <button type="button" onClick={openPdf} className="mt-1 inline-flex items-center gap-1.5 rounded-md border border-slate-200 bg-white px-2 py-1 text-[12px] text-water-700 hover:bg-slate-50">
+        <FileText size={13} />{name} <span className="text-slate-400">{(size / 1024).toFixed(0)} KB</span>
+      </button>
+    )
+  }
+  return (
+    <>
+      <button type="button" onClick={() => setOpen(true)} className="mt-1.5 block overflow-hidden rounded-lg ring-1 ring-slate-200" title={name}>
+        {url ? <img src={url} alt={name} className="h-28 w-auto max-w-[220px] object-cover" /> : <span className="block h-28 w-40 animate-pulse bg-slate-100" />}
+      </button>
+      {open && url && (
+        <div className="fixed inset-0 z-[70] flex items-center justify-center bg-black/80 p-6" onClick={() => setOpen(false)}>
+          <img src={url} alt={name} className="max-h-full max-w-full rounded-lg shadow-2xl" />
+          <button type="button" className="absolute right-5 top-5 text-white/80 hover:text-white"><X size={26} /></button>
+        </div>
+      )}
+    </>
+  )
+}
+
+const WO_STYLE: Record<WorkOrder['status'], string> = {
+  open: 'bg-amber-50 text-amber-700 ring-amber-600/20',
+  done: 'bg-emerald-50 text-emerald-700 ring-emerald-600/20',
+  cancelled: 'bg-slate-100 text-slate-500 ring-slate-500/20',
+}
+
+/** Field tasks inside the incident. All must be done or cancelled before the fix can be sent for approval. */
+function WorkOrders({ i, busy, run, working }: { i: Incident; busy: boolean; run: (fn: () => Promise<Incident>, reset?: () => void) => Promise<void>; working: boolean }) {
+  const me = useMe()
+  const { can } = useAuth()
+  const { people, nameOf } = usePeople()
+  const [task, setTask] = useState('')
+  const [who, setWho] = useState('')
+  const [due, setDue] = useState('')
+  const [notes, setNotes] = useState<Record<string, string>>({})
+  const list = i.work_orders ?? []
+  const engineer = can('incident.assign')
+  const owner = (i.assigned_to ?? '').toLowerCase() === me.username.toLowerCase()
+  const canAdd = working && (engineer || (owner && can('incident.work')))
+  const canFinish = (w: WorkOrder) =>
+    engineer || (can('incident.work') && [w.assigned_to ?? '', i.assigned_to ?? ''].some((u) => u.toLowerCase() === me.username.toLowerCase()))
+  const open = list.filter((w) => w.status === 'open').length
+
+  return (
+    <Card title={`Work orders (${list.length})`} action={open ? <span className="text-[12px] text-amber-600">{open} open</span> : undefined}>
+      <ul className="space-y-2.5">
+        {list.map((w) => (
+          <li key={w.id} className="rounded-lg border border-slate-100 bg-slate-50/60 p-3 text-[13px]">
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="font-mono text-[11.5px] text-slate-500">{w.ref}</span>
+              <span className={`rounded-full px-2 py-0.5 text-[11px] font-medium ring-1 ring-inset ${WO_STYLE[w.status]}`}>{w.status}</span>
+              <span className="text-[12px] text-slate-500">{w.assigned_to ? `for ${nameOf(w.assigned_to)}` : 'not assigned'}{w.due_at && ` · due ${formatIST(w.due_at)}`}</span>
+            </div>
+            <div className="mt-1 whitespace-pre-wrap text-ink">{w.task}</div>
+            {w.done_by && <div className="mt-1 text-[12px] text-slate-500">{w.status === 'done' ? 'Done' : 'Cancelled'} by {nameOf(w.done_by)} · {formatIST(w.done_at)}{w.done_note && <> — {w.done_note}</>}</div>}
+            {w.status === 'open' && working && canFinish(w) && (
+              <div className="mt-2 flex gap-2">
+                <input value={notes[w.id] ?? ''} onChange={(e) => setNotes({ ...notes, [w.id]: e.target.value })} placeholder="What was done (optional)" className={field} />
+                <button type="button" disabled={busy} onClick={() => run(() => incidents.finishWorkOrder(w.id, 'done', notes[w.id]?.trim() || undefined))}
+                  className={`${btn} mt-1 shrink-0 bg-emerald-600 text-white hover:bg-emerald-700`}><ClipboardCheck size={14} className="mr-1 inline" />Done</button>
+                {engineer && <button type="button" disabled={busy} onClick={() => run(() => incidents.finishWorkOrder(w.id, 'cancelled', notes[w.id]?.trim() || undefined))}
+                  className={`${btn} mt-1 shrink-0 border border-slate-200 bg-white text-slate-600 hover:bg-slate-50`}>Cancel</button>}
+              </div>
+            )}
+          </li>
+        ))}
+        {!list.length && <li className="text-[13px] text-slate-400">No work orders. Add field tasks here, e.g. "Check the flow meter cable at Ekkaluru".</li>}
+      </ul>
+      {canAdd && (
+        <div className="mt-4 grid gap-2 border-t border-slate-100 pt-4 sm:grid-cols-[1fr_auto]">
+          <input value={task} onChange={(e) => setTask(e.target.value)} placeholder="Task for the field, e.g. Replace the chlorine probe" className={field} />
+          <span />
+          <div className="flex flex-wrap gap-2">
+            {engineer && (
+              <select value={who} onChange={(e) => setWho(e.target.value)} className={`${field} sm:w-52`}>
+                <option value="">Who does it…</option>
+                {people.filter((p) => p.role !== 'viewer').map((p) => <option key={p.username} value={p.username}>{p.full_name}</option>)}
+              </select>
+            )}
+            <input type="date" value={due} onChange={(e) => setDue(e.target.value)} className={`${field} sm:w-40`} title="Due date (optional)" />
+          </div>
+          <button type="button" disabled={busy || task.trim().length < 3}
+            onClick={() => run(() => incidents.addWorkOrder(i.ref, {
+              task: task.trim(), assigned_to: engineer ? who || undefined : me.username,
+              due_at: due ? `${due}T18:00:00+05:30` : undefined,
+            }), () => { setTask(''); setWho(''); setDue('') })}
+            className={`${btn} mt-1 bg-navy text-white hover:bg-water-600`}>Add work order</button>
+        </div>
+      )}
+    </Card>
   )
 }

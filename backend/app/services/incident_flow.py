@@ -5,7 +5,7 @@ open ──assign──▶ assigned ──start──▶ in_progress ──submi
                     └──── assign ────────┘◀──────── reject ─────────┘◀──────── reopen ─────────┘
 
 Rules (human-in-the-loop, four-eyes):
-- submit needs a resolution note and at least one piece of evidence;
+- submit needs a resolution note, at least one piece of evidence and no open work orders;
 - the person who submitted the fix cannot approve it;
 - reject and reopen need a reason.
 """
@@ -39,7 +39,8 @@ class Step:
 
 
 def plan(action: str, status: str, actor: str, *, assigned_to: str | None = None, note: str | None = None,
-         resolution: str | None = None, evidence_count: int = 0, resolved_by: str | None = None) -> Step:
+         resolution: str | None = None, evidence_count: int = 0, resolved_by: str | None = None,
+         open_work_orders: int = 0) -> Step:
     """Check an action against the current state and say what changes. Raises WorkflowError."""
     if action not in TRANSITIONS:
         raise WorkflowError(f"Unknown action '{action}'")
@@ -59,6 +60,8 @@ def plan(action: str, status: str, actor: str, *, assigned_to: str | None = None
             raise WorkflowError("Describe what was done before sending for approval")
         if evidence_count < 1:
             raise WorkflowError("Add at least one piece of evidence before sending for approval")
+        if open_work_orders:
+            raise WorkflowError(f"Finish or cancel the {open_work_orders} open work order(s) before sending for approval")
         sets["resolution"] = resolution.strip()
         sets["resolved_by"] = actor
     elif action == "approve":

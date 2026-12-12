@@ -18,6 +18,8 @@ class Settings(BaseSettings):
     # "export": the imported Mirrant export files are the dataset, so "now" is the last reading in them.
     # "live": an IOsense API feed keeps the data current, so "now" is the wall clock.
     data_mode: str = "export"
+    # Alert rules are checked this often in the background; 0 turns the background check off.
+    alert_interval_minutes: int = 5
 
     @property
     def cors_origin_list(self) -> list[str]:

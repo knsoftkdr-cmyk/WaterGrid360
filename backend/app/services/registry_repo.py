@@ -21,6 +21,43 @@ class RegistryRepo:
             """
         ).fetchall()
 
+    def map_sites(self) -> list[dict]:
+        """Every site with its position (if known), how far the position can be trusted, and its current state."""
+        return self.conn.execute(
+            """
+            select s.code, s.name, s.site_type, s.status,
+                   extensions.st_y(s.location::extensions.geometry) as lat,
+                   extensions.st_x(s.location::extensions.geometry) as lon,
+                   s.location_source, s.location_note, s.location_updated_by, s.location_updated_at,
+                   (select count(*) from wg.device d where d.site_id = s.id) as device_count,
+                   (select max(tl.ts) from wg.device d join wg.tag t on t.device_id = d.id
+                      join wg.tag_latest tl on tl.tag_id = t.id where d.site_id = s.id and tl.quality & 64 = 0) as last_data_at,
+                   (select count(*) from wg.alert a where a.site_id = s.id and a.status <> 'cleared') as open_alerts,
+                   (select max(case a.severity when 'critical' then 3 when 'warning' then 2 else 1 end)
+                      from wg.alert a where a.site_id = s.id and a.status <> 'cleared') as alert_level,
+                   (select count(*) from wg.incident i where i.site_id = s.id and i.status <> 'closed') as open_incidents
+            from wg.site s
+            order by s.site_type, s.name
+            """
+        ).fetchall()
+
+    def set_location(self, code: str, lat: float, lon: float, source: str, note: str | None, actor: str) -> dict | None:
+        with self.conn.transaction():
+            before = self.conn.execute(
+                "select extensions.st_y(location::extensions.geometry) lat, extensions.st_x(location::extensions.geometry) lon,"
+                " location_source from wg.site where code = %s for update", (code,)).fetchone()
+            if before is None:
+                return None
+            self.conn.execute(
+                "update wg.site set location = extensions.st_setsrid(extensions.st_makepoint(%s, %s), 4326)::extensions.geography,"
+                " location_source = %s, location_note = %s, location_updated_by = %s, location_updated_at = now() where code = %s",
+                (lon, lat, source, note, actor, code))
+            from psycopg.types.json import Jsonb
+            self.conn.execute(
+                "insert into wg.audit_log(actor, action, entity, entity_id, detail) values (%s, 'set location', 'site', %s, %s)",
+                (actor, code, Jsonb({"before": before, "after": {"lat": lat, "lon": lon, "location_source": source}})))
+        return next(s for s in self.map_sites() if s["code"] == code)
+
     def get_site(self, code: str) -> dict | None:
         site = self.conn.execute(
             "select s.id, s.code, s.name, s.name_te, s.site_type, s.status, s.notes, "

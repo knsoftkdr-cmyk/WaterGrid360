@@ -1,8 +1,10 @@
 from fastapi import APIRouter, Depends, HTTPException
+from pydantic import BaseModel, Field
 
 from ..config import get_settings
 from ..services.registry_repo import RegistryRepo
-from .deps import get_registry_repo
+from ..services.auth import User
+from .deps import get_registry_repo, require
 
 router = APIRouter(prefix="/api/v1", tags=["registry"])
 
@@ -15,6 +17,28 @@ def summary(repo: RegistryRepo = Depends(get_registry_repo)) -> dict:
 @router.get("/sites")
 def list_sites(repo: RegistryRepo = Depends(get_registry_repo)) -> list[dict]:
     return repo.list_sites()
+
+
+class Location(BaseModel):
+    # the scheme lies around Tadipatri; a wider box still catches typing mistakes such as swapped lat/lon
+    lat: float = Field(ge=13.5, le=16.5)
+    lon: float = Field(ge=76.5, le=79.5)
+    source: str = Field("surveyed", pattern="^(surveyed|approximate)$")
+    note: str | None = Field(default=None, max_length=300)
+
+
+@router.get("/map/sites")
+def map_sites(repo: RegistryRepo = Depends(get_registry_repo)) -> list[dict]:
+    return repo.map_sites()
+
+
+@router.patch("/sites/{code}/location")
+def set_location(code: str, body: Location, user: User = Depends(require("assets.manage")),
+                 repo: RegistryRepo = Depends(get_registry_repo)) -> dict:
+    row = repo.set_location(code, body.lat, body.lon, body.source, body.note, user.username)
+    if row is None:
+        raise HTTPException(404, f"Site {code} not found")
+    return row
 
 
 @router.get("/sites/{code}")

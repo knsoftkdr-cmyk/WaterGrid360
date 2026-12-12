@@ -1,17 +1,17 @@
 import {
   AlertOctagon, AlertTriangle, Factory, Waves, CalendarDays, ChevronDown, ChevronRight, ClipboardList, Clock, Cpu, Database, Home,
   LayoutDashboard, MapPin, Menu, Search, WifiOff,
-  UsersRound, LogOut, KeyRound,
+  UsersRound, LogOut, KeyRound, BarChart3, Bell, Map as MapIcon,
 } from 'lucide-react'
 import { useEffect, useState, type FormEvent, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import { Link, NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom'
-import { api, qa } from '../api'
+import { alerts as alertApi, api, qa } from '../api'
 import { useAuth, useMe } from '../auth'
 import { ChangePassword } from '../pages/Login'
 import { formatIST, freshness, setDataNow, useLoad } from '../hooks'
 
-type Item = { to: string; label: string; icon: ReactNode; end?: boolean; soon?: boolean; badge?: 'issues' | 'silent' }
+type Item = { to: string; label: string; icon: ReactNode; end?: boolean; soon?: boolean; badge?: 'issues' | 'silent' | 'alerts' }
 
 const GROUPS: { title: string; items: Item[] }[] = [
   {
@@ -21,11 +21,19 @@ const GROUPS: { title: string; items: Item[] }[] = [
       { to: '/wtp', label: 'WTP', icon: <Factory size={18} /> },
       { to: '/ips', label: 'IPS', icon: <Waves size={18} /> },
       { to: '/devices', label: 'Devices', icon: <Cpu size={18} />, badge: 'silent' },
+      { to: '/map', label: 'Map', icon: <MapIcon size={18} /> },
       { to: '/sites', label: 'Assets', icon: <MapPin size={18} /> },
     ],
   },
+  { title: 'Analytics', items: [{ to: '/analytics', label: 'Operations', icon: <BarChart3 size={18} /> }] },
   { title: 'Data', items: [{ to: '/quality', label: 'Data quality', icon: <AlertTriangle size={18} />, badge: 'issues' }] },
-  { title: 'Operations', items: [{ to: '/incidents', label: 'Incidents', icon: <ClipboardList size={18} /> }] },
+  {
+    title: 'Operations',
+    items: [
+      { to: '/alerts', label: 'Alerts', icon: <Bell size={18} />, badge: 'alerts' },
+      { to: '/incidents', label: 'Incidents', icon: <ClipboardList size={18} /> },
+    ],
+  },
   { title: 'Admin', items: [{ to: '/users', label: 'Users & roles', icon: <UsersRound size={18} /> }] },
 ]
 
@@ -35,7 +43,10 @@ const PAGE: Record<string, { title: string; icon: ReactNode }> = {
   ips: { title: 'Pumping stations', icon: <Waves size={16} /> },
   sites: { title: 'Assets', icon: <MapPin size={16} /> },
   devices: { title: 'Devices', icon: <Cpu size={16} /> },
+  map: { title: 'Scheme map', icon: <MapIcon size={16} /> },
+  alerts: { title: 'Alerts', icon: <Bell size={16} /> },
   incidents: { title: 'Incidents', icon: <ClipboardList size={16} /> },
+  analytics: { title: 'Operations analytics', icon: <BarChart3 size={16} /> },
   quality: { title: 'Data quality', icon: <AlertTriangle size={16} /> },
   users: { title: 'Users & roles', icon: <UsersRound size={16} /> },
 }
@@ -98,6 +109,13 @@ export function Layout() {
   const summary = useLoad(api.summary, null, 60_000)
   const deviceList = useLoad(api.devices, null, 60_000)
   const quality = useLoad(qa.summary, null, 120_000)
+  const [alertTick, setAlertTick] = useState(0)
+  useEffect(() => {
+    const bump = () => setAlertTick((t) => t + 1)
+    window.addEventListener('wg:alerts-changed', bump)
+    return () => window.removeEventListener('wg:alerts-changed', bump)
+  }, [])
+  const alertSum = useLoad(alertApi.summary, `${pathname}-${alertTick}`, 60_000)
   const [open, setOpen] = useState(() => localStorage.getItem('wg.sidebar') !== 'closed')
   const [menuQ, setMenuQ] = useState('')
   const [q, setQ] = useState('')
@@ -110,6 +128,7 @@ export function Layout() {
 
   const sev = (s: string) => quality.data?.by_severity.find((x) => x.severity === s)?.n ?? 0
   const critical = sev('critical')
+  const newAlerts = (alertSum.data?.rows ?? []).filter((r) => r.status === 'active').reduce((a, r) => a + r.n, 0)
   const warnings = sev('warning')
   // Same rule as the Devices page: a device is silent when it has never sent a reading.
   const devices = deviceList.data?.length ?? 0
@@ -133,6 +152,7 @@ export function Layout() {
   }
   const badgeFor = (b?: Item['badge']) =>
     b === 'issues' && critical > 0 ? <span className="rounded-md bg-red-500 px-1.5 text-[10px] font-bold text-white">{critical}</span>
+    : b === 'alerts' && newAlerts > 0 ? <span className="rounded-md bg-red-500 px-1.5 text-[10px] font-bold text-white">{newAlerts}</span>
     : b === 'silent' && silent > 0 ? <span className="rounded-md bg-amber-500 px-1.5 text-[10px] font-bold text-white">{silent}</span>
     : <span className="h-1.5 w-1.5 rounded-full bg-white/40" />
 
@@ -157,6 +177,7 @@ export function Layout() {
         </HoverTip>
 
         <div className="ml-2 flex items-center gap-1">
+          <TopIcon to="/alerts" title="Alerts needing attention" count={newAlerts} tone="bg-red-500"><Bell size={19} /></TopIcon>
           <TopIcon to="/quality?severity=critical" title="Critical data issues" count={critical} tone="bg-red-500"><AlertOctagon size={19} /></TopIcon>
           <TopIcon to="/quality?severity=warning" title="Warnings" count={warnings} tone="bg-amber-500"><AlertTriangle size={19} /></TopIcon>
           <TopIcon to="/devices" title="Devices not reporting" count={silent} tone="bg-water-500"><WifiOff size={19} /></TopIcon>

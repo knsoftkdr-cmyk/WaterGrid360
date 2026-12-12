@@ -268,6 +268,12 @@ export const qa = {
 export type IncidentStatus = 'open' | 'assigned' | 'in_progress' | 'pending_approval' | 'closed'
 export type IncidentSeverity = 'low' | 'medium' | 'high' | 'critical'
 
+export type WorkOrder = {
+  id: string; ref: string; task: string; assigned_to: string | null; due_at: string | null
+  status: 'open' | 'done' | 'cancelled'; created_by: string; created_at: string
+  done_by: string | null; done_at: string | null; done_note: string | null
+}
+
 export type Incident = {
   id: string
   ref: string
@@ -292,7 +298,11 @@ export type Incident = {
   device_name: string | null
   evidence_count: number
   events?: { at: string; actor: string; action: string; from_status: string | null; to_status: string | null; note: string | null }[]
-  evidence?: { id: number; at: string; actor: string; kind: string; description: string; url: string | null }[]
+  evidence?: {
+    id: number; at: string; actor: string; kind: string; description: string; url: string | null
+    filename: string | null; content_type: string | null; size_bytes: number | null
+  }[]
+  work_orders?: WorkOrder[]
 }
 
 export type NewIncident = {
@@ -314,13 +324,30 @@ export const incidents = {
     send<Incident>('POST', `/api/v1/incidents/${enc(id)}/actions`, body),
   evidence: (id: string, body: { kind: string; description: string; url?: string }) =>
     send<Incident>('POST', `/api/v1/incidents/${enc(id)}/evidence`, body),
+  /** Upload a photo or PDF; the request body is the file itself. */
+  uploadEvidence: async (id: string, file: File, description: string, kind = 'photo') => {
+    const q = `description=${enc(description)}&filename=${enc(file.name)}&kind=${enc(kind)}`
+    const res = await check(await fetch(`/api/v1/incidents/${enc(id)}/evidence/file?${q}`, {
+      method: 'POST', headers: authHeaders({ 'Content-Type': file.type || 'application/octet-stream' }), body: file,
+    }))
+    return (await res.json()) as Incident
+  },
+  /** The stored file as a local object URL (images cannot send the sign-in header themselves). */
+  evidenceUrl: async (evidenceId: number) => {
+    const res = await check(await fetch(`/api/v1/evidence/${evidenceId}/file`, { headers: authHeaders() }))
+    return URL.createObjectURL(await res.blob())
+  },
+  addWorkOrder: (id: string, body: { task: string; assigned_to?: string; due_at?: string }) =>
+    send<Incident>('POST', `/api/v1/incidents/${enc(id)}/work-orders`, body),
+  finishWorkOrder: (woId: string, status: 'done' | 'cancelled', note?: string) =>
+    send<Incident>('POST', `/api/v1/work-orders/${enc(woId)}/finish`, { status, note }),
 }
 
 // ---------------------------------------------------------------- login, users and roles
 
 export type Permission =
   | 'incident.create' | 'incident.work' | 'incident.assign' | 'incident.approve'
-  | 'quality.acknowledge' | 'quality.manage' | 'users.manage'
+  | 'quality.acknowledge' | 'quality.manage' | 'users.manage' | 'alerts.acknowledge' | 'alerts.manage' | 'assets.manage'
 
 export type Me = {
   id: string
@@ -365,4 +392,129 @@ export const users = {
     send<UserRow>('POST', '/api/v1/users', body),
   update: (id: string, body: Partial<{ full_name: string; role: string; active: boolean; email: string; phone: string; password: string }>) =>
     send<UserRow>('PATCH', `/api/v1/users/${id}`, body),
+}
+
+// ---------------------------------------------------------------- operational analytics
+
+export type Figure = { value: number | null; method: string; coverage: number; note: string | null }
+export type StationDay = {
+  day: string
+  energy_kwh: Figure | null
+  volume_m3: Figure | null
+  kwh_per_m3: Figure
+  pumping_hours: number | null
+  pumps: { pump: string; hours: number; starts: number }[]
+}
+export type StationAnalytics = {
+  site_code: string
+  site_name: string
+  energy_source: string | null
+  volume_source: string | null
+  pumps: string[]
+  has_real_data: boolean
+  note: string | null
+  days: StationDay[]
+}
+export type Operations = {
+  window: { first_day: string; last_day: string; days: number; data_end: string }
+  stations: StationAnalytics[]
+  bulk: { site_code: string; site_name: string; site_type: string; method: string; days: { day: string; m3: number | null }[] }[]
+  balance: {
+    inflow_meters: string[]
+    outflow_meters: string[]
+    caveat: string
+    days: { day: string; inflow_m3: number | null; outflow_m3: number | null; unaccounted_m3: number | null; verdict: string; note: string | null; meters_in: number; meters_out: number }[]
+  }
+  reservoirs: { site_code: string; site_name: string; note: string | null; days: { day: string; min: number | null; avg: number | null; max: number | null; readings: number }[] }[]
+  rules: { excluded_quality_bits: string; min_coverage: number; pumping_hour_kwh: number }
+}
+
+export const analytics = {
+  report: (days: number) => download(`/api/v1/analytics/operations.xlsx?days=${days}`, 'WaterGrid360_operations.xlsx'),
+  operations: (days: number) => get<Operations>(`/api/v1/analytics/operations?days=${days}`),
+}
+
+// ---------------------------------------------------------------- alerts
+
+export type AlertSeverity = 'info' | 'warning' | 'critical'
+export type AlertRow = {
+  id: string
+  rule_code: string
+  rule_name: string
+  severity: AlertSeverity
+  status: 'active' | 'acknowledged' | 'cleared'
+  message: string
+  value: number | null
+  worst_value: number | null
+  started_at: string
+  raised_at: string
+  cleared_at: string | null
+  acknowledged_by: string | null
+  acknowledged_at: string | null
+  last_evaluated_at: string
+  site_code: string | null
+  site_name: string | null
+  device_code: string | null
+  tag_code: string | null
+  incident_id: string | null
+  incident_ref: string | null
+  incident_status: string | null
+  detail: Record<string, unknown>
+  events?: { at: string; actor: string; action: string; note: string | null }[]
+}
+export type AlertRule = {
+  code: string
+  name: string
+  description: string | null
+  kind: 'below' | 'above' | 'state_on' | 'power_no_flow' | 'energy_per_m3'
+  quantity: string | null
+  site_types: string[] | null
+  threshold: number | null
+  clear_at: number | null
+  hold_minutes: number
+  severity: AlertSeverity
+  auto_incident: boolean
+  assign_to: string | null
+  enabled: boolean
+  updated_by: string | null
+  updated_at: string
+  open_alerts: number
+}
+export type AlertSummary = { rows: { status: string; severity: AlertSeverity; n: number }[]; last_run: string | null }
+
+export const alerts = {
+  summary: () => get<AlertSummary>('/api/v1/alerts/summary'),
+  list: (status = 'open') => get<AlertRow[]>(`/api/v1/alerts${qs({ status })}`),
+  get: (id: string) => get<AlertRow>(`/api/v1/alerts/${enc(id)}`),
+  acknowledge: (id: string, note?: string) => send<AlertRow>('POST', `/api/v1/alerts/${enc(id)}/acknowledge`, { note }),
+  openIncident: (id: string) => send<AlertRow>('POST', `/api/v1/alerts/${enc(id)}/incident`),
+  rules: () => get<AlertRule[]>('/api/v1/alerts/rules'),
+  updateRule: (code: string, body: Partial<AlertRule>) => send<AlertRule>('PATCH', `/api/v1/alerts/rules/${enc(code)}`, body),
+  evaluate: () => send<{ as_of: string; raised: number; updated: number; cleared: number; incidents: number }>('POST', '/api/v1/alerts/evaluate'),
+}
+
+// ---------------------------------------------------------------- GIS map
+
+export type MapSite = {
+  code: string
+  name: string
+  site_type: string
+  status: string
+  lat: number | null
+  lon: number | null
+  location_source: 'surveyed' | 'mirrant' | 'approximate' | null
+  location_note: string | null
+  location_updated_by: string | null
+  location_updated_at: string | null
+  device_count: number
+  last_data_at: string | null
+  open_alerts: number
+  alert_level: 1 | 2 | 3 | null
+  open_incidents: number
+}
+
+export const gis = {
+  sites: () => get<MapSite[]>('/api/v1/map/sites'),
+  setLocation: (code: string, body: { lat: number; lon: number; source: 'surveyed' | 'approximate'; note?: string }) =>
+    send<MapSite>('PATCH', `/api/v1/sites/${enc(code)}/location`, body),
 }

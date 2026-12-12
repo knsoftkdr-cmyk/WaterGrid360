@@ -2,6 +2,9 @@ import { Loader2 } from 'lucide-react'
 import { BrowserRouter, Route, Routes } from 'react-router-dom'
 import { AuthProvider, useAuth } from './auth'
 import { Layout } from './components/Layout'
+import { Alerts } from './pages/Alerts'
+import { Analytics } from './pages/Analytics'
+import { MapPage } from './pages/Map'
 import { DeviceDetail } from './pages/DeviceDetail'
 import { Devices } from './pages/Devices'
 import { IncidentDetail } from './pages/IncidentDetail'
@@ -42,6 +45,9 @@ function Gate() {
           <Route path="sites/:code" element={<SiteDetail />} />
           <Route path="devices" element={<Devices />} />
           <Route path="devices/:code" element={<DeviceDetail />} />
+          <Route path="alerts" element={<Alerts />} />
+          <Route path="map" element={<MapPage />} />
+          <Route path="analytics" element={<Analytics />} />
           <Route path="quality" element={<Quality />} />
           <Route path="incidents" element={<Incidents />} />
           <Route path="incidents/:ref" element={<IncidentDetail />} />

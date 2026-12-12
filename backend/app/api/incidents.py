@@ -1,6 +1,7 @@
+import hashlib
 from datetime import datetime
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from pydantic import BaseModel, Field
 
 from ..services.incident_flow import TRANSITIONS, WorkflowError
@@ -124,3 +125,99 @@ def evidence(incident_id: str, body: Evidence, user: User = Depends(active_user)
     if row is None:
         raise HTTPException(404, "Incident not found")
     return row
+
+
+# ---------------------------------------------------------------- photo / file evidence
+MAX_FILE = 8 * 1024 * 1024
+FILE_TYPES = {  # content type -> file signature it must start with
+    "image/jpeg": (b"\xff\xd8\xff",), "image/png": (b"\x89PNG",), "image/webp": (b"RIFF",), "application/pdf": (b"%PDF",),
+}
+
+
+@router.post("/incidents/{incident_id}/evidence/file", status_code=201)
+async def evidence_file(incident_id: str, request: Request,
+                        description: str = Query(min_length=3, max_length=2000),
+                        filename: str = Query(min_length=1, max_length=200),
+                        kind: str = Query("photo", pattern="^(photo|document|reading)$"),
+                        user: User = Depends(active_user), repo: IncidentRepo = Depends(get_incident_repo)) -> dict:
+    """Upload a photo or PDF as evidence. The request body is the file itself."""
+    content_type = (request.headers.get("content-type") or "").split(";")[0].strip().lower()
+    if content_type not in FILE_TYPES:
+        raise HTTPException(415, "Upload a JPG, PNG or WebP photo, or a PDF")
+    data = await request.body()
+    if not data:
+        raise HTTPException(422, "The file is empty")
+    if len(data) > MAX_FILE:
+        raise HTTPException(413, "The file is larger than 8 MB")
+    if not data.startswith(FILE_TYPES[content_type]):
+        raise HTTPException(415, "The file content does not match its type")
+    cur = repo.get(incident_id)
+    if cur is None:
+        raise HTTPException(404, "Incident not found")
+    _allow(user, "evidence", cur)
+    name = filename.replace("\\", "/").split("/")[-1][:200]
+    file = {"filename": name, "content_type": content_type, "data": data, "sha256": hashlib.sha256(data).hexdigest()}
+    try:
+        return repo.add_evidence(incident_id, user.username, kind, description.strip(), None, file=file)
+    except WorkflowError as exc:
+        raise HTTPException(409, str(exc)) from exc
+
+
+@router.get("/evidence/{evidence_id}/file")
+def evidence_download(evidence_id: int, repo: IncidentRepo = Depends(get_incident_repo)) -> Response:
+    f = repo.evidence_file(evidence_id)
+    if f is None:
+        raise HTTPException(404, "File not found")
+    safe = "".join(c for c in f["filename"] if c.isalnum() or c in "._- ") or "evidence"
+    return Response(bytes(f["data"]), media_type=f["content_type"],
+                    headers={"Content-Disposition": f'inline; filename="{safe}"', "Cache-Control": "private, max-age=3600",
+                             "X-Content-Type-Options": "nosniff"})
+
+
+# ---------------------------------------------------------------- work orders
+class NewWorkOrder(BaseModel):
+    task: str = Field(min_length=3, max_length=500)
+    assigned_to: str | None = Field(default=None, max_length=80)
+    due_at: datetime | None = None
+
+
+class FinishWorkOrder(BaseModel):
+    status: str = Field(pattern="^(done|cancelled)$")
+    note: str | None = Field(default=None, max_length=2000)
+
+
+@router.post("/incidents/{incident_id}/work-orders", status_code=201)
+def add_work_order(incident_id: str, body: NewWorkOrder, user: User = Depends(active_user),
+                   repo: IncidentRepo = Depends(get_incident_repo)) -> dict:
+    cur = repo.get(incident_id)
+    if cur is None:
+        raise HTTPException(404, "Incident not found")
+    owner = (cur.get("assigned_to") or "").lower() == user.username.lower()
+    if not (user.can("incident.assign") or (owner and user.can("incident.work"))):
+        raise HTTPException(403, "Only an engineer or the incident owner can add work orders")
+    if body.assigned_to and not user.can("incident.assign") and body.assigned_to.lower() != user.username.lower():
+        raise HTTPException(403, "Only an engineer can give work to someone else")
+    try:
+        return repo.add_work_order(incident_id, user.username, body.task.strip(),
+                                   _check_assignee(repo, body.assigned_to), body.due_at)
+    except WorkflowError as exc:
+        raise HTTPException(409, str(exc)) from exc
+
+
+@router.post("/work-orders/{wo_id}/finish")
+def finish_work_order(wo_id: str, body: FinishWorkOrder, user: User = Depends(active_user),
+                      repo: IncidentRepo = Depends(get_incident_repo)) -> dict:
+    wo = repo.work_order(wo_id)
+    if wo is None:
+        raise HTTPException(404, "Work order not found")
+    me = user.username.lower()
+    if body.status == "cancelled":
+        if not user.can("incident.assign"):
+            raise HTTPException(403, "Only an engineer can cancel a work order")
+    elif not (user.can("incident.assign") or (user.can("incident.work") and me in
+              ((wo["assigned_to"] or "").lower(), (wo["incident_owner"] or "").lower()))):
+        raise HTTPException(403, "Only the person doing this work order can mark it done")
+    try:
+        return repo.finish_work_order(wo_id, user.username, body.status, (body.note or "").strip() or None)
+    except WorkflowError as exc:
+        raise HTTPException(409, str(exc)) from exc
