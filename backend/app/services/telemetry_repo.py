@@ -12,6 +12,7 @@ def hourly_points(rows: list[dict], until: datetime, kind: str) -> list[dict]:
     use_last = "counter" in kind or "total" in kind or kind in ("state", "digital")
     ist = timezone(timedelta(hours=5, minutes=30))
     buckets: dict = {}
+    flags: dict = {}  # quality bits seen in each hour
     for i, row in enumerate(rows):
         t = row["t"].astimezone(ist)
         stop = rows[i + 1]["t"] if i + 1 < len(rows) else until
@@ -24,10 +25,12 @@ def hourly_points(rows: list[dict], until: datetime, kind: str) -> list[dict]:
                 b[0] += row["v"] * seconds
                 b[1] += seconds
                 b[2] = row["v"]
+                flags[hour] = flags.get(hour, 0) | (row.get("q") or 0)
             if part_end >= stop:
                 break
             t = part_end.astimezone(ist)
-    return [{"t": hour, "v": last if use_last or not secs else round(total / secs, 2)}
+    return [{"t": hour, "v": last if use_last or not secs else round(total / secs, 2),
+             **({"q": flags[hour]} if flags.get(hour) else {})}
             for hour, (total, secs, last) in sorted(buckets.items())]
 
 
@@ -36,7 +39,10 @@ def daily_points(rows: list[dict], until: datetime, kind: str) -> list[dict]:
     the last value. A counter that restarts every day gets the highest value recorded that day."""
     ist = timezone(timedelta(hours=5, minutes=30))
     days: dict = {}
+    flags: dict = {}
     for p in hourly_points(rows, until, kind):
+        if p.get("q"):
+            flags[p["t"].replace(hour=0)] = flags.get(p["t"].replace(hour=0), 0) | p["q"]
         days.setdefault(p["t"].replace(hour=0), []).append(p["v"])
     peaks: dict = {}
     if kind == "daily_counter":
@@ -47,7 +53,8 @@ def daily_points(rows: list[dict], until: datetime, kind: str) -> list[dict]:
                 day = t.replace(hour=0, minute=0, second=0, microsecond=0)
                 peaks[day] = max(row["v"], peaks.get(day, row["v"]))
     use_last = "counter" in kind or "total" in kind or kind in ("state", "digital")
-    return [{"t": day, "v": peaks.get(day, v[-1]) if use_last else round(sum(v) / len(v), 2)}
+    return [{"t": day, "v": peaks.get(day, v[-1]) if use_last else round(sum(v) / len(v), 2),
+             **({"q": flags[day]} if flags.get(day) else {})}
             for day, v in sorted(days.items())]
 
 
@@ -95,7 +102,7 @@ class TelemetryRepo:
 
         # Value holding at the window start (storage is change-only).
         before = self.conn.execute(
-            "select value from wg.observation where tag_num = %s and ts < %s order by ts desc limit 1",
+            "select value, quality from wg.observation where tag_num = %s and ts < %s order by ts desc limit 1",
             (num, start),
         ).fetchone()
         count = self.conn.execute(
@@ -105,7 +112,7 @@ class TelemetryRepo:
 
         if hourly or daily or count <= MAX_RAW_POINTS:
             rows = self.conn.execute(
-                "select ts as t, value as v from wg.observation "
+                "select ts as t, value as v, quality as q from wg.observation "
                 "where tag_num = %s and ts >= %s and ts <= %s order by ts",
                 (num, start, end),
             ).fetchall()
@@ -116,7 +123,7 @@ class TelemetryRepo:
                 """
                 select date_bin(%s, ts, %s) as t,
                        (array_agg(value order by ts desc))[1] as v,
-                       min(value) as min, max(value) as max
+                       min(value) as min, max(value) as max, bit_or(quality) as q
                 from wg.observation
                 where tag_num = %s and ts >= %s and ts <= %s
                 group by 1 order by 1
@@ -125,7 +132,7 @@ class TelemetryRepo:
             ).fetchall()
 
         if before and before["value"] is not None and (not rows or rows[0]["t"] > start):
-            rows.insert(0, {"t": start, "v": before["value"]})
+            rows.insert(0, {"t": start, "v": before["value"], "q": before["quality"]})
         if hourly or daily:
             until = min(end, tag["last_ts"]) if tag["last_ts"] else end
             rows = (daily_points if daily else hourly_points)(rows, until, tag["kind"])

@@ -15,21 +15,35 @@ type Row = { t: number } & Record<string, number | null>
 
 function merge(list: Series[]): Row[] {
   // Change-only storage: a value holds until the next change, so forward-fill on the union of timestamps.
-  const pts = list.map((s) => s.points.filter((p) => p.v !== null).map((p) => [new Date(p.t).getTime(), p.v as number] as const))
+  const pts = list.map((s) => s.points.filter((p) => p.v !== null).map((p) => [new Date(p.t).getTime(), p.v as number, p.q ?? 0] as const))
   const times = [...new Set(pts.flatMap((p) => p.map(([t]) => t)))].sort((a, b) => a - b)
   const end = list.length ? new Date(list[0].end).getTime() : 0
   if (times.length && end > times[times.length - 1]) times.push(end)
   const idx = pts.map(() => 0)
   const cur: (number | null)[] = pts.map(() => null)
+  const flag: number[] = pts.map(() => 0)
   return times.map((t) => {
     const row: Row = { t }
     pts.forEach((p, i) => {
-      while (idx[i] < p.length && p[idx[i]][0] <= t) cur[i] = p[idx[i]++][1]
+      while (idx[i] < p.length && p[idx[i]][0] <= t) {
+        flag[i] = p[idx[i]][2]
+        cur[i] = p[idx[i]++][1]
+      }
       const last = list[i].tag.last_ts ? new Date(list[i].tag.last_ts!).getTime() : Infinity
       row[list[i].tag.code] = t <= last ? cur[i] : null
+      row[`q:${list[i].tag.code}`] = t <= last ? flag[i] : 0
     })
     return row
   })
+}
+
+// Text shown under a value in the hover box when the reading is not good.
+// Bit 1 = outside the expected range, bit 128 = corrected by a user.
+function warning(tag: TagRow | undefined, v: number, q: number) {
+  const outside = tag?.kind === 'instant' && ((tag.range_max !== null && v > tag.range_max) || (tag.range_min !== null && v < tag.range_min))
+  if (q & 1 || outside) return { text: 'Bad value: outside expected range', color: '#dc2626' }
+  if (q & 128) return { text: 'Corrected value', color: '#b45309' }
+  return null
 }
 
 const tick = (hours: number) => (ms: number) =>
@@ -188,10 +202,14 @@ export function MultiTrend({ deviceCode, tags, selected, onRemove, height = 340 
                       <div className="mb-1 font-semibold text-slate-600">{formatIST(new Date(label as number).toISOString())}</div>
                       {payload.map((p) => {
                         const t = byCode.get(String(p.dataKey))
+                        const note = warning(t, p.value as number, Number(p.payload?.[`q:${String(p.dataKey)}`] ?? 0))
                         return (
-                          <div key={String(p.dataKey)} className="flex items-center justify-between gap-4">
+                          <div key={String(p.dataKey)}>
+                          <div className="flex items-center justify-between gap-4">
                             <span className="flex items-center gap-1.5"><span className="h-2 w-2 rounded-full" style={{ background: p.color }} />{t?.name ?? String(p.dataKey)}</span>
                             <b className="tabular-nums">{fmtNum(p.value as number, t?.unit)}</b>
+                          </div>
+                          {note && <div className="font-semibold" style={{ color: note.color }}>{note.text}</div>}
                           </div>
                         )
                       })}

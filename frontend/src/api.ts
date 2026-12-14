@@ -88,7 +88,7 @@ export type LatestRow = {
   quality?: number | null
 }
 
-export type SeriesPoint = { t: string; v: number | null; min?: number; max?: number }
+export type SeriesPoint = { t: string; v: number | null; min?: number; max?: number; q?: number }
 
 export type Series = {
   tag: Pick<TagRow, 'code' | 'name' | 'unit' | 'kind' | 'quantity' | 'range_min' | 'range_max'> & { last_ts: string | null }
