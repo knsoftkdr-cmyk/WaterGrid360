@@ -6,6 +6,31 @@ MAX_RAW_POINTS = 4000
 TARGET_BUCKETS = 500
 
 
+def hourly_points(rows: list[dict], until: datetime, kind: str) -> list[dict]:
+    """One point per IST clock hour. Readings (level, flow, pressure) get the time-weighted average,
+    because storage is change-only. Counters and on/off tags get the last value of the hour."""
+    use_last = "counter" in kind or "total" in kind or kind in ("state", "digital")
+    ist = timezone(timedelta(hours=5, minutes=30))
+    buckets: dict = {}
+    for i, row in enumerate(rows):
+        t = row["t"].astimezone(ist)
+        stop = rows[i + 1]["t"] if i + 1 < len(rows) else until
+        while True:
+            hour = t.replace(minute=0, second=0, microsecond=0)
+            part_end = min(stop, hour + timedelta(hours=1))
+            if row["v"] is not None:
+                b = buckets.setdefault(hour, [0.0, 0.0, 0.0])  # weighted sum, seconds, last value
+                seconds = max(0.0, (part_end - t).total_seconds())
+                b[0] += row["v"] * seconds
+                b[1] += seconds
+                b[2] = row["v"]
+            if part_end >= stop:
+                break
+            t = part_end.astimezone(ist)
+    return [{"t": hour, "v": last if use_last or not secs else round(total / secs, 2)}
+            for hour, (total, secs, last) in sorted(buckets.items())]
+
+
 class TelemetryRepo:
     def __init__(self, conn):
         self.conn = conn
@@ -33,7 +58,8 @@ class TelemetryRepo:
         row = self.conn.execute("select max(ts) as ts from wg.tag_latest").fetchone()
         return min(row["ts"], now) if row and row["ts"] else now
 
-    def series(self, device_code: str, tag_code: str, hours: float, end: datetime | None = None) -> dict | None:
+    def series(self, device_code: str, tag_code: str, hours: float, end: datetime | None = None,
+               hourly: bool = False) -> dict | None:
         tag = self.conn.execute(
             "select t.num, t.code, t.name, t.unit, t.kind, t.quantity, t.range_min, t.range_max, tl.ts as last_ts "
             "from wg.tag t join wg.device d on d.id = t.device_id "
@@ -57,7 +83,7 @@ class TelemetryRepo:
             (num, start, end),
         ).fetchone()["n"]
 
-        if count <= MAX_RAW_POINTS:
+        if hourly or count <= MAX_RAW_POINTS:
             rows = self.conn.execute(
                 "select ts as t, value as v from wg.observation "
                 "where tag_num = %s and ts >= %s and ts <= %s order by ts",
@@ -80,6 +106,10 @@ class TelemetryRepo:
 
         if before and before["value"] is not None and (not rows or rows[0]["t"] > start):
             rows.insert(0, {"t": start, "v": before["value"]})
+        if hourly:
+            until = min(end, tag["last_ts"]) if tag["last_ts"] else end
+            rows = hourly_points(rows, until, tag["kind"])
+            bucket = timedelta(hours=1)
         return {
             "tag": tag,
             "start": start,

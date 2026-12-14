@@ -22,6 +22,7 @@ def series(
     hours: float = Query(24, gt=0, le=24 * 400),
     start: datetime | None = None,
     end: datetime | None = None,
+    hourly: bool = False,
     repo: TelemetryRepo = Depends(get_telemetry_repo),
 ) -> dict:
     if start and end:
@@ -31,7 +32,7 @@ def series(
         hours = (end - start).total_seconds() / 3600
     else:
         end = repo.data_end(get_settings().data_mode)
-    result = repo.series(device_code, tag_code, hours, end=end)
+    result = repo.series(device_code, tag_code, hours, end=end, hourly=hourly)
     if result is None:
         raise HTTPException(status_code=404, detail=f"Tag {tag_code} not found on {device_code}")
     return result

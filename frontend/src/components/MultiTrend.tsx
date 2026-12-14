@@ -49,13 +49,14 @@ export function MultiTrend({ deviceCode, tags, selected, onRemove, height = 340 
   const [custom, setCustom] = useState(false)
   const [from, setFrom] = useState('')
   const [to, setTo] = useState('')
+  const [hourly, setHourly] = useState(false)
   const [range, setRange] = useState<DateRange>()
   // Inputs are read as IST, whatever the computer's time zone is.
   const picked = from && to && to > from ? { start: `${from}:00+05:30`, end: `${to}:00+05:30` } : undefined
   const hours = range ? (Date.parse(range.end) - Date.parse(range.start)) / 3600000 : preset
   const [hidden, setHidden] = useState<Set<string>>(new Set())
-  const key = `${deviceCode}|${selected.join(',')}|${hours}|${range?.start}|${range?.end}`
-  const res = useLoad(() => Promise.all(selected.map((c) => api.series(deviceCode, c, hours, range))), key)
+  const key = `${deviceCode}|${selected.join(',')}|${hours}|${range?.start}|${range?.end}|${hourly}`
+  const res = useLoad(() => Promise.all(selected.map((c) => api.series(deviceCode, c, hours, range, hourly))), key)
   const list = res.data ?? []
   // "Today" is the day of the newest data (export data can be older than the calendar date).
   const [dataEnd, setDataEnd] = useState<string>()
@@ -105,6 +106,10 @@ export function MultiTrend({ deviceCode, tags, selected, onRemove, height = 340 
           })}
         </div>
         <div className="inline-flex rounded-lg bg-slate-100 p-0.5">
+          <button type="button" onClick={() => setHourly((h) => !h)} title="One value per hour"
+            className={`mr-2 rounded-md border border-slate-300 px-2.5 py-1 text-xs font-semibold transition ${hourly ? 'bg-navy text-white' : 'text-slate-500 hover:text-ink'}`}>
+            Hourly
+          </button>
           <button type="button" onClick={showToday}
             className={`rounded-md px-2.5 py-1 text-xs font-semibold transition ${today ? 'bg-water-400 text-navy shadow-sm' : 'text-slate-500 hover:text-ink'}`}>
             Today
