@@ -64,8 +64,10 @@ export function MultiTrend({ deviceCode, tags, selected, onRemove, height = 340 
   const hours = range ? (Date.parse(range.end) - Date.parse(range.start)) / 3600000 : preset
   const [hidden, setHidden] = useState<Set<string>>(new Set())
   const key = `${deviceCode}|${selected.join(',')}|${hours}|${range?.start}|${range?.end}|${hourly}`
-  const res = useLoad(() => Promise.all(selected.map((c) => api.series(deviceCode, c, hours, range, hourly))), key)
-  const list = res.data ?? []
+  const res = useLoad(() => Promise.all(selected.map((c) => api.series(deviceCode, c, hours, range, hourly))), key, 60_000)
+  // Unchanged readings keep the same array, so the one-minute update does not reset the zoom.
+  const signature = JSON.stringify(res.data ?? [])
+  const list = useMemo(() => res.data ?? [], [signature])
   // "Today" is the day of the newest data (export data can be older than the calendar date).
   const [dataEnd, setDataEnd] = useState<string | undefined>(saved.dataEnd)
   const [today, setToday] = useState(saved.today ?? false)
