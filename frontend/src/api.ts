@@ -138,6 +138,9 @@ export async function download(path: string, fallbackName: string): Promise<void
 
 const enc = encodeURIComponent
 
+export type DateRange = { start: string; end: string }
+const rangeQs = (r?: DateRange) => (r ? `&start=${encodeURIComponent(r.start)}&end=${encodeURIComponent(r.end)}` : '')
+
 export const api = {
   health: () => get<Health>('/api/health'),
   summary: () => get<Summary>('/api/v1/summary'),
@@ -147,8 +150,8 @@ export const api = {
   latest: () => get<LatestRow[]>('/api/v1/latest'),
   devices: () => get<DeviceListRow[]>('/api/v1/devices'),
   device: (code: string) => get<DeviceListRow>(`/api/v1/devices/${enc(code)}`),
-  series: (deviceCode: string, tagCode: string, hours: number) =>
-    get<Series>(`/api/v1/devices/${enc(deviceCode)}/tags/${enc(tagCode)}/series?hours=${hours}`),
+  series: (deviceCode: string, tagCode: string, hours: number, range?: DateRange) =>
+    get<Series>(`/api/v1/devices/${enc(deviceCode)}/tags/${enc(tagCode)}/series?hours=${hours}${rangeQs(range)}`),
 }
 
 // ---------------------------------------------------------------- data quality (DATA-04 / DATA-07)
@@ -261,7 +264,7 @@ export const qa = {
     send<{ id: number; status: string }>('POST', `/api/v1/quality/rejected/${id}/ignore`, body),
   imports: () => get<ImportBatch[]>('/api/v1/imports'),
   completeness: () => get<CompletenessRow[]>('/api/v1/quality/completeness'),
-  exportUrl: (device: string, tag: string, hours: number) => `/api/v1/devices/${enc(device)}/tags/${enc(tag)}/export.csv?hours=${hours}`,
+  exportUrl: (device: string, tag: string, hours: number, range?: DateRange) => `/api/v1/devices/${enc(device)}/tags/${enc(tag)}/export.csv?hours=${hours}${rangeQs(range)}`,
 }
 
 // ---------------------------------------------------------------- incidents (workflow)

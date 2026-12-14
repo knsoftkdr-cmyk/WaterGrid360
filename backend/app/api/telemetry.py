@@ -1,3 +1,5 @@
+from datetime import datetime
+
 from fastapi import APIRouter, Depends, HTTPException, Query
 
 from ..config import get_settings
@@ -18,9 +20,18 @@ def series(
     device_code: str,
     tag_code: str,
     hours: float = Query(24, gt=0, le=24 * 400),
+    start: datetime | None = None,
+    end: datetime | None = None,
     repo: TelemetryRepo = Depends(get_telemetry_repo),
 ) -> dict:
-    result = repo.series(device_code, tag_code, hours, end=repo.data_end(get_settings().data_mode))
+    if start and end:
+        # custom range chosen on the chart (both carry a time zone)
+        if start.tzinfo is None or end.tzinfo is None or end <= start:
+            raise HTTPException(status_code=422, detail="End must be after start")
+        hours = (end - start).total_seconds() / 3600
+    else:
+        end = repo.data_end(get_settings().data_mode)
+    result = repo.series(device_code, tag_code, hours, end=end)
     if result is None:
         raise HTTPException(status_code=404, detail=f"Tag {tag_code} not found on {device_code}")
     return result
