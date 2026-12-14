@@ -20,6 +20,18 @@ class Settings(BaseSettings):
     data_mode: str = "export"
     # Alert rules are checked this often in the background; 0 turns the background check off.
     alert_interval_minutes: int = 5
+    # AI agents (Gemini). The key stays in .env / the server environment and is never sent to the browser.
+    gemini_api_key: str = ""
+    gemini_model: str = "gemini-3.5-flash-lite"
+    # E-mail for password reset links (SMTP; e.g. smtp.gmail.com, 587, a Gmail app password)
+    smtp_host: str = ""
+    smtp_port: int = 587
+    smtp_user: str = ""
+    smtp_password: str = ""
+    smtp_from: str = ""            # e.g. "WaterGrid 360 <alerts@example.com>"
+    app_url: str = "http://localhost:5173"   # where the reset link points
+    # Connections each API process keeps to Postgres. The Supabase session pooler allows 15 in total.
+    db_pool_max: int = 6
 
     @property
     def cors_origin_list(self) -> list[str]:

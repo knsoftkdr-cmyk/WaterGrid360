@@ -1,12 +1,13 @@
-import { ArrowLeft, Info, LayoutDashboard, LineChart, MapPin, Plus } from 'lucide-react'
+import { ArrowLeft, ChevronDown, Info, MapPin, Plus } from 'lucide-react'
 import { useEffect, useMemo, useState, type ReactNode } from 'react'
 import { Link, useParams, useSearchParams } from 'react-router-dom'
 import { api, qa, type DeviceListRow, type TagRow } from '../api'
-import { MAX_SERIES, MultiTrend, SERIES_COLORS } from '../components/MultiTrend'
+import { MAX_SERIES, MultiTrend } from '../components/MultiTrend'
 import { FreshDot, Loading, Notice, SampleChip } from '../components/ui'
 import { CounterTile, FlowPipe, Gauge, Lamp, PumpWidget, TankWidget } from '../components/widgets'
 import { deviceKind, KIND_LABEL, mirrantSections, mirrantType } from '../deviceKinds'
 import { fmtNum, formatIST, freshness, outOfRange, timeAgo, useLoad } from '../hooks'
+import { tr } from '../i18n'
 
 function Widget({ tag, selected, onSelect, index, wide = false, children }: { tag: TagRow; selected: boolean; onSelect: () => void; index: number; wide?: boolean; children: ReactNode }) {
   return (
@@ -62,14 +63,6 @@ function SectionWidgets({ tags, selected, onSelect }: { tags: TagRow[]; selected
   return <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">{out}</div>
 }
 
-type View = 'dashboard' | 'trends' | 'info'
-
-const VIEWS: { key: View; label: string; icon: ReactNode }[] = [
-  { key: 'dashboard', label: 'Dashboard', icon: <LayoutDashboard size={16} /> },
-  { key: 'trends', label: 'Trends', icon: <LineChart size={16} /> },
-  { key: 'info', label: 'Information', icon: <Info size={16} /> },
-]
-
 function InfoView({ d, tags, onTrend }: { d: DeviceListRow; tags: TagRow[]; onTrend: (code: string) => void }) {
   const rows: [string, ReactNode][] = [
     ['Mirrant device ID', <span className="font-mono">{d.vendor_device_id ?? 'pending'}</span>],
@@ -100,7 +93,7 @@ function InfoView({ d, tags, onTrend }: { d: DeviceListRow; tags: TagRow[]; onTr
       <section className="animate-fade-up overflow-hidden rounded-lg border border-slate-200" style={{ animationDelay: '80ms' }}>
         <div className="flex items-center justify-between border-b border-slate-200 bg-slate-50/70 px-5 py-2.5">
           <span className="text-[12px] font-semibold uppercase tracking-wider text-slate-500">Tags ({tags.length})</span>
-          <span className="text-[11px] text-slate-400">Click a row to open its trend</span>
+          <span className="text-[11px] text-slate-400">Click a row to draw its trend</span>
         </div>
         <div className="max-h-[560px] overflow-auto">
           <table className="w-full text-sm">
@@ -137,48 +130,6 @@ function InfoView({ d, tags, onTrend }: { d: DeviceListRow; tags: TagRow[]; onTr
   )
 }
 
-function TrendsView({ code, tags, chosen, setChosen }: { code: string; tags: TagRow[]; chosen: string[]; setChosen: (c: string[]) => void }) {
-  const sections = mirrantSections(tags.filter((t) => t.last_ts))
-  const toggle = (c: string) =>
-    setChosen(chosen.includes(c) ? chosen.filter((x) => x !== c) : chosen.length >= MAX_SERIES ? chosen : [...chosen, c])
-  return (
-    <div className="grid gap-5 xl:grid-cols-[260px_1fr]">
-      <aside className="animate-fade-up overflow-hidden rounded-lg border border-slate-200">
-        <div className="border-b border-slate-200 bg-slate-50/70 px-4 py-2.5 text-[12px] font-semibold uppercase tracking-wider text-slate-500">
-          Pick up to {MAX_SERIES} tags
-        </div>
-        <div className="side-scroll max-h-[620px] overflow-y-auto p-2">
-          {sections.map((s) => (
-            <div key={s.key} className="mb-2">
-              <div className="px-2 pb-1 pt-2 text-[10px] font-semibold uppercase tracking-[0.15em] text-slate-400">{s.label}</div>
-              {s.tags.map((t) => {
-                const on = chosen.includes(t.code)
-                const full = !on && chosen.length >= MAX_SERIES
-                return (
-                  <button key={t.code} type="button" disabled={full} onClick={() => toggle(t.code)}
-                    className={`flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-[13px] transition ${on ? 'bg-water-50 font-medium text-ink' : 'text-slate-600 hover:bg-slate-50'} disabled:opacity-40`}>
-                    <span className="flex h-4 w-4 shrink-0 items-center justify-center rounded border"
-                      style={on ? { background: SERIES_COLORS[chosen.indexOf(t.code)], borderColor: SERIES_COLORS[chosen.indexOf(t.code)] } : { borderColor: '#cbd5e1' }} />
-                    <span className="flex-1 truncate">{t.name}</span>
-                    <span className="text-[11px] text-slate-400">{t.unit}</span>
-                  </button>
-                )
-              })}
-            </div>
-          ))}
-        </div>
-      </aside>
-      <section className="animate-fade-up rounded-lg border border-slate-200 p-5" style={{ animationDelay: '80ms' }}>
-        {chosen.length ? (
-          <MultiTrend deviceCode={code} tags={tags} selected={chosen} onRemove={(c) => setChosen(chosen.filter((x) => x !== c))} height={420} />
-        ) : (
-          <div className="flex h-[420px] items-center justify-center text-sm text-slate-400">Pick a tag on the left to draw it.</div>
-        )}
-      </section>
-    </div>
-  )
-}
-
 export function DeviceDetail() {
   const { code = '' } = useParams()
   const [params, setParams] = useSearchParams()
@@ -186,7 +137,6 @@ export function DeviceDetail() {
   const tags = useLoad(() => api.tags(code), code, 60_000)
   const issues = useLoad(() => qa.issues({ status: 'active' }), code)
   const sections = useMemo(() => mirrantSections(tags.data ?? []), [tags.data])
-  const view = (params.get('view') as View) || 'dashboard'
   const active = sections.find((s) => s.key === params.get('section')) ?? sections[0]
   const [chosen, setChosen] = useState<string[]>([])
 
@@ -198,20 +148,12 @@ export function DeviceDetail() {
 
   // Dashboard: the first series follows the selected widget of the open section.
   useEffect(() => {
-    if (view !== 'dashboard' || !active) return
+    if (!active) return
     if (!chosen.length || !active.tags.some((t) => t.code === chosen[0])) {
       const first = active.tags.find((t) => t.last_value !== null) ?? active.tags[0]
       setChosen([first.code])
     }
-  }, [active, chosen, view])
-
-  // Trends: start with something useful drawn.
-  useEffect(() => {
-    if (view === 'trends' && !chosen.length && tags.data) {
-      const first = tags.data.find((t) => t.last_ts && t.kind !== 'digital')
-      if (first) setChosen([first.code])
-    }
-  }, [view, chosen.length, tags.data])
+  }, [active, chosen])
 
   if (device.loading && !device.data) return <Loading />
   if (device.error) return <Notice kind="error">{device.error}</Notice>
@@ -262,15 +204,7 @@ export function DeviceDetail() {
         </div>
       </div>
 
-      <div className="mb-5 flex flex-wrap items-center justify-between gap-3 border-b border-slate-200">
-        <div className="flex gap-1">
-          {VIEWS.map((v) => (
-            <button key={v.key} type="button" onClick={() => setParam('view', v.key)}
-              className={`-mb-px inline-flex items-center gap-2 border-b-2 px-4 py-2.5 text-sm font-semibold transition ${view === v.key ? 'border-water-400 text-navy' : 'border-transparent text-slate-500 hover:text-ink'}`}>
-              {v.icon}{v.label}
-            </button>
-          ))}
-        </div>
+      <div className="mb-3">
         {devIssues.length > 0 && (
           <div className="flex flex-wrap gap-1.5 pb-2">
             {devIssues.slice(0, 4).map((i) => (
@@ -283,12 +217,8 @@ export function DeviceDetail() {
         )}
       </div>
 
-      {tags.loading && !tags.data ? <Loading /> : view === 'info' ? (
-        <InfoView d={d} tags={tags.data ?? []} onTrend={(c) => { setChosen([c]); setParam('view', 'trends') }} />
-      ) : d.tags_with_data === 0 ? (
-        <Notice kind="info">No readings for this device yet. See the Information tab for its tags.</Notice>
-      ) : view === 'trends' ? (
-        <TrendsView code={d.code} tags={tags.data ?? []} chosen={chosen} setChosen={setChosen} />
+      {tags.loading && !tags.data ? <Loading /> : d.tags_with_data === 0 ? (
+        <Notice kind="info">No readings for this device yet. Its tags are listed under Device details below.</Notice>
       ) : (
         <>
           <div className="mb-5 flex gap-1 overflow-x-auto rounded-xl bg-slate-50 p-1 ring-1 ring-slate-200">
@@ -330,6 +260,18 @@ export function DeviceDetail() {
             </section>
           )}
         </>
+      )}
+
+      {tags.data && (
+        <details className="group mt-6 animate-fade-up rounded-lg border border-slate-200 bg-white" open={d.tags_with_data === 0}>
+          <summary className="flex cursor-pointer list-none items-center justify-between px-5 py-3 text-[13px] font-semibold text-navy hover:bg-slate-50">
+            <span className="inline-flex items-center gap-2"><Info size={16} className="text-water-600" />{tr('Device details & all tags')} <span className="font-normal text-slate-400">({d.tag_count})</span></span>
+            <ChevronDown size={16} className="text-slate-400 transition group-open:rotate-180" />
+          </summary>
+          <div className="border-t border-slate-100 p-5">
+            <InfoView d={d} tags={tags.data} onTrend={(c) => { setChosen([c]); window.scrollTo({ top: 0, behavior: 'smooth' }) }} />
+          </div>
+        </details>
       )}
     </>
   )

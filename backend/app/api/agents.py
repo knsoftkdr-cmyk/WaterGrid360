@@ -1,0 +1,123 @@
+from fastapi import APIRouter, Depends, HTTPException
+from pydantic import BaseModel, Field
+
+from ..config import get_settings
+from ..services.agents import Agent, AgentError, SuggestionRepo, gemini_caller, latest_run
+from ..services.auth import User
+from ..services.incident_flow import WorkflowError
+from ..services.incident_repo import IncidentRepo
+from .deps import _conn, active_user, require
+
+router = APIRouter(prefix="/api/v1", tags=["agents"])
+
+
+class Turn(BaseModel):
+    role: str = Field(pattern="^(user|assistant)$")
+    text: str = Field(max_length=4000)
+
+
+class Ask(BaseModel):
+    question: str = Field(min_length=2, max_length=1000)
+    history: list[Turn] = Field(default_factory=list, max_length=12)
+    language: str = Field(default="en", pattern="^(en|te)$")  # the screen language the person chose
+
+
+class Decision(BaseModel):
+    accept: bool
+    note: str | None = Field(default=None, max_length=1000)
+    work_orders: list[int] = Field(default_factory=list, max_length=4)  # indexes of suggested work orders to create
+
+
+def get_llm():
+    """The model caller; tests replace this dependency with a fake."""
+    s = get_settings()
+    if not s.gemini_api_key.strip():
+        raise HTTPException(503, "AI agents are not set up: add GEMINI_API_KEY to the server's .env file")
+    return gemini_caller(s.gemini_api_key.strip(), s.gemini_model), s.gemini_model
+
+
+def get_conn():
+    with _conn() as conn:
+        yield conn
+
+
+@router.get("/agents/status")
+def status() -> dict:
+    s = get_settings()
+    return {"enabled": bool(s.gemini_api_key.strip()), "model": s.gemini_model}
+
+
+@router.post("/agents/ask")
+def ask(body: Ask, user: User = Depends(active_user), llm=Depends(get_llm), conn=Depends(get_conn)) -> dict:
+    """Ask WaterGrid: questions answered from WaterGrid data through read-only tools."""
+    call, model = llm
+    try:
+        return Agent(conn, call, model, get_settings().data_mode).ask(
+            user.username, body.question.strip(), [h.model_dump() for h in body.history], body.language)
+    except AgentError as exc:
+        raise HTTPException(502, str(exc)) from exc
+
+
+@router.post("/incidents/{ref}/investigate")
+def investigate(ref: str, user: User = Depends(require("incident.work")), llm=Depends(get_llm),
+                conn=Depends(get_conn)) -> dict:
+    """Incident Investigator: probable causes with evidence and suggested work orders, for a person to review."""
+    call, model = llm
+    try:
+        return Agent(conn, call, model, get_settings().data_mode).investigate(user.username, ref)
+    except LookupError as exc:
+        raise HTTPException(404, str(exc)) from exc
+    except AgentError as exc:
+        raise HTTPException(502, str(exc)) from exc
+
+
+@router.get("/incidents/{ref}/suggestions")
+def suggestions(ref: str, conn=Depends(get_conn)) -> list[dict]:
+    return SuggestionRepo(conn).for_incident(ref)
+
+
+@router.post("/suggestions/{suggestion_id}/decide")
+def decide(suggestion_id: str, body: Decision, user: User = Depends(require("incident.assign")),
+           conn=Depends(get_conn)) -> dict:
+    """An engineer accepts (optionally creating the chosen work orders) or rejects an AI suggestion."""
+    incidents = IncidentRepo(conn)
+    try:
+        row = SuggestionRepo(conn).decide(
+            suggestion_id, user.username, body.accept, (body.note or "").strip() or None, body.work_orders,
+            lambda ref, task: incidents.add_work_order(ref, user.username, task, None, None))
+    except (ValueError, WorkflowError) as exc:
+        raise HTTPException(409, str(exc)) from exc
+    if row is None:
+        raise HTTPException(404, "Suggestion not found")
+    return row
+
+
+@router.get("/agents/briefing")
+def latest_briefing(conn=Depends(get_conn)) -> dict | None:
+    return latest_run(conn, "briefing")
+
+
+@router.post("/agents/briefing")
+def new_briefing(user: User = Depends(require("incident.work")), llm=Depends(get_llm), conn=Depends(get_conn)) -> dict:
+    """Daily Briefing: yesterday's supply and energy, what needs attention, overdue work, faulty sensors (EN + TE)."""
+    call, model = llm
+    try:
+        return Agent(conn, call, model, get_settings().data_mode).briefing(user.username)
+    except AgentError as exc:
+        raise HTTPException(502, str(exc)) from exc
+
+
+@router.get("/agents/triage")
+def latest_triage(conn=Depends(get_conn)) -> dict | None:
+    return latest_run(conn, "triage")
+
+
+@router.post("/agents/triage")
+def new_triage(user: User = Depends(require("quality.acknowledge")), llm=Depends(get_llm),
+               conn=Depends(get_conn)) -> dict:
+    """Data Quality Triage: groups open issues by root cause and separates sensor faults from real problems."""
+    call, model = llm
+    try:
+        return Agent(conn, call, model, get_settings().data_mode).triage(user.username)
+    except AgentError as exc:
+        raise HTTPException(502, str(exc)) from exc

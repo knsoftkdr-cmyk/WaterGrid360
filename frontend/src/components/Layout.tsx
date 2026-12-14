@@ -1,3 +1,4 @@
+import { AlertToasts } from './AlertToasts'
 import {
   AlertOctagon, AlertTriangle, Factory, Waves, CalendarDays, ChevronDown, ChevronRight, ClipboardList, Clock, Cpu, Database, Home,
   LayoutDashboard, MapPin, Menu, Search, WifiOff,
@@ -9,6 +10,9 @@ import { Link, NavLink, Outlet, useLocation, useNavigate } from 'react-router-do
 import { alerts as alertApi, api, qa } from '../api'
 import { useAuth, useMe } from '../auth'
 import { ChangePassword } from '../pages/Login'
+import { AskWaterGrid } from './AskWaterGrid'
+import { LanguageMenu } from './LanguageMenu'
+import { tr } from '../i18n'
 import { formatIST, freshness, setDataNow, useLoad } from '../hooks'
 
 type Item = { to: string; label: string; icon: ReactNode; end?: boolean; soon?: boolean; badge?: 'issues' | 'silent' | 'alerts' }
@@ -22,10 +26,15 @@ const GROUPS: { title: string; items: Item[] }[] = [
       { to: '/ips', label: 'IPS', icon: <Waves size={18} /> },
       { to: '/devices', label: 'Devices', icon: <Cpu size={18} />, badge: 'silent' },
       { to: '/map', label: 'Map', icon: <MapIcon size={18} /> },
-      { to: '/sites', label: 'Assets', icon: <MapPin size={18} /> },
+      { to: '/sites', label: 'Sites', icon: <MapPin size={18} /> },
     ],
   },
-  { title: 'Analytics', items: [{ to: '/analytics', label: 'Operations', icon: <BarChart3 size={18} /> }] },
+  {
+    title: 'Analytics',
+    items: [
+      { to: '/analytics', label: 'Operations', icon: <BarChart3 size={18} /> },
+    ],
+  },
   { title: 'Data', items: [{ to: '/quality', label: 'Data quality', icon: <AlertTriangle size={18} />, badge: 'issues' }] },
   {
     title: 'Operations',
@@ -41,7 +50,7 @@ const PAGE: Record<string, { title: string; icon: ReactNode }> = {
   '': { title: 'Overview', icon: <LayoutDashboard size={16} /> },
   wtp: { title: 'Water treatment plant', icon: <Factory size={16} /> },
   ips: { title: 'Pumping stations', icon: <Waves size={16} /> },
-  sites: { title: 'Assets', icon: <MapPin size={16} /> },
+  sites: { title: 'Sites', icon: <MapPin size={16} /> },
   devices: { title: 'Devices', icon: <Cpu size={16} /> },
   map: { title: 'Scheme map', icon: <MapIcon size={16} /> },
   alerts: { title: 'Alerts', icon: <Bell size={16} /> },
@@ -166,10 +175,10 @@ export function Layout() {
             <span className="block text-[19px] font-extrabold tracking-tight">
               WaterGrid<span className="bg-gradient-to-r from-water-400 to-[#2fa8ff] bg-clip-text text-transparent">360</span>
             </span>
-            <span className="mt-0.5 block text-[8.5px] font-medium uppercase tracking-[0.18em] text-white/55">Monitor · Manage · Conserve</span>
+            <span className="mt-0.5 block text-[8.5px] font-medium uppercase tracking-[0.18em] text-white/55">{tr('Monitor · Manage · Conserve')}</span>
           </span>
         </Link>
-        <HoverTip label={open ? 'Collapse menu' : 'Expand menu'}>
+        <HoverTip label={tr(open ? 'Collapse menu' : 'Expand menu')}>
           <button type="button" onClick={toggle} aria-label="Toggle menu"
             className="hidden h-9 w-9 items-center justify-center rounded-md bg-white/10 transition hover:bg-water-400 hover:text-navy md:flex">
             <Menu size={18} />
@@ -177,10 +186,10 @@ export function Layout() {
         </HoverTip>
 
         <div className="ml-2 flex items-center gap-1">
-          <TopIcon to="/alerts" title="Alerts needing attention" count={newAlerts} tone="bg-red-500"><Bell size={19} /></TopIcon>
-          <TopIcon to="/quality?severity=critical" title="Critical data issues" count={critical} tone="bg-red-500"><AlertOctagon size={19} /></TopIcon>
-          <TopIcon to="/quality?severity=warning" title="Warnings" count={warnings} tone="bg-amber-500"><AlertTriangle size={19} /></TopIcon>
-          <TopIcon to="/devices" title="Devices not reporting" count={silent} tone="bg-water-500"><WifiOff size={19} /></TopIcon>
+          <TopIcon to="/alerts" title={tr('Alerts needing attention')} count={newAlerts} tone="bg-red-500"><Bell size={19} /></TopIcon>
+          <TopIcon to="/quality?severity=critical" title={tr('Critical data issues')} count={critical} tone="bg-red-500"><AlertOctagon size={19} /></TopIcon>
+          <TopIcon to="/quality?severity=warning" title={tr('Warnings')} count={warnings} tone="bg-amber-500"><AlertTriangle size={19} /></TopIcon>
+          <TopIcon to="/devices" title={tr('Devices not reporting')} count={silent} tone="bg-water-500"><WifiOff size={19} /></TopIcon>
         </div>
 
         <div className="mx-auto hidden items-center divide-x divide-white/10 whitespace-nowrap rounded-full bg-black/25 px-2 py-1.5 text-[13px] text-slate-200 shadow-inner lg:flex">
@@ -194,10 +203,11 @@ export function Layout() {
           </span>
           <span className="hidden items-center gap-2 px-3 xl:flex">
             <Database size={14} className="text-water-400" />
-            Data as of <b className="font-semibold text-white">{asOf ? formatIST(asOf) : '—'}</b>
+            {tr('Data as of')} <b className="font-semibold text-white">{asOf ? formatIST(asOf) : '—'}</b>
           </span>
         </div>
 
+        <LanguageMenu />
         <UserMenu />
       </header>
 
@@ -207,11 +217,11 @@ export function Layout() {
           {open ? (
             <label className="relative mx-3 mt-3 block">
               <Search size={14} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
-              <input value={menuQ} onChange={(e) => setMenuQ(e.target.value)} placeholder="Search menu…"
+              <input value={menuQ} onChange={(e) => setMenuQ(e.target.value)} placeholder={tr('Search menu…')}
                 className="w-full rounded-md bg-black/20 py-2 pl-9 pr-3 text-sm text-white placeholder:text-slate-400 outline-none ring-1 ring-white/5 transition focus:ring-water-400" />
             </label>
           ) : (
-            <HoverTip side="right" label="Open menu to search">
+            <HoverTip side="right" label={tr('Open menu to search')}>
               <button type="button" onClick={toggle} className="mt-3 flex w-full justify-center text-slate-400 hover:text-white"><Search size={16} /></button>
             </HoverTip>
           )}
@@ -227,7 +237,7 @@ export function Layout() {
                   {open ? (
                     <button type="button" onClick={() => flip(g.title)} aria-expanded={expanded}
                       className="mx-3 mb-1.5 flex w-[calc(100%-1.5rem)] items-center justify-between rounded-full bg-black/20 px-3 py-1 text-[10px] font-semibold uppercase tracking-[0.15em] text-slate-300 transition hover:bg-black/30 hover:text-white">
-                      {g.title} menu
+                      {tr(g.title)} {tr('menu')}
                       <span className="flex items-center gap-1.5">
                         {!expanded && <span className="rounded-full bg-water-400/90 px-1.5 text-[9px] font-bold tracking-normal text-navy">{items.length}</span>}
                         <ChevronDown size={13} className={`text-water-400 transition-transform duration-300 ${expanded ? '' : '-rotate-90'}`} />
@@ -240,15 +250,15 @@ export function Layout() {
                   <div className="overflow-hidden">
                   {items.map((n) =>
                     n.soon ? (
-                      <HoverTip key={n.to} side="right" disabled={open} label={`${n.label} · soon`}>
+                      <HoverTip key={n.to} side="right" disabled={open} label={`${tr(n.label)} · ${tr('soon')}`}>
                       <span
                         className={`flex items-center gap-3 py-2.5 text-sm text-slate-400/60 ${open ? 'px-5' : 'justify-center'}`}>
                         {n.icon}
-                        {open && <><span className="flex-1">{n.label}</span><span className="rounded bg-water-400/80 px-1.5 text-[10px] font-bold text-navy">SOON</span></>}
+                        {open && <><span className="flex-1">{tr(n.label)}</span><span className="rounded bg-water-400/80 px-1.5 text-[10px] font-bold text-navy">SOON</span></>}
                       </span>
                       </HoverTip>
                     ) : (
-                      <HoverTip key={n.to} side="right" disabled={open} label={n.label}>
+                      <HoverTip key={n.to} side="right" disabled={open} label={tr(n.label)}>
                       <NavLink to={n.to} end={n.end}
                         className={({ isActive }) =>
                           `group relative flex items-center gap-3 py-2.5 text-sm transition-colors duration-200 ${open ? 'px-5' : 'justify-center'} ${
@@ -259,7 +269,7 @@ export function Layout() {
                           <>
                             <span className={`absolute inset-y-0 left-0 w-[3px] bg-water-400 transition-opacity ${isActive ? 'opacity-100' : 'opacity-0'}`} />
                             <span className={`transition-transform duration-200 group-hover:scale-110 ${isActive ? 'text-water-400' : ''}`}>{n.icon}</span>
-                            {open && <><span className="flex-1">{n.label}</span>{badgeFor(n.badge)}</>}
+                            {open && <><span className="flex-1">{tr(n.label)}</span>{badgeFor(n.badge)}</>}
                           </>
                         )}
                       </NavLink>
@@ -275,14 +285,14 @@ export function Layout() {
 
           {open && (
             <div className="m-3 rounded-lg bg-black/20 p-3 text-[12px]">
-              <div className="mb-2 text-[10px] font-semibold uppercase tracking-[0.15em] text-slate-400">Telemetry</div>
+              <div className="mb-2 text-[10px] font-semibold uppercase tracking-[0.15em] text-slate-400">{tr('Telemetry')}</div>
               {([
                 ['Devices reporting', deviceList.data ? `${devices - silent}/${devices}` : '—', 'bg-emerald-400'],
                 ['Sites', summary.data?.sites ?? '—', 'bg-water-400'],
                 ['Critical issues', quality.data ? critical : '—', 'bg-red-400'],
               ] as const).map(([k, v, dot]) => (
                 <div key={k} className="flex items-center justify-between py-0.5 text-slate-300">
-                  <span>{k}</span>
+                  <span>{tr(k)}</span>
                   <span className="flex items-center gap-2 font-semibold tabular-nums text-white">{v}<span className={`h-2 w-2 rounded-full ${dot}`} /></span>
                 </div>
               ))}
@@ -296,7 +306,7 @@ export function Layout() {
             <div className="flex h-12 items-stretch border-b border-slate-200 bg-slate-50/60">
               <div className="flex items-center gap-2 border-r border-slate-200 bg-white px-5 text-[13px] font-semibold uppercase tracking-wider text-slate-600">
                 <span className="text-water-600">{page.icon}</span>
-                {page.title}
+                {tr(page.title)}
               </div>
               <div className="hidden min-w-0 flex-1 items-center gap-2 px-4 text-[13px] text-slate-500 sm:flex">
                 <span className="h-2 w-2 shrink-0 animate-glow rounded-full bg-emerald-500" />
@@ -307,18 +317,20 @@ export function Layout() {
               <nav className="flex items-center gap-1.5 text-[13px] text-slate-400">
                 <Link to="/" className="hover:text-water-600"><Home size={14} /></Link>
                 <ChevronRight size={13} />
-                <Link to={`/${seg ?? ''}`} className={sub ? 'hover:text-water-600' : 'font-medium text-slate-600'}>{page.title}</Link>
+                <Link to={`/${seg ?? ''}`} className={sub ? 'hover:text-water-600' : 'font-medium text-slate-600'}>{tr(page.title)}</Link>
                 {sub && <><ChevronRight size={13} /><span className="font-medium text-slate-600">{decodeURIComponent(sub)}</span></>}
               </nav>
               <form onSubmit={search} className="relative">
                 <Search size={14} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
-                <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search devices…"
+                <input value={q} onChange={(e) => setQ(e.target.value)} placeholder={tr('Search devices…')}
                   className="w-56 rounded-full border border-slate-200 py-1.5 pl-8 pr-3 text-[13px] outline-none transition-[width] focus:w-72 focus:border-water-400 focus:ring-4 focus:ring-water-400/15" />
               </form>
             </div>
             <div key={`${pathname}|${asOf ?? ''}`} className="animate-fade-up px-5 py-6 lg:px-7">
               <Outlet />
             </div>
+            <AskWaterGrid />
+            <AlertToasts />
           </div>
         </main>
       </div>
@@ -351,15 +363,15 @@ function UserMenu() {
               <div className="font-semibold text-navy">{me.full_name}</div>
               <div className="text-xs text-slate-500">@{me.username} · {me.role_name}</div>
             </div>
-            <button type="button" onClick={() => { setPw(true); setOpen(false) }} className="flex w-full items-center gap-2 px-4 py-2.5 hover:bg-slate-50"><KeyRound size={15} />Change password</button>
-            <button type="button" onClick={signOut} className="flex w-full items-center gap-2 px-4 py-2.5 text-red-600 hover:bg-red-50"><LogOut size={15} />Sign out</button>
+            <button type="button" onClick={() => { setPw(true); setOpen(false) }} className="flex w-full items-center gap-2 px-4 py-2.5 hover:bg-slate-50"><KeyRound size={15} />{tr('Change password')}</button>
+            <button type="button" onClick={signOut} className="flex w-full items-center gap-2 px-4 py-2.5 text-red-600 hover:bg-red-50"><LogOut size={15} />{tr('Sign out')}</button>
           </div>
         </>
       )}
       {pw && createPortal(
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4" onClick={() => setPw(false)}>
           <div className="fade-up w-full max-w-sm rounded-2xl bg-white p-6 shadow-2xl" onClick={(e) => e.stopPropagation()}>
-            <h2 className="mb-4 text-lg font-semibold text-navy">Change password</h2>
+            <h2 className="mb-4 text-lg font-semibold text-navy">{tr('Change password')}</h2>
             <ChangePassword />
           </div>
         </div>,

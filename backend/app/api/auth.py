@@ -1,9 +1,14 @@
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, HTTPException, Request
+import logging
+from html import escape
+
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Request
 from pydantic import BaseModel, Field
 
-from ..services.auth import AuthError, AuthRepo, User
+from ..config import get_settings
+from ..services import mailer
+from ..services.auth import RESET_MINUTES, AuthError, AuthRepo, User
 from .deps import active_user, bearer_token, current_user, get_auth_repo, require
 
 router = APIRouter(prefix="/api/v1", tags=["auth"])
@@ -46,6 +51,60 @@ def login(body: Login, request: Request, repo: AuthRepo = Depends(get_auth_repo)
     except AuthError as exc:
         raise HTTPException(401, str(exc)) from exc
     return {"token": token, "user": user.public()}
+
+
+class Forgot(BaseModel):
+    login: str = Field(min_length=3, max_length=120, pattern=r"^[^@\s]+@[^@\s]+\.[^@\s]+$")  # e-mail address
+
+
+class Reset(BaseModel):
+    token: str = Field(min_length=20, max_length=200)
+    new_password: str = Field(min_length=1, max_length=200)
+
+
+FORGOT_REPLY = ("If an account uses this e-mail address, a reset link has been sent to it. "
+                "The link works once, for 30 minutes. No e-mail? Ask your administrator.")
+
+
+def _send_reset(to: str, name: str, link: str) -> None:
+    text = (f"Hello {name},\n\nSomeone asked to reset your WaterGrid 360 password. Open this link within "
+            f"{RESET_MINUTES} minutes to choose a new one:\n\n{link}\n\nIf you did not ask, ignore this e-mail; "
+            "your password stays the same.\n\nWaterGrid 360 · JC Nagi Reddy RWS Scheme")
+    html = (f"<p>Hello {escape(name)},</p><p>Someone asked to reset your <b>WaterGrid 360</b> password. "
+            f"This link works once, for {RESET_MINUTES} minutes:</p>"
+            f'<p><a href="{escape(link)}" style="background:#0F2A44;color:#fff;padding:10px 18px;border-radius:6px;'
+            f'text-decoration:none;display:inline-block">Choose a new password</a></p>'
+            "<p style=\"color:#64748b;font-size:13px\">If you did not ask, ignore this e-mail; your password stays the same.</p>")
+    try:
+        mailer.send(to, "Reset your WaterGrid 360 password", text, html)
+    except Exception as exc:  # never surfaces to the visitor; logged for the administrator
+        logging.getLogger("watergrid.mail").error("Reset e-mail failed: %s", exc.__class__.__name__)
+
+
+@router.get("/auth/forgot")
+def forgot_available() -> dict:
+    return {"email_enabled": mailer.configured()}
+
+
+@router.post("/auth/forgot")
+def forgot(body: Forgot, request: Request, tasks: BackgroundTasks, repo: AuthRepo = Depends(get_auth_repo)) -> dict:
+    """Send a reset link. The answer is the same whether or not the account exists (no account guessing)."""
+    if not mailer.configured():
+        raise HTTPException(503, "Password reset by e-mail is not set up. Ask your administrator to reset it.")
+    made = repo.start_reset(body.login, request.client.host if request.client else None)
+    if made:
+        token, email, name = made
+        link = f"{get_settings().app_url.rstrip('/')}/reset-password?token={token}"
+        tasks.add_task(_send_reset, email, name, link)  # sent after the reply, so timing does not reveal accounts
+    return {"message": FORGOT_REPLY}
+
+
+@router.post("/auth/reset", status_code=204)
+def reset(body: Reset, repo: AuthRepo = Depends(get_auth_repo)) -> None:
+    try:
+        repo.reset_password(body.token, body.new_password)
+    except AuthError as exc:
+        raise HTTPException(400, str(exc)) from exc
 
 
 @router.get("/auth/me")

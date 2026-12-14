@@ -225,6 +225,11 @@ class IncidentRepo:
                 raise WorkflowError(f"{wo['ref']} is already {wo['status']}")
             if wo["incident_status"] in ("closed", "pending_approval"):
                 raise WorkflowError("The incident is not being worked on")
+            # The record must say what happened in the field, so a work order cannot be ticked off blank.
+            if status == "done" and len((note or "").strip()) < 10:
+                raise WorkflowError("Write what was done (at least 10 characters) before marking the work order done")
+            if status == "cancelled" and len((note or "").strip()) < 5:
+                raise WorkflowError("Give the reason for cancelling the work order")
             self.conn.execute(
                 "update wg.work_order set status = %s, done_by = %s, done_at = now(), done_note = %s where id = %s",
                 (status, actor, note, wo["id"]))

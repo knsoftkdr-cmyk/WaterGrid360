@@ -1,0 +1,398 @@
+"""AI agents, phase 1: Ask WaterGrid (questions) and the Incident Investigator (probable cause + suggested work).
+
+Both run the same loop: the model may call WaterGrid's read-only tools (agent_tools) a few times, then answers.
+Rules the agents are given and that the code enforces:
+* read-only: the only tools are SELECT queries; agents cannot change anything or reach field equipment;
+* evidence: figures must come from tool results, with site/tag/time; unknown stays unknown;
+* human in the loop: the investigator's output is stored as a suggestion; a person accepts or rejects it;
+* audit: every run (who, question, tools called, answer, tokens) is stored in wg.agent_run.
+"""
+
+from __future__ import annotations
+
+import json
+import re
+import time
+from typing import Any, Callable
+
+import httpx
+from psycopg.types.json import Jsonb
+
+from .agent_tools import DECLARATIONS, AgentTools, dispatch, ist
+
+GEMINI_URL = "https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
+MAX_STEPS = 8
+MAX_TOOL_CHARS = 12000
+
+
+class AgentError(RuntimeError):
+    pass
+
+
+def gemini_caller(api_key: str, model: str, timeout: float = 60) -> Callable[[dict], dict]:
+    def call(payload: dict) -> dict:
+        for attempt in range(3):  # the service is sometimes briefly overloaded (429/503): wait and retry
+            try:
+                r = httpx.post(GEMINI_URL.format(model=model), json=payload, timeout=timeout,
+                               headers={"x-goog-api-key": api_key, "Content-Type": "application/json"})
+            except httpx.HTTPError as exc:
+                raise AgentError(f"Could not reach the AI service: {exc.__class__.__name__}") from exc
+            if r.status_code not in (429, 500, 503) or attempt == 2:
+                break
+            time.sleep(2 + 4 * attempt)
+        if r.status_code != 200:
+            try:
+                msg = r.json().get("error", {}).get("message", "")
+            except ValueError:
+                msg = r.text[:200]
+            raise AgentError(f"AI service error {r.status_code}: {msg[:300]}")
+        return r.json()
+    return call
+
+
+RULES = """You are an assistant inside WaterGrid 360, the monitoring system of the JC Nagi Reddy Rural Water Supply
+Scheme at Tadipatri, Andhra Pradesh. Data comes from Mirrant field devices.
+
+Strict rules:
+1. You only READ data through the tools. You never operate pumps, valves or chlorine dosing, and you must not say
+   that you did or can. Recommend actions for people to take.
+2. Every number you state must come from a tool result in this conversation. Name the site and, where useful, the
+   tag and time. Never invent or estimate a reading. If data is missing, faulty ("bad", "sample") or not available
+   from the tools, say so plainly.
+3. Readings marked bad or sample are not measurements. A flow meter reading 0 while energy is used usually means a
+   meter or cable fault, not "no water"; say which explanation the data supports and how sure you are.
+4. "Now" for this data is {now}. Days are IST calendar days. Units: m3, kWh, m, bar, mg/L, NTU.
+5. Be brief and practical, for engineers and officials. Reply in the language of the question (English or Telugu)."""
+
+ASK_TASK = """Answer the user's question using the tools. Keep it short: a direct answer first, then the key figures
+as a short list. End with one line starting "Sources:" naming the tools/sites you used."""
+
+INVESTIGATE_TASK = """Investigate incident {ref} using the tools: read the incident, the site's latest readings,
+relevant tag histories, daily operations, alerts and data-quality issues for that site. Then give the most likely
+causes, each with the evidence that supports it, and practical field checks.
+
+Your final message must be ONLY a JSON object, no other text:
+{{"summary": "2-3 sentences",
+  "probable_causes": [{{"cause": "...", "likelihood": "high|medium|low",
+                        "evidence": ["fact from a tool with site/tag/time and value", "..."]}}],
+  "suggested_work_orders": [{{"task": "a field check or repair a technician can do", "why": "..."}}],
+  "data_gaps": ["what is missing or unreliable and how it limits the conclusion"],
+  "safety_note": "only if water quality or safety may be affected, else empty"}}
+At most 3 causes and 4 work orders."""
+
+
+BRIEFING_TASK = """Write the morning briefing for the scheme's engineers and officials from the DATA below (it was
+gathered by WaterGrid's read-only tools). Cover, in this order and only where there is something to say:
+1. Water supplied yesterday (pumped m3 by station, bulk meters) and energy per m3, compared with the day before;
+2. Open alerts and active incidents that need attention today, most serious first;
+3. Overdue work orders;
+4. Sensors or meters that are faulty or silent, and what that hides (for example losses cannot be measured);
+5. Up to 3 actions for today.
+Keep it to about 15 short bullets in total: group similar items (e.g. "5 reservoirs read 0.01 m: A, B, C...") instead of one bullet each. Plain words, real numbers from the DATA with units. If something is not in the DATA, do not
+mention it. Return ONLY a JSON object: {"english": "the briefing in English, markdown bullets",
+"telugu": "the same briefing in simple Telugu script (keep site names, numbers and units in English)"}"""
+
+TRIAGE_TASK = """Triage the open data-quality issues. First call quality_issues, then use site_status or tag_history
+for the sites involved to tell a faulty sensor or lost communication apart from a real problem in the water system.
+Before answering you MUST call site_status for every site that has a critical issue (up to 6 sites), and
+tag_history for any chlorine, turbidity or pH tag involved.
+Group by ROOT CAUSE AT A PLACE, never by rule type: "Balappakona WTP chlorine probe reading 693 mg/L" is a group;
+"Out of range readings" across many sites is NOT. Several tags of one device going silent = one communication or power
+problem at that site. Name the site and the device in every title. Treat chlorine, turbidity and pH carefully: if a real water-quality problem cannot be ruled out, say so.
+
+Your final message must be ONLY a JSON object:
+{"summary": "2 sentences",
+ "groups": [{"title": "short name", "kind": "sensor_fault|communication|power|real_process|configuration|unknown",
+             "root_cause": "...", "confidence": "high|medium|low",
+             "issues": ["RULE_CODE site tag", "..."], "evidence": ["fact from a tool with value and time"],
+             "action": "what a technician or engineer should do", "water_quality_risk": true|false}]}
+Most important group first; at most 8 groups."""
+
+class Agent:
+    def __init__(self, conn, llm: Callable[[dict], dict], model: str, mode: str = "export"):
+        self.conn = conn
+        self.llm = llm
+        self.model = model
+        self.tools = AgentTools(conn, mode)
+        self.fns = dispatch(self.tools)
+
+    # ---------------------------------------------------------------- core loop
+    def _loop(self, task: str, contents: list[dict], json_out: bool = False) -> tuple[str, list[dict], dict]:
+        system = RULES.format(now=ist(self.tools.data_now())) + "\n\n" + task
+        calls: list[dict] = []
+        usage = {"in": 0, "out": 0}
+        for step in range(MAX_STEPS + 1):
+            payload: dict[str, Any] = {
+                "systemInstruction": {"parts": [{"text": system}]},
+                "contents": contents,
+                "generationConfig": {"temperature": 0.2},
+            }
+            if step < MAX_STEPS:
+                payload["tools"] = [{"functionDeclarations": DECLARATIONS}]
+            else:  # out of steps: ask for the answer with what it has
+                contents.append({"role": "user", "parts": [{"text": "Stop calling tools and give your final answer now."}]})
+            resp = self.llm(payload)
+            meta = resp.get("usageMetadata") or {}
+            usage["in"] += meta.get("promptTokenCount") or 0
+            usage["out"] += meta.get("candidatesTokenCount") or 0
+            cands = resp.get("candidates") or []
+            if not cands or not (cands[0].get("content") or {}).get("parts"):
+                reason = (cands[0].get("finishReason") if cands else None) or \
+                    (resp.get("promptFeedback") or {}).get("blockReason") or "no answer"
+                raise AgentError(f"The AI service returned no answer ({reason})")
+            content = cands[0]["content"]
+            content["role"] = "model"
+            contents.append(content)  # keep every part (incl. thought signatures) as the API expects
+            fcalls = [p["functionCall"] for p in content["parts"] if "functionCall" in p]
+            if not fcalls:
+                text = "".join(p.get("text", "") for p in content["parts"] if not p.get("thought")).strip()
+                return text, calls, usage
+            replies = []
+            for fc in fcalls:
+                name, args = fc.get("name"), fc.get("args") or {}
+                started = time.monotonic()
+                try:
+                    if name not in self.fns:
+                        raise LookupError(f"Unknown tool {name}")
+                    result = self.fns[name](**args)
+                    ok = True
+                except (LookupError, TypeError, ValueError) as exc:
+                    result, ok = {"error": str(exc)}, False
+                text = json.dumps(result, default=str)
+                if len(text) > MAX_TOOL_CHARS:
+                    result = {"truncated": True, "partial_json": text[:MAX_TOOL_CHARS]}
+                calls.append({"tool": name, "args": args, "ok": ok, "chars": len(text),
+                              "ms": int((time.monotonic() - started) * 1000)})
+                replies.append({"functionResponse": {"name": name, "response": {"result": result}}})
+            contents.append({"role": "user", "parts": replies})
+        raise AgentError("The agent did not finish")
+
+    def _record(self, agent: str, actor: str, question: str, output: str | None, calls: list, usage: dict,
+                started: float, error: str | None = None, incident_id=None) -> str:
+        row = self.conn.execute(
+            "insert into wg.agent_run(agent, actor, model, input, output, tool_calls, status, error, input_tokens,"
+            " output_tokens, duration_ms, incident_id) values (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s) returning id",
+            (agent, actor, self.model, question, output, Jsonb(calls), "error" if error else "ok", error,
+             usage.get("in"), usage.get("out"), int((time.monotonic() - started) * 1000), incident_id)).fetchone()
+        self.conn.commit()
+        return str(row["id"])
+
+    # ---------------------------------------------------------------- Ask WaterGrid
+    def ask(self, actor: str, question: str, history: list[dict] | None = None, language: str = "en") -> dict:
+        started = time.monotonic()
+        contents = [{"role": "user" if h["role"] == "user" else "model", "parts": [{"text": h["text"][:2000]}]}
+                    for h in (history or [])[-6:]]
+        contents.append({"role": "user", "parts": [{"text": question}]})
+        calls: list = []
+        usage: dict = {}
+        try:
+            task = ASK_TASK + ("\nThe person's screen is in Telugu: answer in simple Telugu script, keeping site names, "
+                               "numbers and units in English." if language == "te" else "")
+            answer, calls, usage = self._loop(task, contents)
+        except AgentError as exc:
+            self._record("ask", actor, question, None, calls, usage, started, error=str(exc))
+            raise
+        run_id = self._record("ask", actor, question, answer, calls, usage, started)
+        return {"run_id": run_id, "answer": answer, "tools": calls, "model": self.model,
+                "tokens": usage, "data_as_of": ist(self.tools.data_now())}
+
+    # ---------------------------------------------------------------- Incident Investigator
+    def investigate(self, actor: str, ref: str) -> dict:
+        inc = self.conn.execute("select id, ref, status from wg.incident where ref = %s or id::text = %s",
+                                (ref, ref)).fetchone()
+        if inc is None:
+            raise LookupError("Incident not found")
+        started = time.monotonic()
+        contents = [{"role": "user", "parts": [{"text": f"Investigate incident {inc['ref']}."}]}]
+        calls: list = []
+        usage: dict = {}
+        try:
+            text, calls, usage = self._loop(INVESTIGATE_TASK.format(ref=inc["ref"]), contents)
+            content = parse_json(text)
+            if content is None:  # one retry asking only for the JSON
+                fix = self.llm({"contents": [{"role": "user", "parts": [{"text":
+                               "Return this as the JSON object described, nothing else:\n" + text}]}],
+                               "generationConfig": {"temperature": 0, "responseMimeType": "application/json"}})
+                content = parse_json("".join(p.get("text", "") for p in fix["candidates"][0]["content"]["parts"]))
+            content = clean_suggestion(content)
+        except AgentError as exc:
+            self._record("investigator", actor, f"investigate {inc['ref']}", None, calls, usage, started,
+                         error=str(exc), incident_id=inc["id"])
+            raise
+        run_id = self._record("investigator", actor, f"investigate {inc['ref']}", json.dumps(content), calls, usage,
+                              started, incident_id=inc["id"])
+        with self.conn.transaction():
+            sug = self.conn.execute(
+                "insert into wg.agent_suggestion(run_id, incident_id, content) values (%s, %s, %s) returning id",
+                (run_id, inc["id"], Jsonb(content))).fetchone()
+            self.conn.execute(
+                "insert into wg.incident_event(incident_id, actor, action, from_status, to_status, note) "
+                "values (%s, %s, 'AI investigation', %s, %s, %s)",
+                (inc["id"], actor, inc["status"], inc["status"],
+                 "AI suggestion ready for review (not yet accepted): " + content["summary"][:500]))
+        return {"suggestion_id": str(sug["id"]), "run_id": run_id, "content": content, "tools": calls,
+                "model": self.model, "tokens": usage}
+
+
+    # ---------------------------------------------------------------- Daily Briefing
+    def briefing_context(self) -> dict:
+        """Everything the briefing needs, gathered with the read-only tools (one model call, no tool loop)."""
+        t = self.tools
+        ops = t.daily_operations(2)
+        overdue = self.conn.execute(
+            """select w.ref, w.task, w.assigned_to, w.due_at, i.ref incident from wg.work_order w
+               join wg.incident i on i.id = w.incident_id
+               where w.status = 'open' and w.due_at is not null and w.due_at < now() order by w.due_at""").fetchall()
+        return {"operations_last_2_days": ops, "open_alerts": t.list_alerts("open")["alerts"],
+                "active_incidents": t.list_incidents("active")["incidents"],
+                "overdue_work_orders": [{**w, "due_at": ist(w["due_at"])} for w in overdue],
+                "open_data_quality_issues": t.quality_issues()["issues"]}
+
+    def briefing(self, actor: str) -> dict:
+        started = time.monotonic()
+        ctx = self.briefing_context()
+        prompt = BRIEFING_TASK + "\n\nDATA:\n" + json.dumps(ctx, default=str)[:60000]
+        usage = {"in": 0, "out": 0}
+        try:
+            resp = self.llm({"systemInstruction": {"parts": [{"text": RULES.format(now=ist(self.tools.data_now()))}]},
+                             "contents": [{"role": "user", "parts": [{"text": prompt}]}],
+                             "generationConfig": {"temperature": 0.2, "responseMimeType": "application/json"}})
+            meta = resp.get("usageMetadata") or {}
+            usage = {"in": meta.get("promptTokenCount") or 0, "out": meta.get("candidatesTokenCount") or 0}
+            content = parse_json(_text(resp))
+            if not content or not str(content.get("english", "")).strip():
+                raise AgentError("The AI answer could not be read as a briefing")
+            content = {"english": str(content["english"]).strip()[:6000],
+                       "telugu": str(content.get("telugu", "")).strip()[:8000],
+                       "data_as_of": ist(self.tools.data_now())}
+        except AgentError as exc:
+            self._record("briefing", actor, "daily briefing", None, [], usage, started, error=str(exc))
+            raise
+        run_id = self._record("briefing", actor, "daily briefing", json.dumps(content), [], usage, started)
+        return {"run_id": run_id, **content, "model": self.model, "created_by": actor}
+
+    # ---------------------------------------------------------------- Data Quality Triage
+    def triage(self, actor: str) -> dict:
+        started = time.monotonic()
+        contents = [{"role": "user", "parts": [{"text": "Triage the open data-quality issues."}]}]
+        calls: list = []
+        usage: dict = {}
+        try:
+            text, calls, usage = self._loop(TRIAGE_TASK, contents)
+            c = parse_json(text)
+            groups = []
+            for g in (c or {}).get("groups") or []:
+                if not isinstance(g, dict) or not str(g.get("title", "")).strip():
+                    continue
+                kind = g.get("kind") if g.get("kind") in TRIAGE_KINDS else "unknown"
+                groups.append({"title": str(g["title"])[:200], "kind": kind,
+                               "root_cause": str(g.get("root_cause", ""))[:600],
+                               "confidence": g.get("confidence") if g.get("confidence") in ("high", "medium", "low") else "medium",
+                               "issues": [str(x)[:200] for x in (g.get("issues") or [])[:15]],
+                               "evidence": [str(x)[:300] for x in (g.get("evidence") or [])[:5]],
+                               "action": str(g.get("action", ""))[:500],
+                               "water_quality_risk": bool(g.get("water_quality_risk"))})
+            if not groups:
+                raise AgentError("The AI answer could not be read as a triage")
+            content = {"summary": str((c or {}).get("summary", ""))[:800], "groups": groups[:8],
+                       "data_as_of": ist(self.tools.data_now())}
+        except AgentError as exc:
+            self._record("triage", actor, "data quality triage", None, calls, usage, started, error=str(exc))
+            raise
+        run_id = self._record("triage", actor, "data quality triage", json.dumps(content), calls, usage, started)
+        return {"run_id": run_id, **content, "model": self.model, "created_by": actor, "tools": calls}
+
+
+def latest_run(conn, agent: str) -> dict | None:
+    """The newest successful briefing / triage, so the page shows it without paying for a new one."""
+    r = conn.execute("select id, output, model, actor, created_at from wg.agent_run where agent = %s and status = 'ok' "
+                     "order by created_at desc limit 1", (agent,)).fetchone()
+    if r is None:
+        return None
+    return {"run_id": str(r["id"]), **json.loads(r["output"]), "model": r["model"], "created_by": r["actor"],
+            "created_at": r["created_at"]}
+
+
+def _text(resp: dict) -> str:
+    cands = resp.get("candidates") or []
+    if not cands or not (cands[0].get("content") or {}).get("parts"):
+        raise AgentError("The AI service returned no answer")
+    return "".join(p.get("text", "") for p in cands[0]["content"]["parts"] if not p.get("thought"))
+
+
+TRIAGE_KINDS = ("sensor_fault", "communication", "power", "real_process", "configuration", "unknown")
+
+def parse_json(text: str) -> dict | None:
+    m = re.search(r"\{.*\}", text or "", re.S)
+    if not m:
+        return None
+    try:
+        v = json.loads(m.group(0))
+    except ValueError:
+        return None
+    return v if isinstance(v, dict) else None
+
+
+def clean_suggestion(c: dict | None) -> dict:
+    """Keep only the expected fields, with safe lengths, so the page and the audit log stay predictable."""
+    if not c or not str(c.get("summary", "")).strip():
+        raise AgentError("The AI answer could not be read as an investigation")
+
+    def s(v, n=600):
+        return str(v or "").strip()[:n]
+
+    causes = [{"cause": s(x.get("cause"), 300),
+               "likelihood": x.get("likelihood") if x.get("likelihood") in ("high", "medium", "low") else "medium",
+               "evidence": [s(e, 400) for e in (x.get("evidence") or [])[:6] if s(e)]}
+              for x in (c.get("probable_causes") or [])[:3] if isinstance(x, dict) and s(x.get("cause"))]
+    work = [{"task": s(x.get("task"), 480), "why": s(x.get("why"), 400)}
+            for x in (c.get("suggested_work_orders") or [])[:4] if isinstance(x, dict) and len(s(x.get("task"))) >= 3]
+    return {"summary": s(c.get("summary"), 1000), "probable_causes": causes, "suggested_work_orders": work,
+            "data_gaps": [s(g, 400) for g in (c.get("data_gaps") or [])[:5] if s(g)],
+            "safety_note": s(c.get("safety_note"), 500)}
+
+
+# ================================================================== suggestions (human decision)
+class SuggestionRepo:
+    def __init__(self, conn):
+        self.conn = conn
+
+    def for_incident(self, ref: str) -> list[dict]:
+        return self.conn.execute(
+            """select g.id, g.content, g.status, g.decided_by, g.decided_at, g.decision_note, g.created_at,
+                      r.actor requested_by, r.model, r.tool_calls
+               from wg.agent_suggestion g join wg.agent_run r on r.id = g.run_id
+               join wg.incident i on i.id = g.incident_id
+               where i.ref = %s or i.id::text = %s order by g.created_at desc limit 10""", (ref, ref)).fetchall()
+
+    def decide(self, suggestion_id: str, actor: str, accept: bool, note: str | None, tasks: list[int],
+               add_work_order: Callable[[str, str], None]) -> dict | None:
+        with self.conn.transaction():
+            g = self.conn.execute(
+                "select g.id, g.status, g.content, i.ref, i.id incident_id from wg.agent_suggestion g "
+                "join wg.incident i on i.id = g.incident_id where g.id::text = %s for update", (suggestion_id,)).fetchone()
+            if g is None:
+                return None
+            if g["status"] != "pending":
+                raise ValueError(f"This suggestion was already {g['status']}")
+            if not accept and not (note or "").strip():
+                raise ValueError("Give a reason for rejecting the suggestion")
+            self.conn.execute(
+                "update wg.agent_suggestion set status = %s, decided_by = %s, decided_at = now(), decision_note = %s "
+                "where id = %s", ("accepted" if accept else "rejected", actor, note, g["id"]))
+            created = []
+            if accept:
+                work = g["content"].get("suggested_work_orders") or []
+                for n in tasks:
+                    if 0 <= n < len(work):
+                        add_work_order(g["ref"], work[n]["task"])
+                        created.append(work[n]["task"])
+            self.conn.execute(
+                "insert into wg.incident_event(incident_id, actor, action, note) values (%s, %s, %s, %s)",
+                (g["incident_id"], actor, "AI suggestion " + ("accepted" if accept else "rejected"),
+                 (note or "") + (f" · {len(created)} work order(s) created from it" if created else "")))
+            self.conn.execute(
+                "insert into wg.audit_log(actor, action, entity, entity_id, detail) values (%s, %s, 'agent_suggestion', %s, %s)",
+                (actor, "accept" if accept else "reject", str(g["id"]), Jsonb({"incident": g["ref"], "note": note,
+                                                                               "work_orders": created})))
+        return {"status": "accepted" if accept else "rejected", "work_orders_created": len(created)}

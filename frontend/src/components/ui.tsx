@@ -1,12 +1,13 @@
 import type { ReactNode } from 'react'
 import type { Freshness } from '../hooks'
+import { tr, trNode } from '../i18n'
 
 export function PageHeader({ title, subtitle, children }: { title: ReactNode; subtitle?: ReactNode; children?: ReactNode }) {
   return (
     <div className="mb-6 flex flex-wrap items-end justify-between gap-4">
       <div>
-        <h1 className="text-xl font-semibold tracking-tight">{title}</h1>
-        {subtitle && <p className="mt-1 text-sm text-slate-500">{subtitle}</p>}
+        <h1 className="text-xl font-semibold tracking-tight">{trNode(title)}</h1>
+        {subtitle && <p className="mt-1 text-sm text-slate-500">{trNode(subtitle)}</p>}
       </div>
       {children}
     </div>
@@ -28,7 +29,7 @@ export function Card({ title, action, children, className = '' }: { title?: Reac
     <section className={`overflow-hidden rounded-lg border border-slate-200 bg-white shadow-sm ${className}`}>
       {(title || action) && (
         <div className="flex items-center justify-between gap-3 border-b border-slate-200 bg-slate-50/70 px-5 py-2.5">
-          {title && <h2 className="flex items-center gap-2 text-[12px] font-semibold uppercase tracking-wider text-slate-500"><span className="h-3 w-[3px] rounded bg-water-400" />{title}</h2>}
+          {title && <h2 className="flex items-center gap-2 text-[12px] font-semibold uppercase tracking-wider text-slate-500"><span className="h-3 w-[3px] rounded bg-water-400" />{trNode(title)}</h2>}
           {action}
         </div>
       )}
@@ -48,10 +49,10 @@ export function Kpi({ icon, label, value, hint, tone = 'default' }: { icon?: Rea
     <div className="group rounded-lg border border-slate-200 bg-white p-4 shadow-sm transition duration-300 hover:-translate-y-0.5 hover:shadow-md">
       <span className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-[11px] font-semibold uppercase tracking-wide ${t.pill}`}>
         {icon}
-        {label}
+        {tr(label)}
       </span>
       <div className={`mt-3 text-[34px] font-light leading-none tabular-nums ${t.text}`}>{value}</div>
-      {hint && <div className="mt-3 border-t border-slate-100 pt-2 text-xs text-slate-500">{hint}</div>}
+      {hint && <div className="mt-3 border-t border-slate-100 pt-2 text-xs text-slate-500">{trNode(hint)}</div>}
     </div>
   )
 }
@@ -108,7 +109,7 @@ export function Loading({ label = 'Loading…' }: { label?: string }) {
   return (
     <div className="flex items-center justify-center gap-2 py-10 text-sm text-slate-500">
       <span className="h-4 w-4 animate-spin rounded-full border-2 border-slate-300 border-t-water-500" />
-      {label}
+      {tr(label)}
     </div>
   )
 }

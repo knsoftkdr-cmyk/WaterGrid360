@@ -1,0 +1,77 @@
+from datetime import date, datetime
+
+from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi.responses import Response
+from pydantic import BaseModel, Field
+
+from ..config import get_settings
+from ..services.auth import User
+from ..services.reports import ReportError, ReportRepo, device_export
+from .deps import _conn, active_user
+
+router = APIRouter(prefix="/api/v1", tags=["reports"])
+
+
+class ReportRequest(BaseModel):
+    kind: str = Field(pattern="^(readings|operations|alerts_incidents)$")
+    title: str | None = Field(default=None, max_length=120)
+    format: str = Field(default="xlsx", pattern="^(xlsx|csv)$")
+    start: date | None = None
+    end: date | None = None
+    tag_ids: list[str] = Field(default_factory=list, max_length=60)
+    interval: str = Field(default="hour", pattern="^(raw|15min|hour|day)$")
+    agg: str = Field(default="avg", pattern="^(avg|min|max|last)$")
+    include_bad: bool = False
+    days: int = Field(default=7, ge=1, le=31)
+    sheet: str = Field(default="alerts", pattern="^(alerts|incidents)$")
+
+
+def get_repo():
+    with _conn() as conn:
+        yield ReportRepo(conn, get_settings().data_mode)
+
+
+@router.get("/reports/catalog")
+def catalog(repo: ReportRepo = Depends(get_repo)) -> dict:
+    """Tags that can go in a readings report, and the days that have data."""
+    return {"tags": repo.catalog(), "range": repo.data_range()}
+
+
+@router.post("/reports", status_code=201)
+def generate(body: ReportRequest, user: User = Depends(active_user), repo: ReportRepo = Depends(get_repo)) -> dict:
+    if body.kind != "operations" and (body.start is None or body.end is None):
+        raise HTTPException(422, "Choose the start and end dates")
+    try:
+        return repo.generate(body.model_dump(), user)
+    except ReportError as exc:
+        raise HTTPException(400, str(exc)) from exc
+    except ModuleNotFoundError as exc:
+        raise HTTPException(503, "Excel export needs openpyxl: run pip install -r requirements.txt") from exc
+
+
+@router.get("/reports")
+def history(mine: bool = Query(False), user: User = Depends(active_user), repo: ReportRepo = Depends(get_repo)) -> list[dict]:
+    return repo.history(mine, user.username)
+
+
+@router.get("/reports/{run_id}/file")
+def download(run_id: str, repo: ReportRepo = Depends(get_repo)) -> Response:
+    f = repo.file(run_id)
+    if f is None:
+        raise HTTPException(404, "Report not found")
+    return Response(bytes(f["data"]), media_type=f["content_type"],
+                    headers={"Content-Disposition": f'attachment; filename="{f["file_name"]}"'})
+
+
+@router.get("/devices/{device_code}/download")
+def device_download(device_code: str, hours: float = Query(24, gt=0, le=24 * 92),
+                    tags: str = Query("", max_length=4000), interval: str = Query("raw", pattern="^(raw|15min|hour|day)$"),
+                    agg: str = Query("avg", pattern="^(avg|min|max|last)$"), format: str = Query("xlsx", pattern="^(xlsx|csv)$"),
+                    include_bad: bool = False, end: datetime | None = None, user: User = Depends(active_user), repo: ReportRepo = Depends(get_repo)) -> Response:
+    codes = [c for c in tags.split(",") if c]
+    try:
+        data, name, ctype = device_export(repo.conn, repo.mode, device_code, codes, hours, interval, agg, format,
+                                          include_bad, user.full_name, end)
+    except ReportError as exc:
+        raise HTTPException(404 if "not found" in str(exc) else 400, str(exc)) from exc
+    return Response(data, media_type=ctype, headers={"Content-Disposition": f'attachment; filename="{name}"'})

@@ -1,6 +1,7 @@
 import { Loader2 } from 'lucide-react'
 import { BrowserRouter, Route, Routes } from 'react-router-dom'
 import { AuthProvider, useAuth } from './auth'
+import { tr, useT } from './i18n'
 import { Layout } from './components/Layout'
 import { Alerts } from './pages/Alerts'
 import { Analytics } from './pages/Analytics'
@@ -10,7 +11,7 @@ import { Devices } from './pages/Devices'
 import { IncidentDetail } from './pages/IncidentDetail'
 import { Incidents } from './pages/Incidents'
 import { Ips } from './pages/Ips'
-import { ChangePassword, Login } from './pages/Login'
+import { ChangePassword, Login, ResetPassword } from './pages/Login'
 import { Overview } from './pages/Overview'
 import { Quality } from './pages/Quality'
 import { SiteDetail } from './pages/SiteDetail'
@@ -21,13 +22,21 @@ import { Wtp } from './pages/Wtp'
 export default function App() {
   return (
     <AuthProvider>
-      <Gate />
+      <Lang />
     </AuthProvider>
   )
 }
 
+/** Remounts the screens when the language changes, so every translated text updates at once. */
+function Lang() {
+  const [, lang] = useT()
+  return <Gate key={lang} />
+}
+
 function Gate() {
   const { user, loading, can } = useAuth()
+  // the e-mailed reset link works whether or not someone is signed in on this browser
+  if (window.location.pathname === '/reset-password') return <ResetPassword />
   if (loading) {
     return <div className="flex min-h-screen items-center justify-center bg-navy text-water-200"><Loader2 className="animate-spin" /></div>
   }
@@ -52,7 +61,7 @@ function Gate() {
           <Route path="incidents" element={<Incidents />} />
           <Route path="incidents/:ref" element={<IncidentDetail />} />
           {can('users.manage') && <Route path="users" element={<Users />} />}
-          <Route path="*" element={<p className="text-slate-500">Page not found.</p>} />
+          <Route path="*" element={<p className="text-slate-500">{tr('Page not found.')}</p>} />
         </Route>
       </Routes>
     </BrowserRouter>
