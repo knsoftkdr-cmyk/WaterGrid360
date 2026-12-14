@@ -1,7 +1,7 @@
 // Interactive trend explorer: up to four tags on one time axis, hover tooltip, brush zoom,
 // one Y axis per unit, click-to-hide legend and per-series statistics.
 import { Download, X } from 'lucide-react'
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { Brush, CartesianGrid, Line, LineChart, ReferenceLine, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts'
 import { api, download, qa, type DateRange, type Series, type TagRow } from '../api'
 import { fmtNum, formatIST, useLoad } from '../hooks'
@@ -57,6 +57,19 @@ export function MultiTrend({ deviceCode, tags, selected, onRemove, height = 340 
   const key = `${deviceCode}|${selected.join(',')}|${hours}|${range?.start}|${range?.end}`
   const res = useLoad(() => Promise.all(selected.map((c) => api.series(deviceCode, c, hours, range))), key)
   const list = res.data ?? []
+  // "Today" is the day of the newest data (export data can be older than the calendar date).
+  const [dataEnd, setDataEnd] = useState<string>()
+  const [today, setToday] = useState(false)
+  useEffect(() => {
+    if (!range && !res.loading && res.data?.[0]) setDataEnd(res.data[0].end)
+  }, [res.data, res.loading, range])
+  const showToday = () => {
+    if (!dataEnd) return
+    const day = new Date(dataEnd).toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' })
+    setRange({ start: `${day}T00:00:00+05:30`, end: dataEnd })
+    setToday(true)
+    setCustom(false)
+  }
   const data = useMemo(() => merge(list), [list])
 
   const units = [...new Set(list.map((s) => s.tag.unit ?? ''))]
@@ -92,13 +105,17 @@ export function MultiTrend({ deviceCode, tags, selected, onRemove, height = 340 
           })}
         </div>
         <div className="inline-flex rounded-lg bg-slate-100 p-0.5">
+          <button type="button" onClick={showToday}
+            className={`rounded-md px-2.5 py-1 text-xs font-semibold transition ${today ? 'bg-water-400 text-navy shadow-sm' : 'text-slate-500 hover:text-ink'}`}>
+            Today
+          </button>
           {RANGES.map((r) => (
-            <button key={r.label} type="button" onClick={() => { setPreset(r.hours); setRange(undefined); setCustom(false) }}
-              className={`rounded-md px-2.5 py-1 text-xs font-semibold transition ${!custom && preset === r.hours ? 'bg-water-400 text-navy shadow-sm' : 'text-slate-500 hover:text-ink'}`}>
+            <button key={r.label} type="button" onClick={() => { setPreset(r.hours); setRange(undefined); setCustom(false); setToday(false) }}
+              className={`rounded-md px-2.5 py-1 text-xs font-semibold transition ${!custom && !today && preset === r.hours ? 'bg-water-400 text-navy shadow-sm' : 'text-slate-500 hover:text-ink'}`}>
               {r.label}
             </button>
           ))}
-          <button type="button" onClick={() => setCustom(true)}
+          <button type="button" onClick={() => { setCustom(true); setToday(false) }}
             className={`rounded-md px-2.5 py-1 text-xs font-semibold transition ${custom ? 'bg-water-400 text-navy shadow-sm' : 'text-slate-500 hover:text-ink'}`}>
             Custom
           </button>
