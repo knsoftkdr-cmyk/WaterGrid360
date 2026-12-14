@@ -40,7 +40,7 @@ const tick = (hours: number) => (ms: number) =>
 
 // The chosen period is remembered for this browser tab, so a refresh keeps it.
 const SAVE_KEY = 'wg.trendPeriod'
-type Saved = { preset?: number; custom?: boolean; from?: string; to?: string; range?: DateRange; today?: boolean; hourly?: boolean; dataEnd?: string }
+type Saved = { preset?: number; custom?: boolean; from?: string; to?: string; range?: DateRange; today?: boolean; step?: 'raw' | 'hourly' | 'daily'; dataEnd?: string }
 function readSaved(): Saved {
   try { return JSON.parse(sessionStorage.getItem(SAVE_KEY) ?? '{}') ?? {} } catch { return {} }
 }
@@ -57,14 +57,14 @@ export function MultiTrend({ deviceCode, tags, selected, onRemove, height = 340 
   const [custom, setCustom] = useState(saved.custom ?? false)
   const [from, setFrom] = useState(saved.from ?? '')
   const [to, setTo] = useState(saved.to ?? '')
-  const [hourly, setHourly] = useState(saved.hourly ?? false)
+  const [step, setStep] = useState(saved.step ?? 'raw')
   const [range, setRange] = useState<DateRange | undefined>(saved.range)
   // Inputs are read as IST, whatever the computer's time zone is.
   const picked = from && to && to > from ? { start: `${from}:00+05:30`, end: `${to}:00+05:30` } : undefined
   const hours = range ? (Date.parse(range.end) - Date.parse(range.start)) / 3600000 : preset
   const [hidden, setHidden] = useState<Set<string>>(new Set())
-  const key = `${deviceCode}|${selected.join(',')}|${hours}|${range?.start}|${range?.end}|${hourly}`
-  const res = useLoad(() => Promise.all(selected.map((c) => api.series(deviceCode, c, hours, range, hourly))), key, 60_000)
+  const key = `${deviceCode}|${selected.join(',')}|${hours}|${range?.start}|${range?.end}|${step}`
+  const res = useLoad(() => Promise.all(selected.map((c) => api.series(deviceCode, c, hours, range, step))), key, 60_000)
   // Unchanged readings keep the same array, so the one-minute update does not reset the zoom.
   const signature = JSON.stringify(res.data ?? [])
   const list = useMemo(() => res.data ?? [], [signature])
@@ -75,8 +75,8 @@ export function MultiTrend({ deviceCode, tags, selected, onRemove, height = 340 
     if (!range && !res.loading && res.data?.[0]) setDataEnd(res.data[0].end)
   }, [res.data, res.loading, range])
   useEffect(() => {
-    try { sessionStorage.setItem(SAVE_KEY, JSON.stringify({ preset, custom, from, to, range, today, hourly, dataEnd })) } catch { /* storage blocked: nothing is remembered */ }
-  }, [preset, custom, from, to, range, today, hourly, dataEnd])
+    try { sessionStorage.setItem(SAVE_KEY, JSON.stringify({ preset, custom, from, to, range, today, step, dataEnd })) } catch { /* storage blocked: nothing is remembered */ }
+  }, [preset, custom, from, to, range, today, step, dataEnd])
   const showToday = () => {
     if (!dataEnd) return
     const day = new Date(dataEnd).toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' })
@@ -119,10 +119,12 @@ export function MultiTrend({ deviceCode, tags, selected, onRemove, height = 340 
           })}
         </div>
         <div className="inline-flex rounded-lg bg-slate-100 p-0.5">
-          <button type="button" onClick={() => setHourly((h) => !h)} title="One value per hour"
-            className={`mr-2 rounded-md border border-slate-300 px-2.5 py-1 text-xs font-semibold transition ${hourly ? 'bg-navy text-white' : 'text-slate-500 hover:text-ink'}`}>
-            Hourly
-          </button>
+          {(['hourly', 'daily'] as const).map((m) => (
+            <button key={m} type="button" onClick={() => setStep((s) => (s === m ? 'raw' : m))} title={m === 'hourly' ? 'One value per hour' : 'One value per day'}
+              className={`mr-2 rounded-md border border-slate-300 px-2.5 py-1 text-xs font-semibold capitalize transition ${step === m ? 'bg-navy text-white' : 'text-slate-500 hover:text-ink'}`}>
+              {m}
+            </button>
+          ))}
           <button type="button" onClick={showToday}
             className={`rounded-md px-2.5 py-1 text-xs font-semibold transition ${today ? 'bg-water-400 text-navy shadow-sm' : 'text-slate-500 hover:text-ink'}`}>
             Today

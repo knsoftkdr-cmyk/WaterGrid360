@@ -150,8 +150,8 @@ export const api = {
   latest: () => get<LatestRow[]>('/api/v1/latest'),
   devices: () => get<DeviceListRow[]>('/api/v1/devices'),
   device: (code: string) => get<DeviceListRow>(`/api/v1/devices/${enc(code)}`),
-  series: (deviceCode: string, tagCode: string, hours: number, range?: DateRange, hourly = false) =>
-    get<Series>(`/api/v1/devices/${enc(deviceCode)}/tags/${enc(tagCode)}/series?hours=${hours}${rangeQs(range)}${hourly ? '&hourly=true' : ''}`),
+  series: (deviceCode: string, tagCode: string, hours: number, range?: DateRange, step: 'raw' | 'hourly' | 'daily' = 'raw') =>
+    get<Series>(`/api/v1/devices/${enc(deviceCode)}/tags/${enc(tagCode)}/series?hours=${hours}${rangeQs(range)}${step === 'raw' ? '' : `&${step}=true`}`),
 }
 
 // ---------------------------------------------------------------- data quality (DATA-04 / DATA-07)

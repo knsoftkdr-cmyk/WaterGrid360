@@ -31,6 +31,26 @@ def hourly_points(rows: list[dict], until: datetime, kind: str) -> list[dict]:
             for hour, (total, secs, last) in sorted(buckets.items())]
 
 
+def daily_points(rows: list[dict], until: datetime, kind: str) -> list[dict]:
+    """One point per IST day, built from the hourly points. Readings get the day's average and counters
+    the last value. A counter that restarts every day gets the highest value recorded that day."""
+    ist = timezone(timedelta(hours=5, minutes=30))
+    days: dict = {}
+    for p in hourly_points(rows, until, kind):
+        days.setdefault(p["t"].replace(hour=0), []).append(p["v"])
+    peaks: dict = {}
+    if kind == "daily_counter":
+        for row in rows:
+            t = row["t"].astimezone(ist)
+            # before 00:30 the meter may still show yesterday's total
+            if row["v"] is not None and (t.hour, t.minute) >= (0, 30):
+                day = t.replace(hour=0, minute=0, second=0, microsecond=0)
+                peaks[day] = max(row["v"], peaks.get(day, row["v"]))
+    use_last = "counter" in kind or "total" in kind or kind in ("state", "digital")
+    return [{"t": day, "v": peaks.get(day, v[-1]) if use_last else round(sum(v) / len(v), 2)}
+            for day, v in sorted(days.items())]
+
+
 class TelemetryRepo:
     def __init__(self, conn):
         self.conn = conn
@@ -59,7 +79,7 @@ class TelemetryRepo:
         return min(row["ts"], now) if row and row["ts"] else now
 
     def series(self, device_code: str, tag_code: str, hours: float, end: datetime | None = None,
-               hourly: bool = False) -> dict | None:
+               hourly: bool = False, daily: bool = False) -> dict | None:
         tag = self.conn.execute(
             "select t.num, t.code, t.name, t.unit, t.kind, t.quantity, t.range_min, t.range_max, tl.ts as last_ts "
             "from wg.tag t join wg.device d on d.id = t.device_id "
@@ -83,7 +103,7 @@ class TelemetryRepo:
             (num, start, end),
         ).fetchone()["n"]
 
-        if hourly or count <= MAX_RAW_POINTS:
+        if hourly or daily or count <= MAX_RAW_POINTS:
             rows = self.conn.execute(
                 "select ts as t, value as v from wg.observation "
                 "where tag_num = %s and ts >= %s and ts <= %s order by ts",
@@ -106,10 +126,10 @@ class TelemetryRepo:
 
         if before and before["value"] is not None and (not rows or rows[0]["t"] > start):
             rows.insert(0, {"t": start, "v": before["value"]})
-        if hourly:
+        if hourly or daily:
             until = min(end, tag["last_ts"]) if tag["last_ts"] else end
-            rows = hourly_points(rows, until, tag["kind"])
-            bucket = timedelta(hours=1)
+            rows = (daily_points if daily else hourly_points)(rows, until, tag["kind"])
+            bucket = timedelta(days=1 if daily else 0, hours=0 if daily else 1)
         return {
             "tag": tag,
             "start": start,
