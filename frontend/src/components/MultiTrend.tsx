@@ -38,6 +38,13 @@ const tick = (hours: number) => (ms: number) =>
     ...(hours <= 24 ? { hour: '2-digit', minute: '2-digit' } : { day: '2-digit', month: 'short' }),
   })
 
+// The chosen period is remembered for this browser tab, so a refresh keeps it.
+const SAVE_KEY = 'wg.trendPeriod'
+type Saved = { preset?: number; custom?: boolean; from?: string; to?: string; range?: DateRange; today?: boolean; hourly?: boolean; dataEnd?: string }
+function readSaved(): Saved {
+  try { return JSON.parse(sessionStorage.getItem(SAVE_KEY) ?? '{}') ?? {} } catch { return {} }
+}
+
 export function MultiTrend({ deviceCode, tags, selected, onRemove, height = 340 }: {
   deviceCode: string
   tags: TagRow[]
@@ -45,12 +52,13 @@ export function MultiTrend({ deviceCode, tags, selected, onRemove, height = 340 
   onRemove?: (code: string) => void
   height?: number
 }) {
-  const [preset, setPreset] = useState(24)
-  const [custom, setCustom] = useState(false)
-  const [from, setFrom] = useState('')
-  const [to, setTo] = useState('')
-  const [hourly, setHourly] = useState(false)
-  const [range, setRange] = useState<DateRange>()
+  const [saved] = useState(readSaved)
+  const [preset, setPreset] = useState(saved.preset ?? 24)
+  const [custom, setCustom] = useState(saved.custom ?? false)
+  const [from, setFrom] = useState(saved.from ?? '')
+  const [to, setTo] = useState(saved.to ?? '')
+  const [hourly, setHourly] = useState(saved.hourly ?? false)
+  const [range, setRange] = useState<DateRange | undefined>(saved.range)
   // Inputs are read as IST, whatever the computer's time zone is.
   const picked = from && to && to > from ? { start: `${from}:00+05:30`, end: `${to}:00+05:30` } : undefined
   const hours = range ? (Date.parse(range.end) - Date.parse(range.start)) / 3600000 : preset
@@ -59,11 +67,14 @@ export function MultiTrend({ deviceCode, tags, selected, onRemove, height = 340 
   const res = useLoad(() => Promise.all(selected.map((c) => api.series(deviceCode, c, hours, range, hourly))), key)
   const list = res.data ?? []
   // "Today" is the day of the newest data (export data can be older than the calendar date).
-  const [dataEnd, setDataEnd] = useState<string>()
-  const [today, setToday] = useState(false)
+  const [dataEnd, setDataEnd] = useState<string | undefined>(saved.dataEnd)
+  const [today, setToday] = useState(saved.today ?? false)
   useEffect(() => {
     if (!range && !res.loading && res.data?.[0]) setDataEnd(res.data[0].end)
   }, [res.data, res.loading, range])
+  useEffect(() => {
+    try { sessionStorage.setItem(SAVE_KEY, JSON.stringify({ preset, custom, from, to, range, today, hourly, dataEnd })) } catch { /* storage blocked: nothing is remembered */ }
+  }, [preset, custom, from, to, range, today, hourly, dataEnd])
   const showToday = () => {
     if (!dataEnd) return
     const day = new Date(dataEnd).toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' })
