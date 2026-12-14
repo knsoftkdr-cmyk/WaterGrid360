@@ -99,6 +99,10 @@ export function MultiTrend({ deviceCode, tags, selected, onRemove, height = 340 
     setCustom(false)
   }
   const data = useMemo(() => merge(list), [list])
+  // Why the chart is empty: wrong times, no connection, or simply no readings.
+  const badRange = custom && from !== '' && to !== '' && to <= from
+  const noServer = /failed to fetch|networkerror|^5\d\d/i.test(res.error ?? '')
+  const hasValues = data.some((r) => list.some((s) => r[s.tag.code] != null))
 
   const units = [...new Set(list.map((s) => s.tag.unit ?? ''))]
   const axisOf = (unit: string | null) => (units.indexOf(unit ?? '') === 0 ? 'left' : 'right')
@@ -168,16 +172,24 @@ export function MultiTrend({ deviceCode, tags, selected, onRemove, height = 340 
             className="rounded-md bg-water-400 px-3 py-1 font-semibold text-navy disabled:opacity-40">
             Show
           </button>
+          {badRange && <span className="w-full text-right font-semibold text-red-600">"To" time must be after "From" time.</span>}
         </div>
       )}
 
       {res.loading && !res.data ? (
         <div style={{ height }}><Loading /></div>
       ) : res.error ? (
-        <Notice kind="error">{res.error}</Notice>
-      ) : !data.length ? (
-        <div style={{ height }} className="flex items-center justify-center rounded-xl border border-dashed border-slate-200 text-sm text-slate-500">
-          No readings in this period. Try a longer range.
+        <Notice kind="error">
+          {noServer ? 'Connection error: the server is not responding. Check that the backend is running.' : `Could not load the chart: ${res.error}`}
+        </Notice>
+      ) : !hasValues ? (
+        <div style={{ height }} className="flex flex-col items-center justify-center gap-1 rounded-xl border border-dashed border-slate-200 text-sm text-slate-500">
+          <div className="font-semibold">No readings in this period.</div>
+          {list.map((s) => (
+            <div key={s.tag.code} className="text-xs">
+              {s.tag.name}: {s.tag.last_ts ? `last reading ${formatIST(s.tag.last_ts)}` : 'no readings received yet'}
+            </div>
+          ))}
         </div>
       ) : (
         <div className="animate-fade-up">
