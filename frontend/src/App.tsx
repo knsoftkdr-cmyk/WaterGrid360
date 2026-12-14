@@ -5,6 +5,7 @@ import { Layout } from './components/Layout'
 import { Alerts } from './pages/Alerts'
 import { Analytics } from './pages/Analytics'
 import { MapPage } from './pages/Map'
+import { Network } from './pages/Network'
 import { DeviceDetail } from './pages/DeviceDetail'
 import { Devices } from './pages/Devices'
 import { IncidentDetail } from './pages/IncidentDetail'
@@ -40,6 +41,7 @@ function Gate() {
           <Route index element={<Overview />} />
           <Route path="wtp" element={<Wtp />} />
           <Route path="ips" element={<Ips />} />
+          <Route path="network" element={<Network />} />
           <Route path="ips/:device" element={<Ips />} />
           <Route path="sites" element={<Sites />} />
           <Route path="sites/:code" element={<SiteDetail />} />

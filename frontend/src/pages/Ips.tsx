@@ -5,7 +5,7 @@ import { MultiTrend } from '../components/MultiTrend'
 import { DEEP, Legend, MeterSym, NAVY, Pipe, PumpSym, pumpState, PUMP_COLOR, PUMP_WORD, Readout, SchematicFrame, TankSym, useLatestIndex } from '../components/process'
 import { Card, Kpi, Loading, Notice, PageHeader } from '../components/ui'
 import { AnimatedValue, Lamp } from '../components/widgets'
-import { fmtNum, formatIST, useLoad } from '../hooks'
+import { fmtNum, formatIST, freshness, useLoad } from '../hooks'
 
 type Station = { device: string; site: string; name: string; pumps: number[]; meters: number[]; rows: LatestRow[] }
 
@@ -44,8 +44,10 @@ export function Ips() {
   if (!st) return <Notice kind="info">No pumping stations found.</Notice>
 
   const v = L.val
+  // Register 105: a pump signal older than 1 hour is unknown, not ON or OFF.
+  const fresh = (device: string, tag: string) => (freshness(L.row(device, tag)?.ts ?? null) === 'live' ? v(device, tag) : null)
   const d = st.device
-  const states = st.pumps.map((n) => pumpState(v, d, n))
+  const states = st.pumps.map((n) => pumpState(fresh, d, n))
   const running = states.filter((s) => s === 'run').length
   const flows = st.meters.map((m) => v(d, flowTag(m)))
   const totalFlow = flows.reduce<number>((a, f) => a + (f ?? 0), 0)
@@ -83,7 +85,7 @@ export function Ips() {
       {/* station picker */}
       <div className="mb-5 grid grid-cols-2 gap-3 md:grid-cols-4 2xl:grid-cols-8">
         {list.map((s, i) => {
-          const ss = s.pumps.map((p) => pumpState(v, s.device, p))
+          const ss = s.pumps.map((p) => pumpState(fresh, s.device, p))
           const f = s.meters.reduce((a, m) => a + (v(s.device, flowTag(m)) ?? 0), 0)
           const active = s.device === st.device
           return (
@@ -102,7 +104,7 @@ export function Ips() {
       </div>
 
       <div className="mb-5 grid grid-cols-2 gap-4 lg:grid-cols-4">
-        <Kpi icon={<Activity size={13} />} label="Pumps running" value={st.pumps.length ? `${running} / ${st.pumps.length}` : '—'} tone={running ? 'good' : 'warn'} hint={st.name} />
+        <Kpi icon={<Activity size={13} />} label="Pumps running" value={states.some((s) => s !== 'none') ? `${running} / ${st.pumps.length}` : '—'} tone={running ? 'good' : 'warn'} hint={st.name} />
         <Kpi icon={<Droplets size={13} />} label="Delivery flow" value={<AnimatedValue value={totalFlow} unit="m3/h" />} hint={`today ${fmtNum(st.meters.reduce((a, m) => a + (v(d, volTag(m)) ?? 0), 0), 'm3')}`} />
         <Kpi icon={<Gauge size={13} />} label="Sump level" value={<AnimatedValue value={sump?.value ?? null} unit="m" />} hint={sump?.range_max ? `of ${sump.range_max} m` : 'no sump signal'} />
         <Kpi icon={<Zap size={13} />} label="Energy today" value={energyOk ? <AnimatedValue value={energy} unit="kWh" /> : '—'} tone={energyOk ? 'warn' : 'bad'} hint={energyOk ? (station !== null ? 'station meter' : 'pump energy meters') : `meter reads ${fmtNum(energy, 'kWh')}: implausible`} />
