@@ -7,6 +7,16 @@ export type Health = {
   database: { ok: boolean; postgres?: string; postgis?: string; migrated?: boolean; error?: string }
 }
 
+export type Usage = {
+  devices: number
+  alert_rules: { total: number; enabled: number } | null
+  reports: number | null
+  contacts: number | null
+  sms: number | null
+  email: number | null
+  widgets: number | null
+}
+
 export type Summary = {
   sites: number
   devices: number
@@ -144,6 +154,7 @@ const rangeQs = (r?: DateRange) => (r ? `&start=${encodeURIComponent(r.start)}&e
 export const api = {
   health: () => get<Health>('/api/health'),
   summary: () => get<Summary>('/api/v1/summary'),
+  usage: () => get<Usage>('/api/v1/usage'),
   sites: () => get<SiteRow[]>('/api/v1/sites'),
   site: (code: string) => get<SiteDetail>(`/api/v1/sites/${enc(code)}`),
   tags: (deviceCode: string) => get<TagRow[]>(`/api/v1/devices/${enc(deviceCode)}/tags`),

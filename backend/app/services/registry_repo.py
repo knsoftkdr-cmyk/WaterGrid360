@@ -106,6 +106,23 @@ class RegistryRepo:
             """
         ).fetchone()
 
+    def _table_exists(self, table: str) -> bool:
+        return bool(self.conn.execute("select to_regclass(%s) is not null as ok", (f"wg.{table}",)).fetchone()["ok"])
+
+    def usage(self) -> dict:
+        """How much of WaterGrid is in use, for the Usage card. Read only. None = not tracked yet / table not created."""
+        c = self.conn
+        devices = c.execute("select count(*) as n from wg.device").fetchone()["n"]
+        rules = None
+        if self._table_exists("alert_rule"):
+            r = c.execute("select count(*) as n, count(*) filter (where enabled) as on_n from wg.alert_rule").fetchone()
+            rules = {"total": r["n"], "enabled": r["on_n"]}
+        reports = None
+        if self._table_exists("report_run"):
+            reports = c.execute("select count(*) as n from wg.report_run where status = 'done'").fetchone()["n"]
+        return {"devices": devices, "alert_rules": rules, "reports": reports,
+                "contacts": None, "sms": None, "email": None, "widgets": None}
+
     DEVICE_SELECT = """
         select d.code, d.name, d.vendor_device_id, d.vendor_device_type, d.status, d.last_calibration_on, d.notes,
                s.code as site_code, s.name as site_name, s.site_type,
