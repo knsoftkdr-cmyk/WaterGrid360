@@ -97,7 +97,7 @@ export function SiteDetail() {
   return (
     <>
       <Link to="/sites" className="mb-3 inline-flex items-center gap-1 text-sm text-water-600 hover:underline">
-        <ArrowLeft size={14} /> All assets
+        <ArrowLeft size={14} /> All sites
       </Link>
       <PageHeader
         title={s.name}

@@ -380,6 +380,9 @@ export type UserRow = {
 }
 
 export const auth = {
+  forgotAvailable: () => get<{ email_enabled: boolean }>('/api/v1/auth/forgot'),
+  forgot: (login: string) => send<{ message: string }>('POST', '/api/v1/auth/forgot', { login }),
+  reset: (token: string, new_password: string) => send<void>('POST', '/api/v1/auth/reset', { token, new_password }),
   login: (username: string, password: string) => send<{ token: string; user: Me }>('POST', '/api/v1/auth/login', { username, password }),
   me: () => get<Me>('/api/v1/auth/me'),
   logout: () => send<void>('POST', '/api/v1/auth/logout'),
@@ -520,4 +523,70 @@ export const gis = {
   sites: () => get<MapSite[]>('/api/v1/map/sites'),
   setLocation: (code: string, body: { lat: number; lon: number; source: 'surveyed' | 'approximate'; note?: string }) =>
     send<MapSite>('PATCH', `/api/v1/sites/${enc(code)}/location`, body),
+}
+
+// ---------------------------------------------------------------- AI agents
+
+export type ToolCall = { tool: string; args: Record<string, unknown>; ok: boolean; chars: number; ms: number }
+export type AskAnswer = { run_id: string; answer: string; tools: ToolCall[]; model: string; data_as_of: string }
+export type Suggestion = {
+  id: string
+  status: 'pending' | 'accepted' | 'rejected'
+  content: {
+    summary: string
+    probable_causes: { cause: string; likelihood: 'high' | 'medium' | 'low'; evidence: string[] }[]
+    suggested_work_orders: { task: string; why: string }[]
+    data_gaps: string[]
+    safety_note: string
+  }
+  decided_by: string | null
+  decided_at: string | null
+  decision_note: string | null
+  created_at: string
+  requested_by: string
+  model: string
+  tool_calls: ToolCall[]
+}
+
+export const agents = {
+  status: () => get<{ enabled: boolean; model: string }>('/api/v1/agents/status'),
+  ask: (question: string, history: { role: 'user' | 'assistant'; text: string }[], language: 'en' | 'te' = 'en') =>
+    send<AskAnswer>('POST', '/api/v1/agents/ask', { question, history, language }),
+  investigate: (ref: string) => send<{ suggestion_id: string }>('POST', `/api/v1/incidents/${enc(ref)}/investigate`),
+  suggestions: (ref: string) => get<Suggestion[]>(`/api/v1/incidents/${enc(ref)}/suggestions`),
+  briefing: () => get<Briefing | null>('/api/v1/agents/briefing'),
+  newBriefing: () => send<Briefing>('POST', '/api/v1/agents/briefing'),
+  triage: () => get<Triage | null>('/api/v1/agents/triage'),
+  newTriage: () => send<Triage>('POST', '/api/v1/agents/triage'),
+  decide: (id: string, body: { accept: boolean; note?: string; work_orders?: number[] }) =>
+    send<{ status: string; work_orders_created: number }>('POST', `/api/v1/suggestions/${enc(id)}/decide`, body),
+}
+
+export type Briefing = { run_id: string; english: string; telugu: string; data_as_of: string; model: string; created_by: string; created_at?: string }
+export type TriageGroup = {
+  title: string; kind: 'sensor_fault' | 'communication' | 'power' | 'real_process' | 'configuration' | 'unknown'
+  root_cause: string; confidence: 'high' | 'medium' | 'low'; issues: string[]; evidence: string[]; action: string; water_quality_risk: boolean
+}
+export type Triage = { run_id: string; summary: string; groups: TriageGroup[]; data_as_of: string; model: string; created_by: string; created_at?: string }
+
+// ---------------------------------------------------------------- reports (like Mirrant's Generate / View Generated Reports)
+
+export type ReportKind = 'readings' | 'operations' | 'alerts_incidents'
+export type CatalogTag = { site: string | null; site_name: string | null; site_type: string | null; device: string; device_name: string; tag_id: string; tag: string; name: string; unit: string | null; quantity: string }
+export type ReportRun = {
+  id: string; kind: ReportKind; title: string; params: Record<string, unknown>; status: 'done' | 'failed'; error: string | null
+  rows: number | null; file_name: string | null; size_bytes: number | null; created_by: string; created_at: string
+}
+export type ReportRequest = {
+  kind: ReportKind; title?: string; format: 'xlsx' | 'csv'; start?: string; end?: string; tag_ids?: string[]
+  interval?: 'raw' | '15min' | 'hour' | 'day'; agg?: 'avg' | 'min' | 'max' | 'last'; include_bad?: boolean; days?: number; sheet?: 'alerts' | 'incidents'
+}
+
+export const reports = {
+  catalog: () => get<{ tags: CatalogTag[]; range: { first_day: string | null; last_day: string | null } }>('/api/v1/reports/catalog'),
+  generate: (body: ReportRequest) => send<ReportRun>('POST', '/api/v1/reports', body),
+  history: (mine: boolean) => get<ReportRun[]>(`/api/v1/reports?mine=${mine}`),
+  download: (r: ReportRun) => download(`/api/v1/reports/${enc(r.id)}/file`, r.file_name ?? 'report'),
+  device: (device: string, q: { hours: number; tags: string[]; interval: string; agg: string; format: string; include_bad: boolean; end?: string | null }) =>
+    download(`/api/v1/devices/${enc(device)}/download?hours=${q.hours}&tags=${enc(q.tags.join(','))}&interval=${q.interval}&agg=${q.agg}&format=${q.format}&include_bad=${q.include_bad}${q.end ? `&end=${enc(q.end)}` : ''}`, `${device}.${q.format}`),
 }

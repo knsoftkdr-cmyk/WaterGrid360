@@ -224,7 +224,7 @@ function DeviceTable({ items, byDev }: { items: { d: DeviceListRow; kind: Device
                 <td className="px-4 py-2.5" onClick={(e) => e.stopPropagation()}>
                   <div className="flex items-center justify-end gap-1">
                     <Link to={`/devices/${d.code}`} title="Open dashboard" className="rounded-full p-2 text-water-600 transition hover:bg-water-400 hover:text-navy"><Eye size={17} /></Link>
-                    <Link to={`/devices/${d.code}?view=trends`} title="Trends" className="rounded-full p-2 text-water-600 transition hover:bg-water-400 hover:text-navy"><LineChart size={17} /></Link>
+                    <Link to={`/devices/${d.code}`} title="Trends" className="rounded-full p-2 text-water-600 transition hover:bg-water-400 hover:text-navy"><LineChart size={17} /></Link>
                     <Link to={`/sites/${d.site_code}`} title="Site" className="rounded-full p-2 text-slate-500 transition hover:bg-water-400 hover:text-navy"><MapPin size={17} /></Link>
                   </div>
                 </td>

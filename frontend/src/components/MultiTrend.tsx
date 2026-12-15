@@ -1,12 +1,13 @@
 // Interactive trend explorer: up to four tags on one time axis, hover tooltip, brush zoom,
 // one Y axis per unit, click-to-hide legend and per-series statistics.
-import { Download, X } from 'lucide-react'
+import { Check, ChevronDown, Download, Loader2, RotateCw, X } from 'lucide-react'
 import { useEffect, useMemo, useState } from 'react'
 import { Brush, CartesianGrid, Line, LineChart, ReferenceLine, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts'
-import { api, download, qa, type DateRange, type Series, type TagRow } from '../api'
+import { api, download, qa, reports, type DateRange, type Series, type TagRow } from '../api'
 import { fmtNum, formatIST, useLoad } from '../hooks'
 import { RANGES } from './TrendChart'
 import { Loading, Notice } from './ui'
+import { tr } from '../i18n'
 
 export const SERIES_COLORS = ['#005A9C', '#f59e0b', '#10b981', '#e11d48']
 export const MAX_SERIES = 4
@@ -98,9 +99,22 @@ export function MultiTrend({ deviceCode, tags, selected, onRemove, height = 340 
     setToday(true)
     setCustom(false)
   }
+  // The From / To boxes show the period on screen, until the user starts editing them.
+  const [edited, setEdited] = useState(false)
+  const shownStart = list[0]?.start
+  const shownEnd = list[0]?.end
+  useEffect(() => { if (!edited && shownStart && shownEnd) { setFrom(toLocal(shownStart)); setTo(toLocal(shownEnd)) } }, [shownStart, shownEnd, edited])
+  const customOk = !!picked && Date.parse(picked.end) - Date.parse(picked.start) <= 92 * 86400000
+  const apply = () => {
+    if (!customOk) return
+    setRange(picked)
+    setCustom(true)
+    setToday(false)
+    setEdited(false)
+  }
+  const choosePreset = (h: number) => { setPreset(h); setRange(undefined); setCustom(false); setToday(false); setEdited(false) }
   const data = useMemo(() => merge(list), [list])
   // Why the chart is empty: wrong times, no connection, or simply no readings.
-  const badRange = custom && from !== '' && to !== '' && to <= from
   const noServer = /failed to fetch|networkerror|^5\d\d/i.test(res.error ?? '')
   const hasValues = data.some((r) => list.some((s) => r[s.tag.code] != null))
 
@@ -117,6 +131,40 @@ export function MultiTrend({ deviceCode, tags, selected, onRemove, height = 340 
 
   return (
     <div>
+      <div className="mb-4 flex flex-wrap items-end gap-x-5 gap-y-3 rounded-lg border border-slate-100 bg-slate-50/60 px-4 py-3">
+        <label className="text-[11.5px] font-medium text-water-700">{tr('Start date & time')}
+          <input type="datetime-local" value={from} max={to || undefined} onChange={(e) => { setFrom(e.target.value); setEdited(true) }}
+            className="mt-1 block rounded-md border border-slate-200 bg-white px-2.5 py-1.5 text-[13px] text-ink outline-none focus:border-water-500" />
+        </label>
+        <label className="text-[11.5px] font-medium text-water-700">{tr('End date & time')}
+          <input type="datetime-local" value={to} min={from || undefined} onChange={(e) => { setTo(e.target.value); setEdited(true) }}
+            className="mt-1 block rounded-md border border-slate-200 bg-white px-2.5 py-1.5 text-[13px] text-ink outline-none focus:border-water-500" />
+        </label>
+        <button type="button" title={tr('Apply')} onClick={apply} disabled={!customOk}
+          className="mb-0.5 rounded-full p-1.5 text-emerald-600 hover:bg-emerald-50 disabled:opacity-40"><Check size={22} /></button>
+        <button type="button" title={tr('Reset to last 24 hours')} onClick={() => choosePreset(24)}
+          className="mb-0.5 rounded-full p-1.5 text-slate-600 hover:bg-slate-100"><RotateCw size={19} /></button>
+        <div className="ml-auto inline-flex rounded-lg bg-slate-100 p-0.5">
+          {(['hourly', 'daily'] as const).map((m) => (
+            <button key={m} type="button" onClick={() => setStep((s) => (s === m ? 'raw' : m))} title={m === 'hourly' ? 'One value per hour' : 'One value per day'}
+              className={`mr-2 rounded-md border border-slate-300 px-2.5 py-1 text-xs font-semibold capitalize transition ${step === m ? 'bg-navy text-white' : 'text-slate-500 hover:text-ink'}`}>
+              {m}
+            </button>
+          ))}
+          <button type="button" onClick={() => { setEdited(false); showToday() }}
+            className={`rounded-md px-2.5 py-1 text-xs font-semibold transition ${today ? 'bg-water-400 text-navy shadow-sm' : 'text-slate-500 hover:text-ink'}`}>
+            Today
+          </button>
+          {RANGES.map((r) => (
+            <button key={r.label} type="button" onClick={() => choosePreset(r.hours)}
+              className={`rounded-md px-2.5 py-1 text-xs font-semibold transition ${!custom && !today && preset === r.hours ? 'bg-water-400 text-navy shadow-sm' : 'text-slate-500 hover:text-ink'}`}>
+              {r.label}
+            </button>
+          ))}
+        </div>
+        <DownloadMenu deviceCode={deviceCode} hours={hours} end={range?.end ?? null} selected={selected} allCount={tags.length} />
+      </div>
+      {from && to && !customOk && <p className="-mt-2 mb-3 text-[12px] text-red-600">{tr('End must be after start, and at most 92 days apart.')}</p>}
       <div className="mb-3 flex flex-wrap items-center justify-between gap-3">
         <div className="flex flex-wrap gap-2">
           {selected.map((c) => {
@@ -136,45 +184,7 @@ export function MultiTrend({ deviceCode, tags, selected, onRemove, height = 340 
             )
           })}
         </div>
-        <div className="inline-flex rounded-lg bg-slate-100 p-0.5">
-          {(['hourly', 'daily'] as const).map((m) => (
-            <button key={m} type="button" onClick={() => setStep((s) => (s === m ? 'raw' : m))} title={m === 'hourly' ? 'One value per hour' : 'One value per day'}
-              className={`mr-2 rounded-md border border-slate-300 px-2.5 py-1 text-xs font-semibold capitalize transition ${step === m ? 'bg-navy text-white' : 'text-slate-500 hover:text-ink'}`}>
-              {m}
-            </button>
-          ))}
-          <button type="button" onClick={showToday}
-            className={`rounded-md px-2.5 py-1 text-xs font-semibold transition ${today ? 'bg-water-400 text-navy shadow-sm' : 'text-slate-500 hover:text-ink'}`}>
-            Today
-          </button>
-          {RANGES.map((r) => (
-            <button key={r.label} type="button" onClick={() => { setPreset(r.hours); setRange(undefined); setCustom(false); setToday(false) }}
-              className={`rounded-md px-2.5 py-1 text-xs font-semibold transition ${!custom && !today && preset === r.hours ? 'bg-water-400 text-navy shadow-sm' : 'text-slate-500 hover:text-ink'}`}>
-              {r.label}
-            </button>
-          ))}
-          <button type="button" onClick={() => { setCustom(true); setToday(false) }}
-            className={`rounded-md px-2.5 py-1 text-xs font-semibold transition ${custom ? 'bg-water-400 text-navy shadow-sm' : 'text-slate-500 hover:text-ink'}`}>
-            Custom
-          </button>
-        </div>
       </div>
-
-      {custom && (
-        <div className="mb-3 flex flex-wrap items-center justify-end gap-3 text-xs text-slate-600">
-          <label className="flex items-center gap-1.5">From
-            <input type="datetime-local" value={from} onChange={(e) => setFrom(e.target.value)} className="rounded-md border border-slate-200 px-2 py-1" />
-          </label>
-          <label className="flex items-center gap-1.5">To
-            <input type="datetime-local" value={to} onChange={(e) => setTo(e.target.value)} className="rounded-md border border-slate-200 px-2 py-1" />
-          </label>
-          <button type="button" disabled={!picked} onClick={() => setRange(picked)}
-            className="rounded-md bg-water-400 px-3 py-1 font-semibold text-navy disabled:opacity-40">
-            Show
-          </button>
-          {badRange && <span className="w-full text-right font-semibold text-red-600">"To" time must be after "From" time.</span>}
-        </div>
-      )}
 
       {res.loading && !res.data ? (
         <div style={{ height }}><Loading /></div>
@@ -273,6 +283,71 @@ export function MultiTrend({ deviceCode, tags, selected, onRemove, height = 340 
               ))}
             </tbody>
           </table>
+        </div>
+      )}
+    </div>
+  )
+}
+
+const toLocal = (iso: string) => new Date(new Date(iso).getTime() + 330 * 60000).toISOString().slice(0, 16) // IST for the inputs
+
+/** EXPORT ▾ like Mirrant: pick the file type; options for which tags and the interval below it. */
+function DownloadMenu({ deviceCode, hours, end, selected, allCount }: { deviceCode: string; hours: number; end: string | null; selected: string[]; allCount: number }) {
+  const [open, setOpen] = useState(false)
+  const [which, setWhich] = useState<'chart' | 'all'>('chart')
+  const auto = hours <= 24 ? 'raw' : hours <= 24 * 7 ? '15min' : 'hour'
+  const [interval, setInterval] = useState(auto)
+  const [agg, setAgg] = useState('avg')
+  const [bad, setBad] = useState(false)
+  const [busy, setBusy] = useState<string | null>(null)
+  const [err, setErr] = useState<string | null>(null)
+  useEffect(() => { setInterval(auto) }, [auto])
+  const go = async (format: 'xlsx' | 'csv') => {
+    setBusy(format); setErr(null)
+    try {
+      await reports.device(deviceCode, { hours, end, tags: which === 'chart' ? selected : [], interval, agg, format, include_bad: bad })
+      setOpen(false)
+    } catch (e) { setErr((e as Error).message) } finally { setBusy(null) }
+  }
+  const sel = 'w-full rounded-md border border-slate-200 bg-white px-2 py-1.5 text-[12.5px]'
+  return (
+    <div className="relative">
+      <button type="button" onClick={() => setOpen(!open)}
+        className="inline-flex items-center gap-1.5 rounded-md bg-navy px-4 py-2 text-xs font-semibold uppercase tracking-wide text-white shadow hover:bg-water-600">
+        {tr('Export')} <ChevronDown size={14} className={open ? 'rotate-180 transition' : 'transition'} />
+      </button>
+      {open && (
+        <div className="absolute right-0 z-30 mt-2 w-72 rounded-lg border border-slate-200 bg-white text-left shadow-xl">
+          <p className="px-4 pt-3 text-[12px] text-slate-400">{tr('Pick file type')}</p>
+          {(['xlsx', 'csv'] as const).map((f) => (
+            <button key={f} type="button" disabled={!!busy} onClick={() => go(f)}
+              className="flex w-full items-center justify-between px-6 py-2.5 text-[14px] text-ink hover:bg-slate-50 disabled:opacity-50">
+              {f.toUpperCase()} {busy === f ? <Loader2 size={15} className="animate-spin text-water-600" /> : <Download size={15} className="text-slate-400" />}
+            </button>
+          ))}
+          {err && <p className="px-4 pb-2 text-[12px] text-red-600">{err}</p>}
+          <div className="space-y-2.5 border-t border-slate-100 px-4 py-3">
+            <div className="space-y-1 text-[12px] text-slate-600">
+              <label className="flex items-center gap-2"><input type="radio" checked={which === 'chart'} onChange={() => setWhich('chart')} /> {tr('Tags on the chart')} ({selected.length})</label>
+              <label className="flex items-center gap-2"><input type="radio" checked={which === 'all'} onChange={() => setWhich('all')} /> {tr('All tags of this device')} ({allCount})</label>
+            </div>
+            <div className="grid grid-cols-2 gap-2">
+              <label className="text-[11px] text-slate-500">{tr('Interval')}
+                <select value={interval} onChange={(e) => setInterval(e.target.value)} className={`${sel} mt-0.5`}>
+                  <option value="raw">{tr('Every reading')}</option><option value="15min">{tr('15 minutes')}</option>
+                  <option value="hour">{tr('Hourly')}</option><option value="day">{tr('Daily')}</option>
+                </select>
+              </label>
+              <label className="text-[11px] text-slate-500">{tr('Value per interval')}
+                <select value={agg} disabled={interval === 'raw'} onChange={(e) => setAgg(e.target.value)} className={`${sel} mt-0.5 disabled:bg-slate-50`}>
+                  <option value="avg">{tr('Average')}</option><option value="min">{tr('Minimum')}</option>
+                  <option value="max">{tr('Maximum')}</option><option value="last">{tr('Last value')}</option>
+                </select>
+              </label>
+            </div>
+            <label className="flex items-center gap-2 text-[12px] text-slate-600"><input type="checkbox" checked={bad} onChange={(e) => setBad(e.target.checked)} /> {tr('Include bad readings (marked)')}</label>
+            <p className="text-[11px] text-slate-400">{tr('Same period as the chart. Times in IST.')}</p>
+          </div>
         </div>
       )}
     </div>

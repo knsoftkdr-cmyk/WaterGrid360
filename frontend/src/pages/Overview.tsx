@@ -1,3 +1,4 @@
+import { BriefingCard } from '../components/AiCards'
 import { Activity, AlertOctagon, ArrowRight, Droplets, Factory, FlaskConical, Gauge, Waves, Zap } from 'lucide-react'
 import { useMemo, type ReactNode } from 'react'
 import { Link } from 'react-router-dom'
@@ -176,6 +177,8 @@ export function Overview() {
             <Kpi icon={<Zap size={13} />} label="Energy today" value={<AnimatedValue value={energyToday} unit="kWh" />} tone="warn" hint={energySkipped ? `${energyRows.length} meters · ${energySkipped} implausible excluded` : `${energyRows.length} energy meters`} />
             <Kpi icon={<AlertOctagon size={13} />} label="Critical issues" value={critical.data?.length ?? '—'} tone={critical.data?.length ? 'bad' : 'good'} hint="open data issues" />
           </div>
+
+          <BriefingCard />
 
           {/* Scheme schematic */}
           <Card className="mt-6" title="Scheme flow" action={<span className="text-[11px] text-slate-400">click a stage to open its sites</span>}>

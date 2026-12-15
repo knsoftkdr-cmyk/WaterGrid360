@@ -4,6 +4,7 @@ import { Link, useParams } from 'react-router-dom'
 import { incidents, type Incident, type WorkOrder } from '../api'
 import { ago, CATEGORY_LABEL, field, SeverityPill, StatusPill, Stepper } from '../components/incidentUi'
 import { Card, Loading, Notice } from '../components/ui'
+import { AiInvestigation } from '../components/AiInvestigation'
 import { useAuth, useMe, usePeople } from '../auth'
 import { formatIST, useLoad } from '../hooks'
 
@@ -99,6 +100,8 @@ export function IncidentDetail() {
             </dl>
           </Card>
 
+          <AiInvestigation incidentRef={i.ref} working={working} onChanged={() => setVersion((v) => v + 1)} />
+
           <WorkOrders i={i} busy={busy} run={run} working={working} />
 
           <Card title={`Evidence (${i.evidence?.length ?? 0})`}>
@@ -117,23 +120,23 @@ export function IncidentDetail() {
               {!i.evidence?.length && <li className="text-[13px] text-slate-400">No evidence yet. At least one item is needed before sending for approval.</li>}
             </ul>
             {working && canDo && (
-              <div className="mt-4 grid gap-2 border-t border-slate-100 pt-4 sm:grid-cols-[130px_1fr]">
+              <div className="mt-4 grid gap-2 border-t border-slate-100 pt-4 sm:grid-cols-[130px_minmax(0,1fr)]">
                 <select value={file ? 'file' : ev.kind} disabled={!!file} onChange={(e) => setEv({ ...ev, kind: e.target.value })} className={field}>
                   {file && <option value="file">{file.type === 'application/pdf' ? 'document' : 'photo'}</option>}
                   {['note', 'photo', 'reading', 'document', 'link'].map((k) => <option key={k}>{k}</option>)}
                 </select>
                 <input value={ev.description} onChange={(e) => setEv({ ...ev, description: e.target.value })} placeholder="e.g. Manual DPD test: 0.8 mg/L free chlorine" className={field} />
                 <span />
-                <div className="flex gap-2">
+                <div className="flex min-w-0 flex-wrap gap-2">
                   {file ? (
-                    <span className="mt-1 flex flex-1 items-center gap-2 rounded-lg border border-water-200 bg-water-50 px-3 py-2 text-[12.5px] text-navy">
-                      <Paperclip size={14} /><span className="truncate">{file.name}</span><span className="text-slate-400">{(file.size / 1024).toFixed(0)} KB</span>
+                    <span className="mt-1 flex min-w-0 flex-1 basis-56 items-center gap-2 rounded-lg border border-water-200 bg-water-50 px-3 py-2 text-[12.5px] text-navy">
+                      <Paperclip size={14} /><span className="truncate">{file.name}</span><span className="shrink-0 whitespace-nowrap text-slate-400">{(file.size / 1024).toFixed(0)} KB</span>
                       <button type="button" onClick={() => { setFile(null); setFileKey((k) => k + 1) }} className="ml-auto text-slate-400 hover:text-slate-600"><X size={14} /></button>
                     </span>
                   ) : (
-                    <input value={ev.url} onChange={(e) => setEv({ ...ev, url: e.target.value })} placeholder="Link (optional, https://…)" className={field} />
+                    <input value={ev.url} onChange={(e) => setEv({ ...ev, url: e.target.value })} placeholder="Link (optional, https://…)" className={`${field} min-w-0 flex-1 basis-56`} />
                   )}
-                  <label className={`${btn} mt-1 inline-flex shrink-0 cursor-pointer items-center gap-1 border border-slate-200 bg-white text-slate-700 hover:bg-slate-50`} title="Attach a photo or PDF (max 8 MB)">
+                  <label className={`${btn} mt-1 inline-flex shrink-0 cursor-pointer items-center gap-1 whitespace-nowrap border border-slate-200 bg-white text-slate-700 hover:bg-slate-50`} title="Attach a photo or PDF (max 8 MB)">
                     <Camera size={14} /> Photo / PDF
                     <input key={fileKey} type="file" accept="image/jpeg,image/png,image/webp,application/pdf" capture="environment" className="hidden"
                       onChange={(e) => pickFile(e.target.files?.[0] ?? null)} />
@@ -292,10 +295,10 @@ function WorkOrders({ i, busy, run, working }: { i: Incident; busy: boolean; run
             {w.done_by && <div className="mt-1 text-[12px] text-slate-500">{w.status === 'done' ? 'Done' : 'Cancelled'} by {nameOf(w.done_by)} · {formatIST(w.done_at)}{w.done_note && <> — {w.done_note}</>}</div>}
             {w.status === 'open' && working && canFinish(w) && (
               <div className="mt-2 flex gap-2">
-                <input value={notes[w.id] ?? ''} onChange={(e) => setNotes({ ...notes, [w.id]: e.target.value })} placeholder="What was done (optional)" className={field} />
-                <button type="button" disabled={busy} onClick={() => run(() => incidents.finishWorkOrder(w.id, 'done', notes[w.id]?.trim() || undefined))}
+                <input value={notes[w.id] ?? ''} onChange={(e) => setNotes({ ...notes, [w.id]: e.target.value })} placeholder="What was done / found (required), e.g. Replaced loose cable, reading normal" className={field} />
+                <button type="button" disabled={busy || (notes[w.id] ?? '').trim().length < 10} title="Write what was done first (at least 10 characters)" onClick={() => run(() => incidents.finishWorkOrder(w.id, 'done', notes[w.id]?.trim() || undefined))}
                   className={`${btn} mt-1 shrink-0 bg-emerald-600 text-white hover:bg-emerald-700`}><ClipboardCheck size={14} className="mr-1 inline" />Done</button>
-                {engineer && <button type="button" disabled={busy} onClick={() => run(() => incidents.finishWorkOrder(w.id, 'cancelled', notes[w.id]?.trim() || undefined))}
+                {engineer && <button type="button" disabled={busy || (notes[w.id] ?? '').trim().length < 5} title="Write the reason for cancelling first" onClick={() => run(() => incidents.finishWorkOrder(w.id, 'cancelled', notes[w.id]?.trim() || undefined))}
                   className={`${btn} mt-1 shrink-0 border border-slate-200 bg-white text-slate-600 hover:bg-slate-50`}>Cancel</button>}
               </div>
             )}

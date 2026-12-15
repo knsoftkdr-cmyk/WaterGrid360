@@ -23,7 +23,7 @@ def get_pool() -> ConnectionPool:
         _pool = ConnectionPool(
             settings.database_url,
             min_size=1,
-            max_size=10,
+            max_size=max(2, settings.db_pool_max),
             kwargs={"row_factory": dict_row, "prepare_threshold": None},  # safe with Supabase pooler
             open=True,
         )

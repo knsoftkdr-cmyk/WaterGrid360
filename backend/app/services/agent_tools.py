@@ -1,0 +1,257 @@
+"""Read-only tools the AI agents may call. Each one runs a SELECT and returns a small, plain result.
+
+Nothing here writes to the database or reaches field equipment. Results are kept compact (the model pays for every
+token) and times are given in IST, which is how people at the scheme read them. Bad readings (out of range, spike,
+sample) are reported as such and never as measurements.
+"""
+
+from __future__ import annotations
+
+from datetime import datetime, timedelta, timezone
+from typing import Any, Callable
+
+from .analytics import AnalyticsRepo
+
+IST = timezone(timedelta(hours=5, minutes=30))
+BAD_BITS = 1 | 8 | 64
+
+
+def ist(ts: datetime | None) -> str | None:
+    return ts.astimezone(IST).strftime("%d %b %Y %H:%M IST") if ts else None
+
+
+def _num(v):
+    return None if v is None else round(float(v), 3)
+
+
+def _quality(q: int | None) -> str:
+    q = q or 0
+    if q & 64:
+        return "sample (demo, not real)"
+    if q & 1:
+        return "bad: out of range"
+    if q & 8:
+        return "bad: spike"
+    return "good"
+
+
+class AgentTools:
+    def __init__(self, conn, mode: str = "export"):
+        self.conn = conn
+        self.mode = mode
+        self._now: datetime | None = None
+
+    def data_now(self) -> datetime:
+        if self._now is None:
+            q = "select max(ts) t from wg.observation" if self.mode == "export" else "select now() t"
+            self._now = self.conn.execute(q).fetchone()["t"]
+        return self._now
+
+    def _site(self, code: str) -> dict:
+        s = self.conn.execute("select id, code, name, site_type from wg.site where upper(code) = upper(%s)",
+                              (code,)).fetchone()
+        if s is None:
+            raise LookupError(f"No site with code {code}. Call list_sites to see the codes.")
+        return s
+
+    # ------------------------------------------------------------------ tools
+    def list_sites(self) -> dict:
+        rows = self.conn.execute(
+            """select s.code, s.name, s.site_type,
+                      (select max(tl.ts) from wg.device d join wg.tag t on t.device_id = d.id
+                         join wg.tag_latest tl on tl.tag_id = t.id where d.site_id = s.id and tl.quality & 64 = 0) last_real,
+                      (select count(*) from wg.alert a where a.site_id = s.id and a.status <> 'cleared') open_alerts,
+                      (select count(*) from wg.incident i where i.site_id = s.id and i.status <> 'closed') open_incidents
+               from wg.site s order by s.site_type, s.name""").fetchall()
+        return {"sites": [{"code": r["code"], "name": r["name"], "type": r["site_type"],
+                           "last_real_reading": ist(r["last_real"]) or "never (sample data only)",
+                           "open_alerts": r["open_alerts"], "open_incidents": r["open_incidents"]} for r in rows]}
+
+    def site_status(self, site_code: str) -> dict:
+        s = self._site(site_code)
+        tags = self.conn.execute(
+            """select d.code device, t.code tag, t.name, t.quantity, t.unit, t.range_min, t.range_max,
+                      tl.ts, tl.value, tl.quality
+               from wg.tag t join wg.device d on d.id = t.device_id left join wg.tag_latest tl on tl.tag_id = t.id
+               where d.site_id = %s order by d.code, t.code""", (s["id"],)).fetchall()
+        alerts = self.conn.execute(
+            "select rule_code, severity, status, message, started_at from wg.alert where site_id = %s and status <> 'cleared'",
+            (s["id"],)).fetchall()
+        incidents = self.conn.execute(
+            "select ref, title, status, severity from wg.incident where site_id = %s and status <> 'closed'",
+            (s["id"],)).fetchall()
+        return {
+            "site": {"code": s["code"], "name": s["name"], "type": s["site_type"]},
+            "latest_readings": [{
+                "device": t["device"], "tag": t["tag"], "name": t["name"], "quantity": t["quantity"], "unit": t["unit"],
+                "value": _num(t["value"]), "at": ist(t["ts"]), "reading_quality": _quality(t["quality"]),
+                "expected_range": [t["range_min"], t["range_max"]]} for t in tags],
+            "open_alerts": [{**a, "started_at": ist(a["started_at"])} for a in alerts],
+            "open_incidents": incidents,
+        }
+
+    def tag_history(self, site_code: str, tag_code: str, hours: int = 48) -> dict:
+        hours = max(1, min(int(hours), 24 * 14))
+        s = self._site(site_code)
+        t = self.conn.execute(
+            "select t.num, t.code, t.name, t.unit, d.code device from wg.tag t join wg.device d on d.id = t.device_id "
+            "where d.site_id = %s and upper(t.code) = upper(%s) order by d.code limit 1", (s["id"], tag_code)).fetchone()
+        if t is None:
+            raise LookupError(f"{s['code']} has no tag {tag_code}. Call site_status to see its tags.")
+        end = self.data_now()
+        start = end - timedelta(hours=hours)
+        bucket = max(1, hours // 48)  # at most ~48 points
+        rows = self.conn.execute(
+            """select date_bin(make_interval(hours => %s), ts, %s) b,
+                      count(*) filter (where quality & %s = 0) good, count(*) filter (where quality & %s <> 0) bad,
+                      min(value) filter (where quality & %s = 0) mn, avg(value) filter (where quality & %s = 0) av,
+                      max(value) filter (where quality & %s = 0) mx
+               from wg.observation where tag_num = %s and ts > %s and ts <= %s group by 1 order by 1""",
+            (bucket, start, BAD_BITS, BAD_BITS, BAD_BITS, BAD_BITS, BAD_BITS, t["num"], start, end)).fetchall()
+        good = [r for r in rows if r["good"]]
+        return {
+            "site": s["name"], "device": t["device"], "tag": t["code"], "name": t["name"], "unit": t["unit"],
+            "window": f"{ist(start)} to {ist(end)}", "bucket_hours": bucket,
+            "readings_good": sum(r["good"] for r in rows), "readings_bad_or_sample": sum(r["bad"] for r in rows),
+            "min": _num(min((r["mn"] for r in good), default=None)), "max": _num(max((r["mx"] for r in good), default=None)),
+            "points": [{"from": ist(r["b"]), "min": _num(r["mn"]), "avg": _num(r["av"]), "max": _num(r["mx"]),
+                        "bad_readings": r["bad"]} for r in rows],
+            "note": "Storage is change-only: a value holds until the next reading, so few readings can mean a steady value.",
+        }
+
+    def daily_operations(self, days: int = 7, site_code: str | None = None) -> dict:
+        days = max(1, min(int(days), 14))
+        ops = AnalyticsRepo(self.conn).operations(days, self.mode)
+        want = site_code.upper() if site_code else None
+
+        def keep(code):
+            return want is None or code.upper() == want
+
+        stations = [{
+            "site": st["site_code"], "name": st["site_name"], "has_real_meter_data": st["has_real_data"],
+            "energy_source": st["energy_source"], "volume_source": st["volume_source"], "note": st.get("note"),
+            "days": [{"day": d["day"],
+                      "energy_kwh": (d["energy_kwh"] or {}).get("value"), "volume_m3": (d["volume_m3"] or {}).get("value"),
+                      "kwh_per_m3": d["kwh_per_m3"]["value"], "why_no_ratio": d["kwh_per_m3"]["note"],
+                      "pumping_hours": d["pumping_hours"],
+                      "pumps": [f"{p['pump']}: {p['hours']} h, {p['starts']} starts" for p in d["pumps"]]}
+                     for d in st["days"]]} for st in ops["stations"] if keep(st["site_code"])]
+        return {
+            "window": ops["window"], "stations": stations,
+            "bulk_meters_m3_per_day": [{"site": b["site_code"], "name": b["site_name"],
+                                        "days": {x["day"]: x["m3"] for x in b["days"]}}
+                                       for b in ops["bulk"] if keep(b["site_code"])],
+            "water_balance": None if want else ops["balance"],
+            "reservoir_levels": [{"site": r["site_code"], "name": r["site_name"], "note": r["note"],
+                                  "days": [{k: x[k] for k in ("day", "min", "avg", "max")} for x in r["days"]]}
+                                 for r in ops["reservoirs"] if keep(r["site_code"])],
+            "rules": ops["rules"],
+        }
+
+    def list_alerts(self, status: str = "open", site_code: str | None = None) -> dict:
+        where, args = ["true"], []
+        if status == "open":
+            where.append("a.status <> 'cleared'")
+        elif status in ("active", "acknowledged", "cleared"):
+            where.append("a.status = %s")
+            args.append(status)
+        if site_code:
+            where.append("s.code = %s")
+            args.append(self._site(site_code)["code"])
+        rows = self.conn.execute(
+            f"""select a.rule_code, a.severity, a.status, a.message, a.started_at, a.cleared_at, s.code site,
+                       i.ref incident
+                from wg.alert a left join wg.site s on s.id = a.site_id left join wg.incident i on i.id = a.incident_id
+                where {' and '.join(where)} order by a.raised_at desc limit 40""", args).fetchall()
+        return {"alerts": [{**r, "started_at": ist(r["started_at"]), "cleared_at": ist(r["cleared_at"])} for r in rows]}
+
+    def list_incidents(self, status: str = "active", site_code: str | None = None) -> dict:
+        where, args = ["true"], []
+        if status == "active":
+            where.append("i.status <> 'closed'")
+        elif status != "all":
+            where.append("i.status = %s")
+            args.append(status)
+        if site_code:
+            where.append("s.code = %s")
+            args.append(self._site(site_code)["code"])
+        rows = self.conn.execute(
+            f"""select i.ref, i.title, i.category, i.severity, i.status, i.assigned_to, s.code site, i.created_at,
+                       (select count(*) from wg.work_order w where w.incident_id = i.id and w.status = 'open') open_work_orders
+                from wg.incident i left join wg.site s on s.id = i.site_id
+                where {' and '.join(where)} order by i.created_at desc limit 40""", args).fetchall()
+        return {"incidents": [{**r, "created_at": ist(r["created_at"])} for r in rows]}
+
+    def incident_detail(self, ref: str) -> dict:
+        i = self.conn.execute(
+            """select i.id, i.ref, i.title, i.description, i.category, i.severity, i.status, i.assigned_to,
+                      i.resolution, i.created_at, s.code site, s.name site_name, d.code device
+               from wg.incident i left join wg.site s on s.id = i.site_id left join wg.device d on d.id = i.device_id
+               where i.ref = %s or i.id::text = %s""", (ref, ref)).fetchone()
+        if i is None:
+            raise LookupError(f"No incident {ref}")
+        ev = self.conn.execute("select at, actor, action, note from wg.incident_event where incident_id = %s order by at",
+                               (i["id"],)).fetchall()
+        evidence = self.conn.execute("select at, kind, description from wg.incident_evidence where incident_id = %s",
+                                     (i["id"],)).fetchall()
+        wos = self.conn.execute("select ref, task, status, done_note from wg.work_order where incident_id = %s",
+                                (i["id"],)).fetchall()
+        del i["id"]
+        return {**i, "created_at": ist(i["created_at"]),
+                "timeline": [{**e, "at": ist(e["at"])} for e in ev[-20:]],
+                "evidence": [{**e, "at": ist(e["at"])} for e in evidence], "work_orders": wos}
+
+    def quality_issues(self, site_code: str | None = None) -> dict:
+        where, args = ["q.status <> 'resolved'"], []
+        if site_code:
+            where.append("s.code = %s")
+            args.append(self._site(site_code)["code"])
+        rows = self.conn.execute(
+            f"""select q.rule_code, r.name rule, q.severity, q.status, q.started_at, q.ended_at, s.code site,
+                       t.code tag, q.detail
+                from wg.quality_issue q join wg.quality_rule r on r.code = q.rule_code
+                left join wg.tag t on t.id = q.tag_id
+                left join wg.device d on d.id = coalesce(t.device_id, q.device_id) left join wg.site s on s.id = d.site_id
+                where {' and '.join(where)}
+                order by case q.severity when 'critical' then 0 when 'warning' then 1 else 2 end, q.started_at desc
+                limit 30""", args).fetchall()
+        return {"issues": [{**r, "started_at": ist(r["started_at"]), "ended_at": ist(r["ended_at"]),
+                            "detail": {k: v for k, v in (r["detail"] or {}).items() if k not in ("samples",)}}
+                           for r in rows]}
+
+
+# Declarations given to the model. Parameters use the OpenAPI subset that Gemini accepts.
+def _p(props: dict, required: list[str] | None = None) -> dict:
+    out = {"type": "object", "properties": props}
+    if required:
+        out["required"] = required
+    return out
+
+
+SITE = {"type": "string", "description": "Site code, e.g. PH-YADIKI (from list_sites)"}
+DECLARATIONS = [
+    {"name": "list_sites", "description": "All scheme sites with code, type, last real reading, open alerts and incidents.",
+     "parameters": _p({})},
+    {"name": "site_status", "description": "Latest reading of every tag at one site, with reading quality, plus open alerts and incidents.",
+     "parameters": _p({"site_code": SITE}, ["site_code"])},
+    {"name": "tag_history", "description": "Min/avg/max of one tag over the last N hours (max 336) in up to ~48 time buckets.",
+     "parameters": _p({"site_code": SITE, "tag_code": {"type": "string", "description": "Tag code, e.g. FM1_FLOW_RATE"},
+                       "hours": {"type": "integer", "description": "Hours back from the latest data (1-336)"}},
+                      ["site_code", "tag_code"])},
+    {"name": "daily_operations", "description": "Per complete IST day: energy kWh, pumped m3, kWh per m3 (or why not), pumping hours, pump run hours and starts, bulk meter totals, water balance, reservoir min/avg/max.",
+     "parameters": _p({"days": {"type": "integer", "description": "Number of days (1-14)"}, "site_code": SITE})},
+    {"name": "list_alerts", "description": "Alerts raised by WaterGrid's rules.",
+     "parameters": _p({"status": {"type": "string", "enum": ["open", "active", "acknowledged", "cleared", "all"]},
+                       "site_code": SITE})},
+    {"name": "list_incidents", "description": "Incidents with status, owner and open work orders.",
+     "parameters": _p({"status": {"type": "string", "enum": ["active", "open", "assigned", "in_progress", "pending_approval", "closed", "all"]},
+                       "site_code": SITE})},
+    {"name": "incident_detail", "description": "One incident with its timeline, evidence and work orders.",
+     "parameters": _p({"ref": {"type": "string", "description": "Incident reference, e.g. INC-0003"}}, ["ref"])},
+    {"name": "quality_issues", "description": "Open data-quality issues (sensor faults, missing data, flatlines, out of range).",
+     "parameters": _p({"site_code": SITE})},
+]
+
+
+def dispatch(tools: AgentTools) -> dict[str, Callable[..., Any]]:
+    return {d["name"]: getattr(tools, d["name"]) for d in DECLARATIONS}

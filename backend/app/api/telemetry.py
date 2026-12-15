@@ -1,5 +1,4 @@
 from datetime import datetime
-
 from fastapi import APIRouter, Depends, HTTPException, Query
 
 from ..config import get_settings
@@ -32,7 +31,7 @@ def series(
             raise HTTPException(status_code=422, detail="End must be after start")
         hours = (end - start).total_seconds() / 3600
     else:
-        end = repo.data_end(get_settings().data_mode)
+        end = end or repo.data_end(get_settings().data_mode)
     result = repo.series(device_code, tag_code, hours, end=end, hourly=hourly, daily=daily)
     if result is None:
         raise HTTPException(status_code=404, detail=f"Tag {tag_code} not found on {device_code}")

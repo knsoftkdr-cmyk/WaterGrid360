@@ -1,6 +1,8 @@
-import { Eye, EyeOff, KeyRound, Loader2, Lock, LogOut, ShieldCheck, User } from 'lucide-react'
-import { useState, type FormEvent, type ReactNode } from 'react'
+import { ArrowLeft, CheckCircle2, Eye, EyeOff, KeyRound, Loader2, Lock, LogOut, Mail, ShieldCheck, User } from 'lucide-react'
+import { useEffect, useState, type FormEvent, type ReactNode } from 'react'
 import { auth } from '../api'
+import { LanguageMenu } from '../components/LanguageMenu'
+import { tr } from '../i18n'
 import { useAuth } from '../auth'
 
 function Shell({ children }: { children: ReactNode }) {
@@ -11,6 +13,7 @@ function Shell({ children }: { children: ReactNode }) {
         <path className="svg-wave" fill="#60C1E5" d="M0 120 Q 180 80 360 120 T 720 120 T 1080 120 T 1440 120 V200 H0Z" />
         <path className="svg-wave" style={{ animationDelay: '-3s' }} fill="#A0E0EF" opacity=".5" d="M0 150 Q 180 115 360 150 T 720 150 T 1080 150 T 1440 150 V200 H0Z" />
       </svg>
+      <div className="absolute right-4 top-4"><LanguageMenu /></div>
       <div className="fade-up relative w-full max-w-sm rounded-2xl bg-white p-7 shadow-2xl ring-1 ring-white/20">
         <div className="mb-6 flex flex-col items-center text-center">
           <img src="/brand/logo-mark.png" alt="" className="h-16 w-16" />
@@ -21,7 +24,7 @@ function Shell({ children }: { children: ReactNode }) {
         </div>
         {children}
         <p className="mt-6 flex items-center justify-center gap-1.5 text-[11px] text-slate-400">
-          <ShieldCheck size={12} /> Monitoring only · every action is recorded
+          <ShieldCheck size={12} /> {tr('Monitoring only · every action is recorded')}
         </p>
       </div>
     </div>
@@ -44,6 +47,7 @@ export function Login() {
   const [show, setShow] = useState(false)
   const [busy, setBusy] = useState(false)
   const [err, setErr] = useState('')
+  const [forgot, setForgot] = useState(false)
 
   const submit = async (e: FormEvent) => {
     e.preventDefault()
@@ -59,25 +63,131 @@ export function Login() {
     }
   }
 
+  if (forgot) return <Shell><ForgotPassword initial={username} onBack={() => setForgot(false)} /></Shell>
   return (
     <Shell>
       <form onSubmit={submit} className="space-y-3">
-        <h1 className="text-center text-sm font-semibold text-slate-600">Sign in to continue</h1>
-        <Field icon={<User size={16} />} value={username} onChange={(e) => setUsername(e.target.value)} placeholder="Username or email" autoComplete="username" autoFocus required />
+        <h1 className="text-center text-sm font-semibold text-slate-600">{tr('Sign in to continue')}</h1>
+        <Field icon={<User size={16} />} value={username} onChange={(e) => setUsername(e.target.value)} placeholder={tr('Username or email')} autoComplete="username" autoFocus required />
         <div className="relative">
           <Field icon={<Lock size={16} />} type={show ? 'text' : 'password'} value={password} onChange={(e) => setPassword(e.target.value)}
-            placeholder="Password" autoComplete="current-password" required />
-          <button type="button" onClick={() => setShow(!show)} aria-label={show ? 'Hide password' : 'Show password'}
+            placeholder={tr('Password')} autoComplete="current-password" required />
+          <button type="button" onClick={() => setShow(!show)} aria-label={tr(show ? 'Hide password' : 'Show password')}
             className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-navy">
             {show ? <EyeOff size={16} /> : <Eye size={16} />}
           </button>
         </div>
         {err && <p className="rounded-lg bg-red-50 px-3 py-2 text-xs text-red-700">{err}</p>}
         <button disabled={busy} className="flex w-full items-center justify-center gap-2 rounded-lg bg-gradient-to-r from-water-600 to-navy py-2.5 text-sm font-semibold text-white shadow transition hover:brightness-110 disabled:opacity-60">
-          {busy && <Loader2 size={16} className="animate-spin" />} Sign in
+          {busy && <Loader2 size={16} className="animate-spin" />} {tr('Sign in')}
         </button>
-        <p className="text-center text-[11px] text-slate-400">Forgot your password? Ask your administrator to reset it.</p>
+        <button type="button" onClick={() => setForgot(true)} className="block w-full text-center text-[12px] font-medium text-water-600 hover:underline">{tr('Forgot password?')}</button>
       </form>
+    </Shell>
+  )
+}
+
+function ForgotPassword({ initial, onBack }: { initial: string; onBack: () => void }) {
+  const [login, setLogin] = useState(initial.includes('@') ? initial : '')
+  const [busy, setBusy] = useState(false)
+  const [err, setErr] = useState('')
+  const [sent, setSent] = useState('')
+  const [enabled, setEnabled] = useState<boolean | null>(null)
+  useEffect(() => { auth.forgotAvailable().then((r) => setEnabled(r.email_enabled)).catch(() => setEnabled(false)) }, [])
+
+  const submit = async (e: FormEvent) => {
+    e.preventDefault()
+    setBusy(true)
+    setErr('')
+    try {
+      setSent((await auth.forgot(login.trim())).message)
+    } catch (x) {
+      setErr((x as Error).message)
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  return (
+    <form onSubmit={submit} className="space-y-3">
+      <h1 className="text-center text-sm font-semibold text-slate-600">{tr('Reset your password')}</h1>
+      {enabled === false ? (
+        <p className="rounded-lg bg-amber-50 px-3 py-2 text-xs text-amber-800">{tr('Reset by e-mail is not set up on this server. Ask your administrator to reset your password.')}</p>
+      ) : sent ? (
+        <p className="flex gap-2 rounded-lg bg-emerald-50 px-3 py-2.5 text-xs text-emerald-800"><CheckCircle2 size={16} className="shrink-0" />{sent}</p>
+      ) : (
+        <>
+          <p className="text-center text-xs text-slate-500">{tr('Enter the e-mail address of your account. We will send a link to choose a new password.')}</p>
+          <Field icon={<Mail size={16} />} type="email" value={login} onChange={(e) => setLogin(e.target.value)} placeholder="you@example.com" autoComplete="email" autoFocus required />
+          {err && <p className="rounded-lg bg-red-50 px-3 py-2 text-xs text-red-700">{err}</p>}
+          <button disabled={busy || enabled === null} className="flex w-full items-center justify-center gap-2 rounded-lg bg-gradient-to-r from-water-600 to-navy py-2.5 text-sm font-semibold text-white shadow transition hover:brightness-110 disabled:opacity-60">
+            {busy && <Loader2 size={16} className="animate-spin" />} {tr('Send reset link')}
+          </button>
+        </>
+      )}
+      <button type="button" onClick={onBack} className="mx-auto flex items-center gap-1 text-[12px] text-slate-500 hover:text-navy"><ArrowLeft size={13} /> {tr('Back to sign in')}</button>
+    </form>
+  )
+}
+
+/** Opened from the e-mailed link: /reset-password?token=... */
+export function ResetPassword() {
+  const token = new URLSearchParams(window.location.search).get('token') ?? ''
+  const [next, setNext] = useState('')
+  const [again, setAgain] = useState('')
+  const [show, setShow] = useState(false)
+  const [busy, setBusy] = useState(false)
+  const [err, setErr] = useState('')
+  const [done, setDone] = useState(false)
+  const toSignIn = () => { window.location.href = '/' }
+
+  const submit = async (e: FormEvent) => {
+    e.preventDefault()
+    if (next !== again) return setErr(tr('The two passwords do not match'))
+    setBusy(true)
+    setErr('')
+    try {
+      await auth.reset(token, next)
+      setDone(true)
+    } catch (x) {
+      setErr((x as Error).message)
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  return (
+    <Shell>
+      {done ? (
+        <div className="space-y-3 text-center">
+          <CheckCircle2 size={36} className="mx-auto text-emerald-600" />
+          <p className="text-sm font-semibold text-ink">{tr('Password changed')}</p>
+          <p className="text-xs text-slate-500">{tr('You were signed out everywhere. Sign in with your new password.')}</p>
+          <button type="button" onClick={toSignIn} className="w-full rounded-lg bg-gradient-to-r from-water-600 to-navy py-2.5 text-sm font-semibold text-white">{tr('Go to sign in')}</button>
+        </div>
+      ) : !token ? (
+        <div className="space-y-3 text-center">
+          <p className="text-sm text-slate-600">This link is incomplete. Open the link from the e-mail again, or ask for a new one.</p>
+          <button type="button" onClick={toSignIn} className="text-[12px] text-water-600 hover:underline">Back to sign in</button>
+        </div>
+      ) : (
+        <form onSubmit={submit} className="space-y-3">
+          <h1 className="text-center text-sm font-semibold text-slate-600">{tr('Choose a new password')}</h1>
+          <div className="relative">
+            <Field icon={<Lock size={16} />} type={show ? 'text' : 'password'} value={next} onChange={(e) => setNext(e.target.value)} placeholder={tr('New password')} autoComplete="new-password" autoFocus required />
+            <button type="button" onClick={() => setShow(!show)} aria-label={tr(show ? 'Hide password' : 'Show password')} className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-navy">
+              {show ? <EyeOff size={16} /> : <Eye size={16} />}
+            </button>
+          </div>
+          <Field icon={<Lock size={16} />} type={show ? 'text' : 'password'} value={again} onChange={(e) => setAgain(e.target.value)} placeholder={tr('New password again')} autoComplete="new-password" required />
+          <p className="text-[11px] text-slate-400">{tr('At least 8 characters, mixing letters with numbers or symbols.')}</p>
+          {err && <p className="rounded-lg bg-red-50 px-3 py-2 text-xs text-red-700">{err}</p>}
+          <button disabled={busy} className="flex w-full items-center justify-center gap-2 rounded-lg bg-gradient-to-r from-water-600 to-navy py-2.5 text-sm font-semibold text-white shadow transition hover:brightness-110 disabled:opacity-60">
+            {busy && <Loader2 size={16} className="animate-spin" />} {tr('Save new password')}
+          </button>
+          <button type="button" onClick={toSignIn} className="mx-auto flex items-center gap-1 text-[12px] text-slate-500 hover:text-navy"><ArrowLeft size={13} /> {tr('Back to sign in')}</button>
+        </form>
+      )}
     </Shell>
   )
 }

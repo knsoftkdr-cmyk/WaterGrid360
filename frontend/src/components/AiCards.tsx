@@ -1,0 +1,154 @@
+import { Bot, ChevronDown, Loader2, RefreshCw, ShieldAlert } from 'lucide-react'
+import { useState, type ReactNode } from 'react'
+import { agents, type Briefing, type Triage, type TriageGroup } from '../api'
+import { useAuth, usePeople } from '../auth'
+import { formatIST, useLoad } from '../hooks'
+import { getLang, tr } from '../i18n'
+import { Card, Notice } from './ui'
+
+/** Renders the model's simple markdown (bullets and **bold**) without injecting HTML. */
+function Md({ text }: { text: string }) {
+  return (
+    <div data-notranslate className="space-y-1 text-[13px] leading-relaxed text-ink">
+      {text.split('\n').filter((l) => l.trim()).map((line, n) => {
+        const indent = line.match(/^\s*/)![0].length >= 2
+        const bullet = /^\s*[-*•]\s+/.test(line)
+        const body = line.replace(/^\s*[-*•]\s+/, '').split(/\*\*(.+?)\*\*/g)
+          .map((part, k) => (k % 2 ? <b key={k} className="font-semibold">{part}</b> : part))
+        return bullet
+          ? <p key={n} className={`flex gap-2 ${indent ? 'pl-5 text-slate-600' : ''}`}><span className="text-water-500">•</span><span>{body}</span></p>
+          : <p key={n}>{body}</p>
+      })}
+    </div>
+  )
+}
+
+function useAgentRun<T>(load: () => Promise<T | null>, make: () => Promise<T>) {
+  const [tick, setTick] = useState(0)
+  const res = useLoad(load, tick)
+  const status = useLoad(agents.status, null)
+  const [busy, setBusy] = useState(false)
+  const [err, setErr] = useState<string | null>(null)
+  const run = async () => {
+    setBusy(true)
+    setErr(null)
+    try {
+      await make()
+      setTick((t) => t + 1)
+    } catch (e) {
+      setErr((e as Error).message)
+    } finally {
+      setBusy(false)
+    }
+  }
+  return { data: res.data, loading: res.loading, enabled: !!status.data?.enabled, busy, err, run }
+}
+
+function RunButton({ busy, has, onClick, label }: { busy: boolean; has: boolean; onClick: () => void; label: string }) {
+  return (
+    <button type="button" onClick={onClick} disabled={busy}
+      className="flex items-center gap-1.5 rounded-md bg-gradient-to-r from-navy to-water-600 px-3 py-1.5 text-[12px] font-semibold text-white disabled:opacity-60">
+      {busy ? <Loader2 size={14} className="animate-spin" /> : has ? <RefreshCw size={13} /> : <Bot size={14} />}
+      {busy ? 'Working… (up to a minute)' : tr(has ? 'Refresh' : label)}
+    </button>
+  )
+}
+
+function Meta({ r, children }: { r: { created_by: string; created_at?: string; model: string; data_as_of: string }; children?: ReactNode }) {
+  const { nameOf } = usePeople()
+  return (
+    <p className="mt-3 border-t border-slate-100 pt-2 text-[11px] text-slate-400">
+      AI · {r.model} · made by {nameOf(r.created_by)}{r.created_at && ` · ${formatIST(r.created_at)}`} · data up to {r.data_as_of}. {children}
+      AI can be wrong: check before acting.
+    </p>
+  )
+}
+
+/** Daily Briefing on the Overview page: yesterday's supply and energy, what needs attention, in English and Telugu. */
+export function BriefingCard() {
+  const { can } = useAuth()
+  const a = useAgentRun<Briefing>(agents.briefing, agents.newBriefing)
+  const [lang, setLang] = useState<'english' | 'telugu'>(getLang() === 'te' ? 'telugu' : 'english')
+  const [open, setOpen] = useState(true)
+  const b = a.data
+  if (!a.enabled && !b) return null
+  return (
+    <Card className="mt-6" title={<><Bot size={14} /> {tr('AI daily briefing')}</>} action={
+      <div className="flex items-center gap-2">
+        {b && (
+          <div className="flex overflow-hidden rounded-md border border-slate-200 text-[12px]">
+            {(['english', 'telugu'] as const).map((l) => (
+              <button key={l} type="button" onClick={() => setLang(l)}
+                className={`px-2.5 py-1 ${lang === l ? 'bg-navy text-white' : 'bg-white text-slate-600 hover:bg-slate-50'}`}>{l === 'english' ? 'English' : 'తెలుగు'}</button>
+            ))}
+          </div>
+        )}
+        {a.enabled && can('incident.work') && <RunButton busy={a.busy} has={!!b} onClick={a.run} label="Make today's briefing" />}
+        {b && <button type="button" onClick={() => setOpen(!open)} aria-label="Show or hide" className="rounded p-1 text-slate-400 hover:bg-slate-100"><ChevronDown size={16} className={open ? 'rotate-180' : ''} /></button>}
+      </div>
+    }>
+      {a.err && <Notice kind="error">{a.err}</Notice>}
+      {!b && !a.busy && <p className="text-[12.5px] text-slate-500">The AI summarises yesterday's water supply and energy, open alerts and incidents, overdue work orders and faulty sensors, in English and Telugu.</p>}
+      {b && open && <><Md text={b[lang] || b.english} /><Meta r={b} /></>}
+    </Card>
+  )
+}
+
+const KIND: Record<TriageGroup['kind'], [string, string]> = {
+  sensor_fault: ['Sensor fault', 'bg-amber-50 text-amber-700 ring-amber-200'],
+  communication: ['Communication', 'bg-sky-50 text-sky-700 ring-sky-200'],
+  power: ['Power', 'bg-orange-50 text-orange-700 ring-orange-200'],
+  real_process: ['Real problem', 'bg-red-50 text-red-700 ring-red-200'],
+  configuration: ['Configuration', 'bg-violet-50 text-violet-700 ring-violet-200'],
+  unknown: ['Unclear', 'bg-slate-100 text-slate-600 ring-slate-200'],
+}
+
+/** Data Quality Triage on the Data quality page: open issues grouped by root cause. */
+export function TriageCard() {
+  const { can } = useAuth()
+  const a = useAgentRun<Triage>(agents.triage, agents.newTriage)
+  const t = a.data
+  if (!a.enabled && !t) return null
+  return (
+    <Card className="mb-6" title={<><Bot size={14} /> {tr('AI triage of open issues')}</>}
+      action={a.enabled && can('quality.acknowledge') ? <RunButton busy={a.busy} has={!!t} onClick={a.run} label="Triage with AI" /> : null}>
+      {a.err && <Notice kind="error">{a.err}</Notice>}
+      {!t && !a.busy && <p className="text-[12.5px] text-slate-500">The AI checks the open issues against the sites' readings, groups them by root cause, and separates sensor or communication faults from real water problems.</p>}
+      {t && (
+        <>
+          {t.summary && <p className="mb-3 text-[13.5px] font-medium text-ink">{t.summary}</p>}
+          <div className="grid gap-3 lg:grid-cols-2">
+            {t.groups.map((g, n) => <Group key={n} g={g} />)}
+          </div>
+          <Meta r={t}>Suggestions only: resolve or assign issues in the list below.</Meta>
+        </>
+      )}
+    </Card>
+  )
+}
+
+function Group({ g }: { g: TriageGroup }) {
+  const [open, setOpen] = useState(false)
+  const [label, cls] = KIND[g.kind]
+  return (
+    <div className={`rounded-lg border p-3.5 ${g.water_quality_risk ? 'border-red-200 bg-red-50/40' : 'border-slate-200'}`}>
+      <div className="flex flex-wrap items-center gap-1.5">
+        <span className={`rounded-full px-2 py-0.5 text-[10.5px] font-semibold ring-1 ${cls}`}>{label}</span>
+        <span className="text-[10.5px] text-slate-400">{g.confidence} confidence · {g.issues.length} issue{g.issues.length === 1 ? '' : 's'}</span>
+        {g.water_quality_risk && <span className="flex items-center gap-1 text-[10.5px] font-semibold text-red-700"><ShieldAlert size={12} />water quality: check manually</span>}
+      </div>
+      <p className="mt-1.5 text-[13.5px] font-semibold text-ink">{g.title}</p>
+      <p className="mt-0.5 text-[12.5px] text-slate-600">{g.root_cause}</p>
+      {g.action && <p className="mt-1.5 text-[12.5px]"><b className="font-semibold">Do:</b> {g.action}</p>}
+      <button type="button" onClick={() => setOpen(!open)} className="mt-1.5 flex items-center gap-1 text-[11px] text-slate-400 hover:text-slate-600">
+        <ChevronDown size={12} className={open ? 'rotate-180' : ''} /> Evidence and issues
+      </button>
+      {open && (
+        <ul className="mt-1 list-disc space-y-0.5 pl-5 text-[11.5px] text-slate-500">
+          {g.evidence.map((e, k) => <li key={`e${k}`}>{e}</li>)}
+          {g.issues.map((e, k) => <li key={`i${k}`} className="font-mono text-[11px]">{e}</li>)}
+        </ul>
+      )}
+    </div>
+  )
+}

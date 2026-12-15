@@ -1,3 +1,4 @@
+import { TriageCard } from '../components/AiCards'
 import { AlertOctagon, AlertTriangle, CheckCircle2, Download, FileWarning, Gauge, Info, X } from 'lucide-react'
 import { useEffect, useMemo, useState } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
@@ -419,6 +420,8 @@ export function Quality() {
           <Kpi icon={<CheckCircle2 size={16} />} label="Files imported" value={`${s.imports.done}/${s.imports.files}`} hint={`${Number(s.imports.rows_read).toLocaleString('en-IN')} rows read`} />
         </div>
       )}
+
+      <TriageCard />
 
       <div className="mb-5 flex gap-1 border-b border-slate-200">
         {TABS.map((t) => (

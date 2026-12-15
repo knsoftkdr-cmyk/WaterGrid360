@@ -11,6 +11,8 @@ SESSION_HOURS = 12
 MAX_FAILED = 5
 LOCK_MINUTES = 15
 MIN_PASSWORD = 8
+RESET_MINUTES = 30
+RESET_PER_HOUR = 3
 _N, _R, _P = 2**14, 8, 1
 
 
@@ -152,6 +154,56 @@ class AuthRepo:
             self.conn.execute("update wg.app_session set revoked_at = now() where user_id = %s "
                               "and token_hash <> %s and revoked_at is null", (user.id, token_hash(token)))
             self.audit(user.username, "password_change", user.id)
+
+    # ---- forgot password ---------------------------------------------------------------------------
+    def start_reset(self, login: str, ip: str | None) -> tuple[str, str, str] | None:
+        """Make a one-time reset token for an active user with an e-mail address.
+
+        Returns (token, email, full name) or None. The caller tells the visitor the same thing either way, so the
+        page never reveals whether an account or address exists.
+        """
+        name = login.strip().lower()
+        with self.conn.transaction():
+            row = self.conn.execute(
+                "select id, username, full_name, email from wg.app_user where active and lower(email) = %s",
+                (name,)).fetchone()
+            if row is None:
+                self.audit(name or "?", "password_reset_request", None, {"result": "no active account with this e-mail", "ip": ip})
+                return None
+            recent = self.conn.execute(
+                "select count(*) n from wg.password_reset where user_id = %s and created_at > now() - interval '1 hour'",
+                (row["id"],)).fetchone()["n"]
+            if recent >= RESET_PER_HOUR:
+                self.audit(row["username"], "password_reset_request", str(row["id"]), {"result": "rate limited", "ip": ip})
+                return None
+            token = secrets.token_urlsafe(32)
+            self.conn.execute(
+                "insert into wg.password_reset(user_id, token_hash, expires_at, requested_ip) "
+                "values (%s, %s, now() + make_interval(mins => %s), %s)", (row["id"], token_hash(token), RESET_MINUTES, ip))
+            self.audit(row["username"], "password_reset_request", str(row["id"]), {"result": "link sent", "ip": ip})
+        return token, row["email"], row["full_name"]
+
+    def reset_password(self, token: str, new: str) -> str:
+        if problem := password_problem(new):
+            raise AuthError(problem)
+        with self.conn.transaction():
+            r = self.conn.execute(
+                "select pr.id, pr.user_id, u.username, u.password_hash from wg.password_reset pr "
+                "join wg.app_user u on u.id = pr.user_id where pr.token_hash = %s and pr.used_at is null "
+                "and pr.expires_at > now() and u.active for update of pr", (token_hash(token),)).fetchone()
+            if r is None:
+                raise AuthError("This reset link is invalid or has expired. Ask for a new one.")
+            if verify_password(new, r["password_hash"]):
+                raise AuthError("Choose a different password from your old one")
+            self.conn.execute("update wg.app_user set password_hash = %s, must_change_password = false, failed_logins = 0, "
+                              "locked_until = null, updated_at = now() where id = %s", (hash_password(new), r["user_id"]))
+            # this link and any other open link for the user stop working; every session is signed out
+            self.conn.execute("update wg.password_reset set used_at = now() where user_id = %s and used_at is null",
+                              (r["user_id"],))
+            self.conn.execute("update wg.app_session set revoked_at = now() where user_id = %s and revoked_at is null",
+                              (r["user_id"],))
+            self.audit(r["username"], "password_reset", str(r["user_id"]))
+        return r["username"]
 
     # ---- users (admin) --------------------------------------------------------------------------
     def user_by_id(self, user_id: str) -> User:

@@ -26,7 +26,7 @@ export function Sites() {
 
   return (
     <>
-      <PageHeader title="Assets" subtitle={`${all.length} sites across the scheme · ${live} sending data · ${all.length - live} awaiting data`}>
+      <PageHeader title="Sites" subtitle={`${all.length} sites across the scheme · ${live} sending data · ${all.length - live} awaiting data`}>
         <div className="flex items-center gap-2">
           <label className="relative">
             <Search size={15} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
