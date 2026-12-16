@@ -1,4 +1,5 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
+import { api } from '../api'
 import { Link } from 'react-router-dom'
 import { useLatestIndex } from '../components/process'
 import { Card, Loading, Notice, PageHeader } from '../components/ui'
@@ -23,6 +24,11 @@ export function MyDashboard() {
   const [boards, setBoards] = useState(load)
   const [at, setAt] = useState(0)
   const [device, setDevice] = useState('')
+  useEffect(() => {
+    api.myDashboard()
+      .then((r) => { if (r.boards?.length) setBoards(r.boards); else api.saveMyDashboard(boards).catch(() => {}) })
+      .catch(() => {})
+  }, [])
   if (L.loading && !L.rows.length) return <Loading />
   if (L.error) return <Notice kind="error">{L.error}</Notice>
 
@@ -31,6 +37,7 @@ export function MyDashboard() {
     setBoards(next)
     setAt(index)
     try { localStorage.setItem(KEY, JSON.stringify(next)) } catch { /* storage full or blocked */ }
+    api.saveMyDashboard(next).catch(() => {})
   }
   const setTiles = (tiles: string[]) => save(boards.map((b) => (b === board ? { ...b, tiles } : b)))
   const add = (name: string, tiles: string[]) => save([...boards, { name, tiles }], boards.length)
@@ -38,7 +45,7 @@ export function MyDashboard() {
 
   return (
     <>
-      <PageHeader title="My dashboard" subtitle="Choose the readings you want to watch. Saved in this browser." />
+      <PageHeader title="My dashboard" subtitle="Choose the readings you want to watch. Saved to your account." />
       <div className="mb-4 flex flex-wrap gap-2">
         <select className={box} value={at} onChange={(e) => setAt(Number(e.target.value))}>
           {boards.map((b, i) => <option key={i} value={i}>{b.name}</option>)}

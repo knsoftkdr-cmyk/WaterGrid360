@@ -20,6 +20,8 @@ class Settings(BaseSettings):
     data_mode: str = "export"
     # Alert rules are checked this often in the background; 0 turns the background check off.
     alert_interval_minutes: int = 5
+    # Hour (IST, 0-23) to save the daily Operations report in the report history; -1 turns it off.
+    daily_report_hour: int = -1
     # AI agents (Gemini). The key stays in .env / the server environment and is never sent to the browser.
     gemini_api_key: str = ""
     gemini_model: str = "gemini-3.5-flash-lite"
