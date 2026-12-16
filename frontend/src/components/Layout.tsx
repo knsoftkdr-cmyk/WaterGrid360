@@ -22,6 +22,7 @@ const GROUPS: { title: string; items: Item[] }[] = [
     title: 'Monitoring',
     items: [
       { to: '/', label: 'Overview', icon: <LayoutDashboard size={18} />, end: true },
+      { to: '/dashboard', label: 'My dashboard', icon: <LayoutDashboard size={18} /> },
       { to: '/wtp', label: 'WTP', icon: <Factory size={18} /> },
       { to: '/ips', label: 'IPS', icon: <Waves size={18} /> },
       { to: '/network', label: 'Network', icon: <Waves size={18} /> },
@@ -44,7 +45,7 @@ const GROUPS: { title: string; items: Item[] }[] = [
       { to: '/incidents', label: 'Incidents', icon: <ClipboardList size={18} /> },
     ],
   },
-  { title: 'Admin', items: [{ to: '/users', label: 'Users & roles', icon: <UsersRound size={18} /> }] },
+  { title: 'Admin', items: [{ to: '/users', label: 'Users & roles', icon: <UsersRound size={18} /> }, { to: '/activity', label: 'Activity log', icon: <ClipboardList size={18} /> }] },
 ]
 
 const PAGE: Record<string, { title: string; icon: ReactNode }> = {

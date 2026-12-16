@@ -152,6 +152,7 @@ export type DateRange = { start: string; end: string }
 const rangeQs = (r?: DateRange) => (r ? `&start=${encodeURIComponent(r.start)}&end=${encodeURIComponent(r.end)}` : '')
 
 export const api = {
+  activity: () => get<{ at: string; actor: string; action: string; entity: string; entity_id: string | null }[]>('/api/v1/activity'),
   health: () => get<Health>('/api/health'),
   summary: () => get<Summary>('/api/v1/summary'),
   usage: () => get<Usage>('/api/v1/usage'),

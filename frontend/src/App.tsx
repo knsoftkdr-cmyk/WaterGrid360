@@ -3,9 +3,11 @@ import { BrowserRouter, Route, Routes } from 'react-router-dom'
 import { AuthProvider, useAuth } from './auth'
 import { tr, useT } from './i18n'
 import { Layout } from './components/Layout'
+import { Activity } from './pages/Activity'
 import { Alerts } from './pages/Alerts'
 import { Analytics } from './pages/Analytics'
 import { MapPage } from './pages/Map'
+import { MyDashboard } from './pages/MyDashboard'
 import { Network } from './pages/Network'
 import { DeviceDetail } from './pages/DeviceDetail'
 import { Devices } from './pages/Devices'
@@ -48,6 +50,8 @@ function Gate() {
       <Routes>
         <Route element={<Layout />}>
           <Route index element={<Overview />} />
+          {can('users.manage') && <Route path="activity" element={<Activity />} />}
+          <Route path="dashboard" element={<MyDashboard />} />
           <Route path="wtp" element={<Wtp />} />
           <Route path="ips" element={<Ips />} />
           <Route path="network" element={<Network />} />

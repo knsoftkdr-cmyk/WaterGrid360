@@ -115,7 +115,7 @@ export function Ips() {
           <text x={20} y={205} className="fill-slate-500 text-[11px] font-semibold">From WTP / upstream</text>
           <Pipe d="M20 215 H160" flowing={anyRun} />
           {sumpTag ? (
-            <TankSym x={160} y={100} w={150} h={220} value={sump?.value ?? null} max={sump?.range_max ?? 6} label="Sump" onClick={goDev} />
+            <TankSym x={160} y={100} w={150} h={220} value={sump?.value ?? null} max={sump?.range_max ?? null} label="Sump" onClick={goDev} />
           ) : (
             <g><rect x={160} y={100} width={150} height={220} rx={8} fill="#f1f5f9" stroke={NAVY} strokeWidth={2.5} strokeDasharray="6 5" />
               <text x={235} y={214} textAnchor="middle" className="fill-slate-400 text-[11px]">no sump signal</text></g>
