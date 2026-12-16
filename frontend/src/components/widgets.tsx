@@ -80,7 +80,7 @@ export function Gauge({ value, min = 0, max, unit, label, size = 168 }: { value:
 
 /** Tank with an animated water surface. */
 export function TankWidget({ value, max, unit = 'm', label, height = 150 }: { value: number | null; max: number | null; unit?: string | null; label?: string; height?: number }) {
-  const hi = max ?? 5
+  const hi = max
   const bad = value !== null && (value > hi || value < 0)
   const pct = value === null ? 0 : Math.max(0, Math.min(100, (value / hi) * 100))
   const [shown, setShown] = useState(0)
@@ -103,7 +103,7 @@ export function TankWidget({ value, max, unit = 'm', label, height = 150 }: { va
       </div>
       <div>
         <div className={`text-3xl font-semibold ${bad ? 'text-red-600' : 'text-ink'}`}><AnimatedValue value={value} unit={unit} /></div>
-        <div className="text-xs text-slate-500">{label ?? 'Level'} · {value === null ? 'no data' : `${Math.round(pct)}% of ${fmtNum(hi)} ${unit ?? ''}`}</div>
+                <div className="text-xs text-slate-500">{label ?? 'Level'} · {value === null ? 'no data' : hi === null ? 'tank height unknown' : `${Math.round(pct)}% of ${fmtNum(hi)} ${unit ?? ''}`}</div>
         {bad && <div className="mt-1 text-xs font-semibold text-red-600">Outside tank depth: check sensor scaling</div>}
       </div>
     </div>
