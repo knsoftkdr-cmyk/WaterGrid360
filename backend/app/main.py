@@ -1,12 +1,14 @@
 import asyncio
 import logging
 from contextlib import asynccontextmanager
+from datetime import datetime, timedelta, timezone
+from types import SimpleNamespace
 
 from fastapi import Depends, FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
 from . import __version__
-from .api import activity, agents, alerts, analytics, auth, health, incidents, quality, registry, reports, telemetry
+from .api import activity, agents, alerts, analytics, auth, dashboard, health, incidents, quality, registry, reports, telemetry
 from .api.deps import active_user
 from .config import get_settings
 from .db import close_pool, get_pool
@@ -15,16 +17,20 @@ from .db import close_pool, get_pool
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
     settings = get_settings()
-    task = None
+    tasks = []
     if settings.database_configured and settings.alert_interval_minutes > 0:
-        task = asyncio.create_task(_alert_loop(settings.alert_interval_minutes * 60, settings.data_mode))
+        tasks.append(asyncio.create_task(_alert_loop(settings.alert_interval_minutes * 60, settings.data_mode)))
+    if settings.database_configured and 0 <= settings.daily_report_hour <= 23:
+        tasks.append(asyncio.create_task(_daily_report_loop(settings.daily_report_hour, settings.data_mode)))
     yield
-    if task:
+    for task in tasks:
         task.cancel()
     close_pool()
 
 
 log = logging.getLogger("watergrid.alerts")
+report_log = logging.getLogger("watergrid.reports")
+IST = timezone(timedelta(hours=5, minutes=30))
 
 
 def _check_alerts(mode: str) -> dict:
@@ -45,13 +51,47 @@ async def _alert_loop(every: float, mode: str) -> None:
         await asyncio.sleep(every)
 
 
+def _seconds_until(hour: int, now: datetime) -> float:
+    """Seconds from now to the next time the IST clock shows hour:00."""
+    target = now.replace(hour=hour, minute=0, second=0, microsecond=0)
+    if target <= now:
+        target += timedelta(days=1)
+    return (target - now).total_seconds()
+
+
+def _make_daily_report(mode: str) -> str:
+    from .services.reports import ReportRepo
+
+    with get_pool().connection() as conn:
+        done = conn.execute(
+            """select 1 from wg.report_run where created_by = 'scheduler' and status = 'done'
+               and (created_at at time zone 'Asia/Kolkata')::date = (now() at time zone 'Asia/Kolkata')::date"""
+        ).fetchone()
+        if done:
+            return "already made today"
+        user = SimpleNamespace(username="scheduler", full_name="Automatic daily report")
+        run = ReportRepo(conn, mode).generate({"kind": "operations", "days": 1}, user)
+        return run["title"]
+
+
+async def _daily_report_loop(hour: int, mode: str) -> None:
+    """Save one Operations report a day in the report history. Nothing is e-mailed."""
+    while True:
+        await asyncio.sleep(_seconds_until(hour, datetime.now(IST)))
+        try:
+            report_log.info("daily report: %s", await asyncio.to_thread(_make_daily_report, mode))
+        except Exception:  # try again the next day
+            report_log.exception("daily report failed")
+        await asyncio.sleep(60)
+
+
 def create_app() -> FastAPI:
     settings = get_settings()
     app = FastAPI(title="WaterGrid 360 API", version=__version__, lifespan=lifespan)
     app.add_middleware(
         CORSMiddleware,
         allow_origins=settings.cors_origin_list,
-        allow_methods=["GET", "POST", "PATCH"],
+        allow_methods=["GET", "POST", "PATCH", "PUT"],
         expose_headers=["Content-Disposition"],
         allow_headers=["*"],
     )
@@ -59,7 +99,7 @@ def create_app() -> FastAPI:
     app.include_router(auth.router)
     # Every data endpoint needs a signed-in user; write endpoints check the role's permissions as well.
     signed_in = [Depends(active_user)]
-    for module in (activity, registry, telemetry, quality, incidents, analytics, alerts, agents, reports):
+    for module in (activity, registry, telemetry, quality, incidents, analytics, alerts, agents, reports, dashboard):
         app.include_router(module.router, dependencies=signed_in)
     return app
 
