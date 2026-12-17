@@ -111,6 +111,24 @@ def reset(body: Reset, repo: AuthRepo = Depends(get_auth_repo)) -> None:
 def me(user: User = Depends(current_user)) -> dict:
     return user.public()
 
+@router.get("/auth/profile")
+def profile(user: User = Depends(current_user), repo: AuthRepo = Depends(get_auth_repo)) -> dict:
+    row = repo.conn.execute("select email, phone from wg.app_user where username = %s",
+                            (user.username,)).fetchone()
+    return {**user.public(), "email": row["email"], "phone": row["phone"]}
+
+class ProfileChange(BaseModel):
+    phone: str = Field(max_length=20, pattern=r"^[0-9+ \-]*$")
+
+
+@router.put("/auth/profile")
+def update_profile(body: ProfileChange, user: User = Depends(current_user),
+                   repo: AuthRepo = Depends(get_auth_repo)) -> dict:
+    with repo.conn.transaction():
+        repo.conn.execute("update wg.app_user set phone = %s, updated_at = now() where username = %s",
+                          (body.phone.strip() or None, user.username))
+        repo.audit(user.username, "profile_updated", user.id)
+    return profile(user, repo)
 
 @router.post("/auth/logout", status_code=204)
 def logout(token: str = Depends(bearer_token), user: User = Depends(current_user),

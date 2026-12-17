@@ -156,6 +156,8 @@ export const api = {
   health: () => get<Health>('/api/health'),
   summary: () => get<Summary>('/api/v1/summary'),
   usage: () => get<Usage>('/api/v1/usage'),
+  myProfile: () => get<{ full_name: string; username: string; role_name: string; email: string | null; phone: string | null }>('/api/v1/auth/profile'),
+  saveMyPhone: (phone: string) => send<{ phone: string | null }>('PUT', '/api/v1/auth/profile', { phone }),
   myDashboard: () => get<{ boards: { name: string; tiles: string[] }[] | null }>('/api/v1/my-dashboard'),
   saveMyDashboard: (boards: { name: string; tiles: string[] }[]) =>
     send<{ boards: { name: string; tiles: string[] }[] }>('PUT', '/api/v1/my-dashboard', { boards }),
