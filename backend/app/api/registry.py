@@ -14,6 +14,12 @@ def summary(repo: RegistryRepo = Depends(get_registry_repo)) -> dict:
     return {**repo.summary(), "data_mode": get_settings().data_mode}
 
 
+@router.get("/usage")
+def usage(repo: RegistryRepo = Depends(get_registry_repo)) -> dict:
+    """Read-only counts for the Overview Usage card."""
+    return repo.usage()
+
+
 @router.get("/sites")
 def list_sites(repo: RegistryRepo = Depends(get_registry_repo)) -> list[dict]:
     return repo.list_sites()

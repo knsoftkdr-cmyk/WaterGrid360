@@ -125,13 +125,17 @@ def export_csv(
     device_code: str,
     tag_code: str,
     hours: float = Query(24, gt=0, le=24 * 400),
+    start: datetime | None = None,
+    end: datetime | None = None,
     repo: QualityRepo = Depends(get_quality_repo),
 ) -> StreamingResponse:
     """DATA-05 export: stored change-only rows with their quality bits, timestamps in UTC."""
-    end = datetime.now(timezone.utc)
-    if get_settings().data_mode == "export":
-        end = repo.conn.execute("select coalesce(max(ts), now()) as ts from wg.tag_latest").fetchone()["ts"]
-    rows = repo.export_rows(device_code, tag_code, end - timedelta(hours=hours), end)
+    if not (start and end):
+        end = datetime.now(timezone.utc)
+        if get_settings().data_mode == "export":
+            end = repo.conn.execute("select coalesce(max(ts), now()) as ts from wg.tag_latest").fetchone()["ts"]
+        start = end - timedelta(hours=hours)
+    rows = repo.export_rows(device_code, tag_code, start, end)
     buf = io.StringIO()
     w = csv.writer(buf)
     w.writerow(["ts_utc", "value", "quality_bits"])

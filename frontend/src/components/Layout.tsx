@@ -23,8 +23,10 @@ const GROUPS: { title: string; items: Item[] }[] = [
     items: [
       { to: '/', label: 'Overview', icon: <LayoutDashboard size={18} />, end: true },
       { to: '/twin', label: 'Digital twin', icon: <Network size={18} /> },
+      { to: '/dashboard', label: 'My dashboard', icon: <LayoutDashboard size={18} /> },
       { to: '/wtp', label: 'WTP', icon: <Factory size={18} /> },
       { to: '/ips', label: 'IPS', icon: <Waves size={18} /> },
+      { to: '/network', label: 'Network', icon: <Waves size={18} /> },
       { to: '/devices', label: 'Devices', icon: <Cpu size={18} />, badge: 'silent' },
       { to: '/map', label: 'Map', icon: <MapIcon size={18} /> },
       { to: '/sites', label: 'Sites', icon: <MapPin size={18} /> },
@@ -44,7 +46,7 @@ const GROUPS: { title: string; items: Item[] }[] = [
       { to: '/incidents', label: 'Incidents', icon: <ClipboardList size={18} /> },
     ],
   },
-  { title: 'Admin', items: [{ to: '/users', label: 'Users & roles', icon: <UsersRound size={18} /> }] },
+  { title: 'Admin', items: [{ to: '/users', label: 'Users & roles', icon: <UsersRound size={18} /> }, { to: '/activity', label: 'Activity log', icon: <ClipboardList size={18} /> }] },
 ]
 
 const PAGE: Record<string, { title: string; icon: ReactNode }> = {
@@ -52,6 +54,7 @@ const PAGE: Record<string, { title: string; icon: ReactNode }> = {
   twin: { title: 'Digital twin', icon: <Network size={16} /> },
   wtp: { title: 'Water treatment plant', icon: <Factory size={16} /> },
   ips: { title: 'Pumping stations', icon: <Waves size={16} /> },
+  network: { title: 'Pumping network', icon: <Waves size={16} /> },
   sites: { title: 'Sites', icon: <MapPin size={16} /> },
   devices: { title: 'Devices', icon: <Cpu size={16} /> },
   map: { title: 'Scheme map', icon: <MapIcon size={16} /> },

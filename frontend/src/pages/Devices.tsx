@@ -242,6 +242,7 @@ export function Devices() {
   const devices = useLoad(api.devices, null, 60_000)
   const latest = useLoad(api.latest, null, 60_000)
   const [kind, setKind] = useState<'all' | DeviceKind>('all')
+  const [health, setHealth] = useState<'all' | 'live' | 'delayed' | 'offline'>('all')
   const [view, setView] = useState<'table' | 'cards'>(() => (localStorage.getItem('wg.devices.view') as 'table' | 'cards') || 'table')
   const [params, setParams] = useSearchParams()
   const q = params.get('q') ?? ''
@@ -250,13 +251,22 @@ export function Devices() {
 
   const byDev = latestByDevice(latest.data ?? [])
   const list = (devices.data ?? []).map((d) => ({ d, kind: deviceKind(d, byDev.get(d.code)) }))
-  const shown = list.filter((x) => (kind === 'all' || x.kind === kind) && (!q || `${x.d.name} ${x.d.vendor_device_id} ${x.d.site_name}`.toLowerCase().includes(q.toLowerCase())))
+  // A device with no readings at all counts as offline.
+  const healthOf = (d: DeviceListRow) => { const f = freshness(d.last_data_at); return f === 'none' ? 'offline' : f }
+  const shown = list.filter((x) => (health === 'all' || healthOf(x.d) === health) && (kind === 'all' || x.kind === kind) && (!q || `${x.d.name} ${x.d.vendor_device_id} ${x.d.site_name}`.toLowerCase().includes(q.toLowerCase())))
   const online = list.filter((x) => freshness(x.d.last_data_at) !== 'none').length
 
   return (
     <>
       <PageHeader title="Devices" subtitle={`${list.length} Mirrant devices · ${online} reporting · ${list.length - online} silent`}>
         <div className="flex items-center gap-2">
+          <select value={health} onChange={(e) => setHealth(e.target.value as typeof health)} aria-label="Health filter"
+            className="rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm outline-none focus:border-water-400">
+            <option value="all">All health</option>
+            <option value="live">Online</option>
+            <option value="delayed">Delayed</option>
+            <option value="offline">Offline</option>
+          </select>
           <label className="relative">
             <Search size={15} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
             <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search device, ID or site"
@@ -288,9 +298,9 @@ export function Devices() {
       {devices.loading && !devices.data && <Loading />}
       {devices.error && <Notice kind="error">{devices.error}</Notice>}
       {devices.data && (view === 'table' ? (
-        <DeviceTable key={`${kind}/${q}`} items={shown} byDev={byDev} />
+        <DeviceTable key={`${kind}/${health}/${q}`} items={shown} byDev={byDev} />
       ) : (
-        <div key={`${kind}/${q}`} className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-4">
+        <div key={`${kind}/${health}/${q}`} className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-4">
           {shown.map((x, i) => (
             <DeviceCard key={x.d.code} d={x.d} kind={x.kind} rows={byDev.get(x.d.code) ?? []} index={i} />
           ))}

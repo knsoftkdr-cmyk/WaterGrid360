@@ -7,6 +7,16 @@ export type Health = {
   database: { ok: boolean; postgres?: string; postgis?: string; migrated?: boolean; error?: string }
 }
 
+export type Usage = {
+  devices: number
+  alert_rules: { total: number; enabled: number } | null
+  reports: number | null
+  contacts: number | null
+  sms: number | null
+  email: number | null
+  widgets: number | null
+}
+
 export type Summary = {
   sites: number
   devices: number
@@ -88,7 +98,7 @@ export type LatestRow = {
   quality?: number | null
 }
 
-export type SeriesPoint = { t: string; v: number | null; min?: number; max?: number }
+export type SeriesPoint = { t: string; v: number | null; min?: number; max?: number; q?: number }
 
 export type Series = {
   tag: Pick<TagRow, 'code' | 'name' | 'unit' | 'kind' | 'quantity' | 'range_min' | 'range_max'> & { last_ts: string | null }
@@ -138,9 +148,17 @@ export async function download(path: string, fallbackName: string): Promise<void
 
 const enc = encodeURIComponent
 
+export type DateRange = { start: string; end: string }
+const rangeQs = (r?: DateRange) => (r ? `&start=${encodeURIComponent(r.start)}&end=${encodeURIComponent(r.end)}` : '')
+
 export const api = {
+  activity: () => get<{ at: string; actor: string; action: string; entity: string; entity_id: string | null }[]>('/api/v1/activity'),
   health: () => get<Health>('/api/health'),
   summary: () => get<Summary>('/api/v1/summary'),
+  usage: () => get<Usage>('/api/v1/usage'),
+  myDashboard: () => get<{ boards: { name: string; tiles: string[] }[] | null }>('/api/v1/my-dashboard'),
+  saveMyDashboard: (boards: { name: string; tiles: string[] }[]) =>
+    send<{ boards: { name: string; tiles: string[] }[] }>('PUT', '/api/v1/my-dashboard', { boards }),
   sites: () => get<SiteRow[]>('/api/v1/sites'),
   site: (code: string) => get<SiteDetail>(`/api/v1/sites/${enc(code)}`),
   tags: (deviceCode: string) => get<TagRow[]>(`/api/v1/devices/${enc(deviceCode)}/tags`),
@@ -148,8 +166,8 @@ export const api = {
   latestAt: (iso: string) => get<LatestRow[]>(`/api/v1/latest?at=${encodeURIComponent(iso)}`),
   devices: () => get<DeviceListRow[]>('/api/v1/devices'),
   device: (code: string) => get<DeviceListRow>(`/api/v1/devices/${enc(code)}`),
-  series: (deviceCode: string, tagCode: string, hours: number, end?: string | null) =>
-    get<Series>(`/api/v1/devices/${enc(deviceCode)}/tags/${enc(tagCode)}/series?hours=${hours}${end ? `&end=${enc(end)}` : ''}`),
+  series: (deviceCode: string, tagCode: string, hours: number, range?: DateRange, step: 'raw' | 'hourly' | 'daily' = 'raw') =>
+    get<Series>(`/api/v1/devices/${enc(deviceCode)}/tags/${enc(tagCode)}/series?hours=${hours}${rangeQs(range)}${step === 'raw' ? '' : `&${step}=true`}`),
 }
 
 // ---------------------------------------------------------------- data quality (DATA-04 / DATA-07)
@@ -262,7 +280,7 @@ export const qa = {
     send<{ id: number; status: string }>('POST', `/api/v1/quality/rejected/${id}/ignore`, body),
   imports: () => get<ImportBatch[]>('/api/v1/imports'),
   completeness: () => get<CompletenessRow[]>('/api/v1/quality/completeness'),
-  exportUrl: (device: string, tag: string, hours: number) => `/api/v1/devices/${enc(device)}/tags/${enc(tag)}/export.csv?hours=${hours}`,
+  exportUrl: (device: string, tag: string, hours: number, range?: DateRange) => `/api/v1/devices/${enc(device)}/tags/${enc(tag)}/export.csv?hours=${hours}${rangeQs(range)}`,
 }
 
 // ---------------------------------------------------------------- incidents (workflow)

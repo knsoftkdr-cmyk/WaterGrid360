@@ -6,6 +6,58 @@ MAX_RAW_POINTS = 4000
 TARGET_BUCKETS = 500
 
 
+def hourly_points(rows: list[dict], until: datetime, kind: str) -> list[dict]:
+    """One point per IST clock hour. Readings (level, flow, pressure) get the time-weighted average,
+    because storage is change-only. Counters and on/off tags get the last value of the hour."""
+    use_last = "counter" in kind or "total" in kind or kind in ("state", "digital")
+    ist = timezone(timedelta(hours=5, minutes=30))
+    buckets: dict = {}
+    flags: dict = {}  # quality bits seen in each hour
+    for i, row in enumerate(rows):
+        t = row["t"].astimezone(ist)
+        stop = rows[i + 1]["t"] if i + 1 < len(rows) else until
+        while True:
+            hour = t.replace(minute=0, second=0, microsecond=0)
+            part_end = min(stop, hour + timedelta(hours=1))
+            if row["v"] is not None:
+                b = buckets.setdefault(hour, [0.0, 0.0, 0.0])  # weighted sum, seconds, last value
+                seconds = max(0.0, (part_end - t).total_seconds())
+                b[0] += row["v"] * seconds
+                b[1] += seconds
+                b[2] = row["v"]
+                flags[hour] = flags.get(hour, 0) | (row.get("q") or 0)
+            if part_end >= stop:
+                break
+            t = part_end.astimezone(ist)
+    return [{"t": hour, "v": last if use_last or not secs else round(total / secs, 2),
+             **({"q": flags[hour]} if flags.get(hour) else {})}
+            for hour, (total, secs, last) in sorted(buckets.items())]
+
+
+def daily_points(rows: list[dict], until: datetime, kind: str) -> list[dict]:
+    """One point per IST day, built from the hourly points. Readings get the day's average and counters
+    the last value. A counter that restarts every day gets the highest value recorded that day."""
+    ist = timezone(timedelta(hours=5, minutes=30))
+    days: dict = {}
+    flags: dict = {}
+    for p in hourly_points(rows, until, kind):
+        if p.get("q"):
+            flags[p["t"].replace(hour=0)] = flags.get(p["t"].replace(hour=0), 0) | p["q"]
+        days.setdefault(p["t"].replace(hour=0), []).append(p["v"])
+    peaks: dict = {}
+    if kind == "daily_counter":
+        for row in rows:
+            t = row["t"].astimezone(ist)
+            # before 00:30 the meter may still show yesterday's total
+            if row["v"] is not None and (t.hour, t.minute) >= (0, 30):
+                day = t.replace(hour=0, minute=0, second=0, microsecond=0)
+                peaks[day] = max(row["v"], peaks.get(day, row["v"]))
+    use_last = "counter" in kind or "total" in kind or kind in ("state", "digital")
+    return [{"t": day, "v": peaks.get(day, v[-1]) if use_last else round(sum(v) / len(v), 2),
+             **({"q": flags[day]} if flags.get(day) else {})}
+            for day, v in sorted(days.items())]
+
+
 class TelemetryRepo:
     def __init__(self, conn):
         self.conn = conn
@@ -49,7 +101,8 @@ class TelemetryRepo:
         row = self.conn.execute("select max(ts) as ts from wg.tag_latest").fetchone()
         return min(row["ts"], now) if row and row["ts"] else now
 
-    def series(self, device_code: str, tag_code: str, hours: float, end: datetime | None = None) -> dict | None:
+    def series(self, device_code: str, tag_code: str, hours: float, end: datetime | None = None,
+               hourly: bool = False, daily: bool = False) -> dict | None:
         tag = self.conn.execute(
             "select t.num, t.code, t.name, t.unit, t.kind, t.quantity, t.range_min, t.range_max, tl.ts as last_ts "
             "from wg.tag t join wg.device d on d.id = t.device_id "
@@ -65,7 +118,7 @@ class TelemetryRepo:
 
         # Value holding at the window start (storage is change-only).
         before = self.conn.execute(
-            "select value from wg.observation where tag_num = %s and ts < %s order by ts desc limit 1",
+            "select value, quality from wg.observation where tag_num = %s and ts < %s order by ts desc limit 1",
             (num, start),
         ).fetchone()
         count = self.conn.execute(
@@ -73,9 +126,9 @@ class TelemetryRepo:
             (num, start, end),
         ).fetchone()["n"]
 
-        if count <= MAX_RAW_POINTS:
+        if hourly or daily or count <= MAX_RAW_POINTS:
             rows = self.conn.execute(
-                "select ts as t, value as v from wg.observation "
+                "select ts as t, value as v, quality as q from wg.observation "
                 "where tag_num = %s and ts >= %s and ts <= %s order by ts",
                 (num, start, end),
             ).fetchall()
@@ -86,7 +139,7 @@ class TelemetryRepo:
                 """
                 select date_bin(%s, ts, %s) as t,
                        (array_agg(value order by ts desc))[1] as v,
-                       min(value) as min, max(value) as max
+                       min(value) as min, max(value) as max, bit_or(quality) as q
                 from wg.observation
                 where tag_num = %s and ts >= %s and ts <= %s
                 group by 1 order by 1
@@ -95,7 +148,11 @@ class TelemetryRepo:
             ).fetchall()
 
         if before and before["value"] is not None and (not rows or rows[0]["t"] > start):
-            rows.insert(0, {"t": start, "v": before["value"]})
+            rows.insert(0, {"t": start, "v": before["value"], "q": before["quality"]})
+        if hourly or daily:
+            until = min(end, tag["last_ts"]) if tag["last_ts"] else end
+            rows = (daily_points if daily else hourly_points)(rows, until, tag["kind"])
+            bucket = timedelta(days=1 if daily else 0, hours=0 if daily else 1)
         return {
             "tag": tag,
             "start": start,

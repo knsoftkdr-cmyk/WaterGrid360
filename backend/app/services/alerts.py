@@ -127,6 +127,9 @@ class AlertEngine:
         if rule["tag_pattern"]:
             where.append("t.code ilike %s")
             args.append(rule["tag_pattern"])
+        if rule.get("device_code"):
+            where.append("d.vendor_device_id = %s")
+            args.append(rule["device_code"])
         tags = self.conn.execute(
             "select t.id, t.num, t.code, t.name, t.unit, d.id device_id, s.id site_id, s.name site_name "
             "from wg.tag t join wg.device d on d.id = t.device_id join wg.site s on s.id = d.site_id "

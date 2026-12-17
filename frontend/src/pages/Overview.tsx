@@ -162,6 +162,7 @@ export function Overview() {
   const sites = useLoad(api.sites, null, REFRESH_MS)
   const latest = useLoad(api.latest, null, REFRESH_MS)
   const critical = useLoad(() => qa.issues({ status: 'active', severity: 'critical' }), null, 120_000)
+  const usage = useLoad(api.usage, null, 300_000)
   const db = health.data?.database
 
   const rows = latest.data ?? []
@@ -313,6 +314,32 @@ export function Overview() {
               </div>
             </Card>
           </div>
+
+          {/* Usage: what this scheme holds in WaterGrid (counts only, no plan limits) */}
+          <Card className="mt-6" title="Usage">
+            {usage.error ? <Notice kind="error">{usage.error}</Notice> : !usage.data ? <Loading /> : (
+              <>
+                <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4 2xl:grid-cols-7">
+                  {([
+                    ['Devices', usage.data.devices, 'registered'],
+                    ['Alert rules', usage.data.alert_rules?.total ?? null, usage.data.alert_rules ? `${usage.data.alert_rules.enabled} switched on` : ''],
+                    ['Reports', usage.data.reports, 'generated'],
+                    ['Contacts', usage.data.contacts, ''],
+                    ['SMS sent', usage.data.sms, ''],
+                    ['Emails sent', usage.data.email, ''],
+                    ['Dashboard widgets', usage.data.widgets, ''],
+                  ] as [string, number | null, string][]).map(([label, n, note]) => (
+                    <div key={label} className="rounded-lg border border-slate-200 p-3">
+                      <div className="text-[12px] text-slate-500">{label}</div>
+                      <div className={`mt-1 text-xl font-semibold tabular-nums ${n === null ? 'text-slate-300' : 'text-ink'}`}>{n === null ? '—' : n}</div>
+                      <div className="mt-0.5 text-[11px] text-slate-400">{n === null ? 'not tracked yet' : note}</div>
+                    </div>
+                  ))}
+                </div>
+                <p className="mt-3 text-[11px] text-slate-400">Counts of what WaterGrid holds. Plan limits from Mirrant are not shown until the team confirms what they mean.</p>
+              </>
+            )}
+          </Card>
 
           {/* All sites by stage */}
           <h2 className="mb-3 mt-8 text-[12px] font-semibold uppercase tracking-wider text-slate-500">Sites by stage</h2>
