@@ -2,10 +2,11 @@ import { BriefingCard } from '../components/AiCards'
 import { Activity, AlertOctagon, ArrowRight, Droplets, Factory, FlaskConical, Gauge, Waves, Zap } from 'lucide-react'
 import { useMemo, type ReactNode } from 'react'
 import { Link } from 'react-router-dom'
-import { Area, AreaChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts'
+import { CartesianGrid, Cell, ComposedChart, Pie, PieChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts'
+import { bucketRows, ChartTypePicker, seriesFor, useChartKind, type ChartKind } from '../components/ChartType'
 import { api, qa, type LatestRow } from '../api'
 import { SiteCard } from '../components/SiteCard'
-import { Card, Kpi, Loading, Notice, PageHeader } from '../components/ui'
+import { Card, ChartSkeleton, Kpi, Loading, Notice, PageHeader } from '../components/ui'
 import { AnimatedValue } from '../components/widgets'
 import { fmtNum, formatIST, outOfRange, STAGES, timeAgo, useLoad } from '../hooks'
 
@@ -22,9 +23,13 @@ const sum = (rows: LatestRow[]) => rows.reduce((a, r) => a + (r.value ?? 0), 0)
 type Line = { device: string; tag: string; label: string; color: string }
 const LINE_COLORS = ['#005A9C', '#60C1E5', '#1B365D', '#10b981', '#f59e0b', '#a78bfa']
 
-/** Flow for the last 24 h, one stacked area per meter. */
+/** Flow for the last 24 h per meter; drawn as stacked area, lines, bars or each meter's share. */
+const FLOW_KINDS: ChartKind[] = ['stacked', 'line', 'bar', 'share']
+
 function FlowChart({ lines }: { lines: Line[] }) {
+  const [kind, setKind] = useChartKind('overview.flow', FLOW_KINDS)
   const res = useLoad(() => Promise.all(lines.map((m) => api.series(m.device, m.tag, 24))), lines.map((l) => l.device + l.tag).join(','), REFRESH_MS)
+  const keys = lines.map((m) => m.device + m.tag)
   const data = useMemo(() => {
     if (!res.data) return []
     // Readings outside the meter's range (e.g. Kottakonda FM2 spikes) are faults, not flow: leave them out.
@@ -43,44 +48,88 @@ function FlowChart({ lines }: { lines: Line[] }) {
       return row
     })
   }, [res.data])
+  const bars = useMemo(() => bucketRows(data as ({ t: number } & Record<string, number>)[], keys, 48), [data]) // keys follow res.data
+  // Time-weighted average flow per meter over the window, for the share view.
+  const share = useMemo(() => lines.map((m, i) => {
+    const k = keys[i]
+    let area = 0, span = 0
+    for (let j = 0; j + 1 < data.length; j++) { const dt = data[j + 1].t - data[j].t; area += (data[j][k] ?? 0) * dt; span += dt }
+    return { name: m.label, color: m.color, value: span ? area / span : 0 }
+  }), [data]) // lines and keys only change together with res.data
+  const shareTotal = share.reduce((a, s) => a + s.value, 0)
 
-  if (res.loading && !res.data) return <div className="h-[260px]"><Loading /></div>
+  if (res.loading && !res.data) return <ChartSkeleton height={260} />
   if (res.error) return <Notice kind="error">{res.error}</Notice>
   return (
-    <ResponsiveContainer width="100%" height={260}>
-      <AreaChart data={data} margin={{ top: 6, right: 8, bottom: 0, left: 0 }}>
-        <defs>
-          {lines.map((m) => (
-            <linearGradient key={m.device + m.tag} id={`g-${m.device}${m.tag}`} x1="0" y1="0" x2="0" y2="1">
-              <stop offset="0%" stopColor={m.color} stopOpacity={0.45} />
-              <stop offset="100%" stopColor={m.color} stopOpacity={0.05} />
-            </linearGradient>
-          ))}
-        </defs>
-        <CartesianGrid stroke="#eef2f6" vertical={false} />
-        <XAxis dataKey="t" type="number" scale="time" domain={['dataMin', 'dataMax']} tick={{ fontSize: 11, fill: '#64748b' }} tickLine={false} axisLine={{ stroke: '#e2e8f0' }} minTickGap={40}
-          tickFormatter={(ms) => new Date(ms).toLocaleTimeString('en-IN', { timeZone: 'Asia/Kolkata', hour: '2-digit', minute: '2-digit' })} />
-        <YAxis tick={{ fontSize: 11, fill: '#64748b' }} tickLine={false} axisLine={false} width={52} tickFormatter={(v) => fmtNum(v)} />
-        <Tooltip
-          content={({ active, payload, label }) => active && payload?.length ? (
-            <div className="rounded-lg border border-slate-200 bg-white/95 px-3 py-2 text-xs shadow-lg">
-              <div className="mb-1 font-semibold text-slate-600">{formatIST(new Date(label as number).toISOString())}</div>
-              {payload.map((p) => (
-                <div key={String(p.dataKey)} className="flex justify-between gap-4">
-                  <span>{lines.find((m) => m.device + m.tag === p.dataKey)?.label}</span><b>{fmtNum(p.value as number, 'm3/h')}</b>
-                </div>
-              ))}
-              <div className="mt-1 flex justify-between gap-4 border-t border-slate-100 pt-1 font-semibold">
-                <span>Total</span><span>{fmtNum(payload.reduce((a, p) => a + Number(p.value ?? 0), 0), 'm3/h')}</span>
+    <div>
+      <div className="mb-2 flex justify-end"><ChartTypePicker value={kind} options={FLOW_KINDS} onChange={setKind} /></div>
+      <div key={kind} className="animate-chart-in">
+        {kind === 'share' ? (
+          <div className="flex h-[260px] flex-col items-center gap-4 sm:flex-row">
+            <div className="relative h-full min-h-0 w-full sm:w-1/2">
+              <ResponsiveContainer width="100%" height="100%">
+                <PieChart>
+                  <Pie data={share} dataKey="value" nameKey="name" innerRadius="58%" outerRadius="88%" paddingAngle={2} stroke="#fff" strokeWidth={2} animationDuration={800}>
+                    {share.map((s) => <Cell key={s.name} fill={s.color} />)}
+                  </Pie>
+                  <Tooltip formatter={(v) => [fmtNum(Number(v), 'm3/h'), '']} contentStyle={{ borderRadius: 10, border: '1px solid #e2e8f0', fontSize: 12 }} />
+                </PieChart>
+              </ResponsiveContainer>
+              <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center">
+                <span className="text-[11px] uppercase tracking-wider text-slate-400">Avg total</span>
+                <span className="text-lg font-bold tabular-nums text-ink">{fmtNum(shareTotal, 'm3/h')}</span>
               </div>
             </div>
-          ) : null}
-        />
-        {lines.map((m) => (
-          <Area key={m.device + m.tag} type="stepAfter" dataKey={m.device + m.tag} stackId="1" stroke={m.color} strokeWidth={2} fill={`url(#g-${m.device}${m.tag})`} animationDuration={900} />
-        ))}
-      </AreaChart>
-    </ResponsiveContainer>
+            <ul className="w-full space-y-2 text-[12.5px] sm:w-1/2">
+              {[...share].sort((a, b) => b.value - a.value).map((s) => (
+                <li key={s.name} className="flex items-center gap-2">
+                  <span className="h-2.5 w-2.5 shrink-0 rounded-full" style={{ background: s.color }} />
+                  <span className="truncate text-slate-600">{s.name}</span>
+                  <span className="ml-auto font-semibold tabular-nums text-ink">{fmtNum(s.value, 'm3/h')}</span>
+                  <span className="w-11 text-right tabular-nums text-slate-400">{shareTotal ? Math.round((s.value / shareTotal) * 100) : 0}%</span>
+                </li>
+              ))}
+              <li className="pt-1 text-[11px] text-slate-400">Time-weighted average over the last 24 hours.</li>
+            </ul>
+          </div>
+        ) : (
+          <ResponsiveContainer width="100%" height={260}>
+            <ComposedChart data={kind === 'bar' ? bars : data} margin={{ top: 6, right: 8, bottom: 0, left: 0 }}>
+              <defs>
+                {lines.map((m) => (
+                  <linearGradient key={m.device + m.tag} id={`g-${m.device}${m.tag}`} x1="0" y1="0" x2="0" y2="1">
+                    <stop offset="0%" stopColor={m.color} stopOpacity={0.45} />
+                    <stop offset="100%" stopColor={m.color} stopOpacity={0.05} />
+                  </linearGradient>
+                ))}
+              </defs>
+              <CartesianGrid stroke="#eef2f6" vertical={false} />
+              <XAxis dataKey="t" type="number" scale="time" domain={['dataMin', 'dataMax']} padding={kind === 'bar' ? { left: 12, right: 12 } : undefined}
+                tick={{ fontSize: 11, fill: '#64748b' }} tickLine={false} axisLine={{ stroke: '#e2e8f0' }} minTickGap={40}
+                tickFormatter={(ms) => new Date(ms).toLocaleTimeString('en-IN', { timeZone: 'Asia/Kolkata', hour: '2-digit', minute: '2-digit' })} />
+              <YAxis tick={{ fontSize: 11, fill: '#64748b' }} tickLine={false} axisLine={false} width={52} tickFormatter={(v) => fmtNum(v)} />
+              <Tooltip
+                cursor={kind === 'bar' ? { fill: 'rgb(96 193 229 / 0.12)' } : { stroke: '#60C1E5', strokeWidth: 1.5 }}
+                content={({ active, payload, label }) => active && payload?.length ? (
+                  <div className="rounded-lg border border-slate-200 bg-white/95 px-3 py-2 text-xs shadow-lg">
+                    <div className="mb-1 font-semibold text-slate-600">{formatIST(new Date(label as number).toISOString())}{kind === 'bar' ? ' · avg' : ''}</div>
+                    {payload.map((p) => (
+                      <div key={String(p.dataKey)} className="flex justify-between gap-4">
+                        <span className="flex items-center gap-1.5"><span className="h-2 w-2 rounded-full" style={{ background: lines.find((m) => m.device + m.tag === p.dataKey)?.color }} />{lines.find((m) => m.device + m.tag === p.dataKey)?.label}</span><b>{fmtNum(p.value as number, 'm3/h')}</b>
+                      </div>
+                    ))}
+                    <div className="mt-1 flex justify-between gap-4 border-t border-slate-100 pt-1 font-semibold">
+                      <span>Total</span><span>{fmtNum(payload.reduce((a, p) => a + Number(p.value ?? 0), 0), 'm3/h')}</span>
+                    </div>
+                  </div>
+                ) : null}
+              />
+              {lines.map((m) => seriesFor(kind, { dataKey: m.device + m.tag, color: m.color, gradientId: `g-${m.device}${m.tag}`, stack: true }))}
+            </ComposedChart>
+          </ResponsiveContainer>
+        )}
+      </div>
+    </div>
   )
 }
 

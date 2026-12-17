@@ -1,21 +1,34 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useState, useSyncExternalStore } from 'react'
 
 export type Loadable<T> = { data?: T; error?: string; loading: boolean }
+
+// Count of loads a user is waiting for (first load after a key change, not background refreshes);
+// drives the progress bar at the top of the page.
+let inFlight = 0
+const loadListeners = new Set<() => void>()
+const trackLoad = (delta: number) => { inFlight = Math.max(0, inFlight + delta); loadListeners.forEach((f) => f()) }
+export function useLoadingCount() {
+  return useSyncExternalStore((f) => { loadListeners.add(f); return () => { loadListeners.delete(f) } }, () => inFlight)
+}
 
 /** Minimal fetch hook; re-runs when `key` changes, optionally refreshing every `refreshMs`. */
 export function useLoad<T>(load: () => Promise<T>, key: unknown = null, refreshMs?: number): Loadable<T> {
   const [state, setState] = useState<Loadable<T>>({ loading: true })
   useEffect(() => {
     let alive = true
+    let waiting = true
+    const settle = () => { if (waiting) { waiting = false; trackLoad(-1) } }
     setState((s) => ({ ...s, loading: true }))
     const run = () =>
       load()
         .then((data) => alive && setState({ data, loading: false }))
         .catch((e: Error) => alive && setState({ error: e.message, loading: false }))
-    run()
+    trackLoad(1)
+    run().finally(settle)
     const timer = refreshMs ? setInterval(run, refreshMs) : undefined
     return () => {
       alive = false
+      settle()
       if (timer) clearInterval(timer)
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps

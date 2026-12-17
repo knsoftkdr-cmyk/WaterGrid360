@@ -14,6 +14,7 @@ import { Ips } from './pages/Ips'
 import { ChangePassword, Login, ResetPassword } from './pages/Login'
 import { Overview } from './pages/Overview'
 import { Quality } from './pages/Quality'
+import { Twin } from './pages/Twin'
 import { SiteDetail } from './pages/SiteDetail'
 import { Sites } from './pages/Sites'
 import { Users } from './pages/Users'
@@ -47,6 +48,7 @@ function Gate() {
       <Routes>
         <Route element={<Layout />}>
           <Route index element={<Overview />} />
+          <Route path="twin" element={<Twin />} />
           <Route path="wtp" element={<Wtp />} />
           <Route path="ips" element={<Ips />} />
           <Route path="ips/:device" element={<Ips />} />

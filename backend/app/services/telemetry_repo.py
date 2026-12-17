@@ -10,6 +10,22 @@ class TelemetryRepo:
     def __init__(self, conn):
         self.conn = conn
 
+    def at(self, when) -> list[dict]:
+        """Value of every tag as it stood at a past moment (the last reading at or before it, within 2 days)."""
+        return self.conn.execute(
+            """
+            select s.code as site_code, s.site_type, d.code as device_code, d.vendor_device_id,
+                   t.code as tag_code, t.name, t.quantity, t.unit, t.kind, t.range_min, t.range_max,
+                   o.ts, o.value, o.quality
+            from wg.tag t
+            join wg.device d on d.id = t.device_id
+            join wg.site s on s.id = d.site_id
+            left join lateral (select ts, value, quality from wg.observation
+                               where tag_num = t.num and ts <= %s and ts > %s - interval '2 days'
+                               order by ts desc limit 1) o on true
+            order by s.code, d.code, t.code
+            """, (when, when)).fetchall()
+
     def latest(self) -> list[dict]:
         """Latest value of every tag, with its site and device, for dashboards."""
         return self.conn.execute(

@@ -1,8 +1,9 @@
 import { useMemo, useState } from 'react'
-import { Area, AreaChart, CartesianGrid, ReferenceLine, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts'
+import { CartesianGrid, ComposedChart, ReferenceLine, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts'
+import { bucketRows, ChartTypePicker, seriesFor, useChartKind, type ChartKind } from './ChartType'
 import { api } from '../api'
 import { fmtNum, formatIST, useLoad } from '../hooks'
-import { Loading, Notice } from './ui'
+import { ChartSkeleton, Notice } from './ui'
 
 export const RANGES = [
   { label: '6H', hours: 6 },
@@ -11,6 +12,8 @@ export const RANGES = [
   { label: '30D', hours: 24 * 30 },
   { label: '60D', hours: 24 * 60 },
 ]
+
+const SINGLE_KINDS: ChartKind[] = ['area', 'line', 'bar']
 
 function tickFormat(hours: number) {
   return (ms: number) =>
@@ -22,6 +25,7 @@ function tickFormat(hours: number) {
 
 export function TrendChart({ deviceCode, tagCode, height = 280 }: { deviceCode: string; tagCode: string; height?: number }) {
   const [hours, setHours] = useState(24)
+  const [kind, setKind] = useChartKind('single', SINGLE_KINDS)
   const series = useLoad(() => api.series(deviceCode, tagCode, hours), `${deviceCode}/${tagCode}/${hours}`)
   const s = series.data
 
@@ -35,6 +39,8 @@ export function TrendChart({ deviceCode, tagCode, height = 280 }: { deviceCode: 
     }
     return pts
   }, [s])
+
+  const shown = useMemo(() => (kind === 'bar' ? bucketRows(data, ['v'], 60) : data), [data, kind])
 
   const stats = useMemo(() => {
     if (!data.length) return null
@@ -57,6 +63,8 @@ export function TrendChart({ deviceCode, tagCode, height = 280 }: { deviceCode: 
           )}
           {s?.bucket_seconds && <span>Showing last value per {Math.round(s.bucket_seconds / 60)} min</span>}
         </div>
+        <div className="flex flex-wrap items-center gap-2">
+        <ChartTypePicker value={kind} options={SINGLE_KINDS} onChange={setKind} />
         <div className="inline-flex rounded-lg bg-slate-100 p-0.5">
           {RANGES.map((r) => (
             <button
@@ -69,9 +77,10 @@ export function TrendChart({ deviceCode, tagCode, height = 280 }: { deviceCode: 
             </button>
           ))}
         </div>
+        </div>
       </div>
       {series.loading && !s ? (
-        <div style={{ height }}><Loading /></div>
+        <ChartSkeleton height={height} />
       ) : series.error ? (
         <Notice kind="error">{series.error}</Notice>
       ) : !data.length ? (
@@ -80,9 +89,9 @@ export function TrendChart({ deviceCode, tagCode, height = 280 }: { deviceCode: 
           {s?.tag.last_ts && <span className="mt-1 text-xs">Last reading: {formatIST(s.tag.last_ts)}</span>}
         </div>
       ) : (
-        <div style={{ height }} className={series.loading ? 'opacity-60 transition-opacity' : ''}>
+        <div key={kind} style={{ height }} className={`animate-chart-in ${series.loading ? 'loading-dim' : ''}`}>
           <ResponsiveContainer width="100%" height="100%">
-            <AreaChart data={data} margin={{ top: 8, right: 8, bottom: 0, left: 0 }}>
+            <ComposedChart data={shown} margin={{ top: 8, right: 8, bottom: 0, left: 0 }}>
               <defs>
                 <linearGradient id="fillWater" x1="0" y1="0" x2="0" y2="1">
                   <stop offset="0%" stopColor="#1d7fd8" stopOpacity={0.28} />
@@ -100,6 +109,7 @@ export function TrendChart({ deviceCode, tagCode, height = 280 }: { deviceCode: 
                 tickLine={false}
                 axisLine={{ stroke: '#e2e8f0' }}
                 minTickGap={40}
+                padding={kind === 'bar' ? { left: 12, right: 12 } : undefined}
               />
               <YAxis
                 width={56}
@@ -118,8 +128,8 @@ export function TrendChart({ deviceCode, tagCode, height = 280 }: { deviceCode: 
               {!isState && s?.tag.range_max !== null && s?.tag.range_max !== undefined && stats && stats.max > s.tag.range_max && (
                 <ReferenceLine y={s.tag.range_max} stroke="#dc2626" strokeDasharray="4 4" label={{ value: 'expected max', fontSize: 10, fill: '#dc2626', position: 'insideTopRight' }} />
               )}
-              <Area type="stepAfter" dataKey="v" stroke="#1566b5" strokeWidth={1.8} fill="url(#fillWater)" isAnimationActive={false} />
-            </AreaChart>
+              {seriesFor(kind, { dataKey: 'v', color: '#1566b5', gradientId: 'fillWater', name: s?.tag.name })}
+            </ComposedChart>
           </ResponsiveContainer>
         </div>
       )}

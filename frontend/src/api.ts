@@ -145,6 +145,7 @@ export const api = {
   site: (code: string) => get<SiteDetail>(`/api/v1/sites/${enc(code)}`),
   tags: (deviceCode: string) => get<TagRow[]>(`/api/v1/devices/${enc(deviceCode)}/tags`),
   latest: () => get<LatestRow[]>('/api/v1/latest'),
+  latestAt: (iso: string) => get<LatestRow[]>(`/api/v1/latest?at=${encodeURIComponent(iso)}`),
   devices: () => get<DeviceListRow[]>('/api/v1/devices'),
   device: (code: string) => get<DeviceListRow>(`/api/v1/devices/${enc(code)}`),
   series: (deviceCode: string, tagCode: string, hours: number, end?: string | null) =>

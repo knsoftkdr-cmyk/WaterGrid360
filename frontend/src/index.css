@@ -32,6 +32,17 @@
     from { background-position: 0 0; }
     to { background-position: 28px 0; }
   }
+  --animate-chart-in: chart-in 0.35s cubic-bezier(0.2, 0.7, 0.2, 1) both;
+  --animate-delayed-in: delayed-in 0.3s ease-out 0.15s both;
+
+  @keyframes chart-in {
+    from { opacity: 0; transform: scale(0.985); filter: blur(2px); }
+    to { opacity: 1; transform: none; filter: none; }
+  }
+  @keyframes delayed-in {
+    from { opacity: 0; }
+    to { opacity: 1; }
+  }
   @keyframes glow {
     0%, 100% { box-shadow: 0 0 0 0 rgb(16 185 129 / 0.35); }
     50% { box-shadow: 0 0 0 8px rgb(16 185 129 / 0); }
@@ -93,3 +104,17 @@ html {
 .svg-wave { animation: svg-wave 2.6s linear infinite; }
 .bubble { animation: bubble 2.4s ease-in infinite; }
 .sweep { transform-box: fill-box; transform-origin: center; animation: sweep 6s linear infinite; }
+
+/* Loading transitions: shimmering skeletons, a sweep over chart placeholders and a top progress bar. */
+@keyframes shimmer { from { background-position: 150% 0; } to { background-position: -50% 0; } }
+@keyframes sweep-x { from { transform: translateX(-100%); } to { transform: translateX(100%); } }
+@keyframes progress-run { 0% { transform: translateX(-100%) scaleX(0.3); } 50% { transform: translateX(10%) scaleX(0.6); } 100% { transform: translateX(110%) scaleX(0.3); } }
+.skeleton { background: linear-gradient(90deg, #eef2f6 25%, #dcf3f9 45%, #eef2f6 65%); background-size: 200% 100%; animation: shimmer 1.4s ease-in-out infinite; }
+.skeleton-sweep { background: linear-gradient(90deg, transparent, rgb(160 224 239 / 0.35), transparent); animation: sweep-x 1.4s ease-in-out infinite; }
+.top-progress { position: fixed; inset: 0 0 auto 0; height: 3px; z-index: 60; overflow: hidden; pointer-events: none; opacity: 0; transition: opacity 0.3s ease; }
+.top-progress.on { opacity: 1; }
+.top-progress::after { content: ""; position: absolute; inset: 0; transform-origin: left; background: linear-gradient(90deg, #60C1E5, #005A9C); animation: progress-run 1.1s ease-in-out infinite; }
+.loading-dim { opacity: 0.55; filter: saturate(0.7); transition: opacity 0.25s ease, filter 0.25s ease; }
+@media (prefers-reduced-motion: reduce) {
+  .skeleton, .skeleton-sweep, .top-progress::after, .animate-chart-in, .animate-fade-up, .animate-delayed-in { animation: none !important; }
+}

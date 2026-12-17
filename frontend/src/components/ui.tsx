@@ -105,11 +105,32 @@ export function Notice({ kind = 'info', children }: { kind?: 'info' | 'error' | 
   return <div className={`rounded-xl border px-4 py-3 text-sm ${style}`}>{children}</div>
 }
 
+/** Placeholder while data loads: shimmering skeleton rows that fade in, so short loads don't flash. */
 export function Loading({ label = 'Loading…' }: { label?: string }) {
   return (
-    <div className="flex items-center justify-center gap-2 py-10 text-sm text-slate-500">
-      <span className="h-4 w-4 animate-spin rounded-full border-2 border-slate-300 border-t-water-500" />
-      {tr(label)}
+    <div role="status" aria-live="polite" className="animate-delayed-in flex h-full min-h-[120px] flex-col justify-center gap-3 px-2 py-8">
+      {[92, 76, 84, 58].map((w, i) => (
+        <div key={i} className="skeleton h-3 rounded-full" style={{ width: `${w}%`, animationDelay: `${i * 120}ms` }} />
+      ))}
+      <span className="mt-1 flex items-center gap-2 text-xs text-slate-400">
+        <span className="h-3 w-3 animate-spin rounded-full border-2 border-slate-200 border-t-water-500" />
+        {tr(label)}
+      </span>
+    </div>
+  )
+}
+
+/** Chart-shaped skeleton: grid lines and a shimmering wave where the chart will appear. */
+export function ChartSkeleton({ height = 260 }: { height?: number }) {
+  return (
+    <div role="status" aria-label={tr('Loading…')} className="animate-delayed-in relative overflow-hidden rounded-lg" style={{ height }}>
+      <div className="absolute inset-0 flex flex-col justify-between py-3">
+        {[0, 1, 2, 3, 4].map((i) => <div key={i} className="h-px bg-slate-100" />)}
+      </div>
+      <svg className="absolute inset-x-0 bottom-0 h-3/4 w-full" viewBox="0 0 400 100" preserveAspectRatio="none" aria-hidden="true">
+        <path d="M0 80 C40 70 60 40 100 50 S160 85 200 60 S260 20 300 35 S360 70 400 45 V100 H0Z" className="fill-slate-100" />
+      </svg>
+      <div className="skeleton-sweep absolute inset-0" />
     </div>
   )
 }

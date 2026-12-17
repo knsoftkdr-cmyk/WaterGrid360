@@ -10,8 +10,9 @@ router = APIRouter(prefix="/api/v1", tags=["telemetry"])
 
 
 @router.get("/latest")
-def latest(repo: TelemetryRepo = Depends(get_telemetry_repo)) -> list[dict]:
-    return repo.latest()
+def latest(at: datetime | None = Query(None, description="Past moment for replay (default: now)"),
+           repo: TelemetryRepo = Depends(get_telemetry_repo)) -> list[dict]:
+    return repo.at(at) if at else repo.latest()
 
 
 @router.get("/devices/{device_code}/tags/{tag_code}/series")

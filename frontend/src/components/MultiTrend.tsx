@@ -2,17 +2,20 @@
 // one Y axis per unit, click-to-hide legend and per-series statistics.
 import { Check, ChevronDown, Download, Loader2, RotateCw, X } from 'lucide-react'
 import { useEffect, useMemo, useState } from 'react'
-import { Brush, CartesianGrid, Line, LineChart, ReferenceLine, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts'
+import { Brush, CartesianGrid, ComposedChart, ReferenceLine, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts'
+import { bucketRows, ChartTypePicker, seriesFor, useChartKind, type ChartKind } from './ChartType'
 import { api, download, qa, reports, type Series, type TagRow } from '../api'
 import { fmtNum, formatIST, useLoad } from '../hooks'
 import { RANGES } from './TrendChart'
-import { Loading, Notice } from './ui'
+import { ChartSkeleton, Notice } from './ui'
 import { tr } from '../i18n'
 
 export const SERIES_COLORS = ['#005A9C', '#f59e0b', '#10b981', '#e11d48']
 export const MAX_SERIES = 4
 
 type Row = { t: number } & Record<string, number | null>
+
+const TREND_KINDS: ChartKind[] = ['line', 'area', 'bar']
 
 function merge(list: Series[]): Row[] {
   // Change-only storage: a value holds until the next change, so forward-fill on the union of timestamps.
@@ -47,6 +50,7 @@ export function MultiTrend({ deviceCode, tags, selected, onRemove, height = 340 
   height?: number
 }) {
   const [hours, setHours] = useState(24)
+  const [kind, setKind] = useChartKind('trend', TREND_KINDS)
   const [hidden, setHidden] = useState<Set<string>>(new Set())
   const [end, setEnd] = useState<string | null>(null) // null = up to the latest data
   const key = `${deviceCode}|${selected.join(',')}|${hours}|${end}`
@@ -66,6 +70,7 @@ export function MultiTrend({ deviceCode, tags, selected, onRemove, height = 340 
   }
   const reset = () => { setEnd(null); setHours(24) }
   const data = useMemo(() => merge(list), [list])
+  const shown = useMemo(() => (kind === 'bar' ? bucketRows(data, selected, 60) : data), [data, kind, selected])
 
   const units = [...new Set(list.map((s) => s.tag.unit ?? ''))]
   const axisOf = (unit: string | null) => (units.indexOf(unit ?? '') === 0 ? 'left' : 'right')
@@ -123,10 +128,11 @@ export function MultiTrend({ deviceCode, tags, selected, onRemove, height = 340 
             )
           })}
         </div>
+        <ChartTypePicker value={kind} options={TREND_KINDS} onChange={setKind} />
       </div>
 
       {res.loading && !res.data ? (
-        <div style={{ height }}><Loading /></div>
+        <ChartSkeleton height={height} />
       ) : res.error ? (
         <Notice kind="error">{res.error}</Notice>
       ) : !data.length ? (
@@ -134,11 +140,11 @@ export function MultiTrend({ deviceCode, tags, selected, onRemove, height = 340 
           No readings in this period. Try a longer range.
         </div>
       ) : (
-        <div className="animate-fade-up">
+        <div key={kind} className={`animate-chart-in ${res.loading ? 'loading-dim' : ''}`}>
           <ResponsiveContainer width="100%" height={height}>
-            <LineChart data={data} margin={{ top: 8, right: 8, bottom: 0, left: 0 }}>
+            <ComposedChart data={shown} margin={{ top: 8, right: 8, bottom: 0, left: 0 }}>
               <CartesianGrid stroke="#eef2f6" vertical={false} />
-              <XAxis dataKey="t" type="number" scale="time" domain={['dataMin', 'dataMax']} tickFormatter={tick(hours)} tick={{ fontSize: 11, fill: '#64748b' }} tickLine={false} axisLine={{ stroke: '#e2e8f0' }} minTickGap={40} />
+              <XAxis dataKey="t" type="number" scale="time" domain={['dataMin', 'dataMax']} padding={kind === 'bar' ? { left: 12, right: 12 } : undefined} tickFormatter={tick(hours)} tick={{ fontSize: 11, fill: '#64748b' }} tickLine={false} axisLine={{ stroke: '#e2e8f0' }} minTickGap={40} />
               <YAxis yAxisId="left" tick={{ fontSize: 11, fill: '#64748b' }} tickLine={false} axisLine={false} width={56} tickFormatter={(v) => fmtNum(v)}
                 label={units[0] ? { value: units[0], angle: -90, position: 'insideLeft', fill: '#94a3b8', fontSize: 11 } : undefined} />
               {units.length > 1 && (
@@ -149,11 +155,11 @@ export function MultiTrend({ deviceCode, tags, selected, onRemove, height = 340 
                 <ReferenceLine yAxisId="left" y={list[0].tag.range_max!} stroke="#ef4444" strokeDasharray="4 4" label={{ value: 'expected max', fill: '#ef4444', fontSize: 10, position: 'insideTopRight' }} />
               )}
               <Tooltip
-                cursor={{ stroke: '#60C1E5', strokeWidth: 1.5 }}
+                cursor={kind === 'bar' ? { fill: 'rgb(96 193 229 / 0.12)' } : { stroke: '#60C1E5', strokeWidth: 1.5 }}
                 content={({ active, payload, label }) =>
                   active && payload?.length ? (
                     <div className="rounded-lg border border-slate-200 bg-white/95 px-3 py-2 text-xs shadow-lg backdrop-blur">
-                      <div className="mb-1 font-semibold text-slate-600">{formatIST(new Date(label as number).toISOString())}</div>
+                      <div className="mb-1 font-semibold text-slate-600">{formatIST(new Date(label as number).toISOString())}{kind === 'bar' ? ' · avg' : ''}</div>
                       {payload.map((p) => {
                         const t = byCode.get(String(p.dataKey))
                         return (
@@ -167,13 +173,9 @@ export function MultiTrend({ deviceCode, tags, selected, onRemove, height = 340 
                   ) : null
                 }
               />
-              {list.map((s) => (
-                <Line key={s.tag.code} yAxisId={axisOf(s.tag.unit)} dataKey={s.tag.code} hide={hidden.has(s.tag.code)}
-                  type="stepAfter" stroke={colorOf(s.tag.code)} strokeWidth={2} dot={false} connectNulls={false}
-                  activeDot={{ r: 4, strokeWidth: 2, stroke: '#fff' }} isAnimationActive animationDuration={700} />
-              ))}
+              {list.map((s) => seriesFor(kind, { dataKey: s.tag.code, color: colorOf(s.tag.code), yAxisId: axisOf(s.tag.unit), hide: hidden.has(s.tag.code) }))}
               <Brush dataKey="t" height={26} stroke="#60C1E5" fill="#f1fafd" travellerWidth={8} tickFormatter={tick(hours)} />
-            </LineChart>
+            </ComposedChart>
           </ResponsiveContainer>
           <p className="mt-1 text-[11px] text-slate-400">Drag the handles under the chart to zoom. Click a name above to hide or show it. Times in IST.</p>
         </div>

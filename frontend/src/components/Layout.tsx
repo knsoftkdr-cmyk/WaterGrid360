@@ -2,7 +2,7 @@ import { AlertToasts } from './AlertToasts'
 import {
   AlertOctagon, AlertTriangle, Factory, Waves, CalendarDays, ChevronDown, ChevronRight, ClipboardList, Clock, Cpu, Database, Home,
   LayoutDashboard, MapPin, Menu, Search, WifiOff,
-  UsersRound, LogOut, KeyRound, BarChart3, Bell, Map as MapIcon,
+  UsersRound, LogOut, KeyRound, BarChart3, Bell, Map as MapIcon, Network,
 } from 'lucide-react'
 import { useEffect, useState, type FormEvent, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
@@ -13,7 +13,7 @@ import { ChangePassword } from '../pages/Login'
 import { AskWaterGrid } from './AskWaterGrid'
 import { LanguageMenu } from './LanguageMenu'
 import { tr } from '../i18n'
-import { formatIST, freshness, setDataNow, useLoad } from '../hooks'
+import { formatIST, freshness, setDataNow, useLoad, useLoadingCount } from '../hooks'
 
 type Item = { to: string; label: string; icon: ReactNode; end?: boolean; soon?: boolean; badge?: 'issues' | 'silent' | 'alerts' }
 
@@ -22,6 +22,7 @@ const GROUPS: { title: string; items: Item[] }[] = [
     title: 'Monitoring',
     items: [
       { to: '/', label: 'Overview', icon: <LayoutDashboard size={18} />, end: true },
+      { to: '/twin', label: 'Digital twin', icon: <Network size={18} /> },
       { to: '/wtp', label: 'WTP', icon: <Factory size={18} /> },
       { to: '/ips', label: 'IPS', icon: <Waves size={18} /> },
       { to: '/devices', label: 'Devices', icon: <Cpu size={18} />, badge: 'silent' },
@@ -48,6 +49,7 @@ const GROUPS: { title: string; items: Item[] }[] = [
 
 const PAGE: Record<string, { title: string; icon: ReactNode }> = {
   '': { title: 'Overview', icon: <LayoutDashboard size={16} /> },
+  twin: { title: 'Digital twin', icon: <Network size={16} /> },
   wtp: { title: 'Water treatment plant', icon: <Factory size={16} /> },
   ips: { title: 'Pumping stations', icon: <Waves size={16} /> },
   sites: { title: 'Sites', icon: <MapPin size={16} /> },
@@ -167,6 +169,7 @@ export function Layout() {
 
   return (
     <div className="flex min-h-screen flex-col bg-[#eef2f6]">
+      <TopProgress />
       {/* Top bar */}
       <header className="sticky top-0 z-40 flex h-14 items-center gap-2 bg-navy px-3 text-white shadow-md">
         <Link to="/" className={`flex shrink-0 items-center gap-2.5 px-2 ${open ? 'md:w-[212px]' : ''}`}>
@@ -379,4 +382,15 @@ function UserMenu() {
       )}
     </div>
   )
+}
+
+/** Thin bar across the top while a page or chart is waiting for data; appears after a short delay so quick loads don't flicker. */
+function TopProgress() {
+  const busy = useLoadingCount() > 0
+  const [show, setShow] = useState(false)
+  useEffect(() => {
+    const id = setTimeout(() => setShow(busy), busy ? 150 : 250)
+    return () => clearTimeout(id)
+  }, [busy])
+  return <div className={`top-progress ${show ? 'on' : ''}`} role="progressbar" aria-hidden={!show} aria-label="Loading" />
 }
