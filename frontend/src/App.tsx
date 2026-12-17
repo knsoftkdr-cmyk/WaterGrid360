@@ -18,6 +18,7 @@ import { Ips } from './pages/Ips'
 import { ChangePassword, Login, ResetPassword } from './pages/Login'
 import { Overview } from './pages/Overview'
 import { Quality } from './pages/Quality'
+import { Reports } from './pages/Reports'
 import { Twin } from './pages/Twin'
 import { SiteDetail } from './pages/SiteDetail'
 import { Sites } from './pages/Sites'
@@ -67,6 +68,7 @@ function Gate() {
           <Route path="alerts" element={<Alerts />} />
           <Route path="map" element={<MapPage />} />
           <Route path="analytics" element={<Analytics />} />
+          <Route path="reports" element={<Reports />} />
           <Route path="quality" element={<Quality />} />
           <Route path="incidents" element={<Incidents />} />
           <Route path="incidents/:ref" element={<IncidentDetail />} />

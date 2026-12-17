@@ -608,3 +608,58 @@ export const reports = {
   device: (device: string, q: { hours: number; tags: string[]; interval: string; agg: string; format: string; include_bad: boolean; end?: string | null }) =>
     download(`/api/v1/devices/${enc(device)}/download?hours=${q.hours}&tags=${enc(q.tags.join(','))}&interval=${q.interval}&agg=${q.agg}&format=${q.format}&include_bad=${q.include_bad}${q.end ? `&end=${enc(q.end)}` : ''}`, `${device}.${q.format}`),
 }
+
+// ---------------------------------------------------------------- report library (Master Reports Module)
+
+export type LibraryReport = {
+  id: string; no: number; category: number; name: string; purpose: string
+  period: 'range' | 'day' | 'hourly' | 'monthly'; site_filter: boolean; status: 'ready' | 'partial' | 'needs_data'; needs: string | null
+}
+export type LibraryCategory = { no: number; name: string; count: number; status: 'available' | 'planned'; reports: LibraryReport[] }
+export type ReportLibrary = {
+  total: number; implemented: number; categories: LibraryCategory[]; formats: string[]
+  range: { first_day: string | null; last_day: string | null }
+  supply_points: { code: string; name: string; site_type: string }[]
+}
+export type ReportCol = { key: string; label: string; unit: string | null; num: boolean }
+export type ReportCell = string | number | null
+export type ReportTable = { title: string; columns: ReportCol[]; rows: Record<string, ReportCell>[]; note: string | null }
+export type ReportKpi = { label: string; value: ReportCell; unit: string | null; hint: string | null; tone: 'good' | 'warn' | 'bad' | 'neutral' }
+export type ReportChart = {
+  type: 'bar' | 'stacked' | 'line' | 'pie'; x: string; series: { key: string; label: string }[]
+  rows: Record<string, ReportCell>[]; unit: string | null; title: string | null
+}
+export type ReportResult = LibraryReport & {
+  category_name: string; title: string; scheme: string; period: { start: string; end: string; label: string }
+  site: string | null; site_name: string | null; generated_by: string; generated_at: string
+  sample: boolean; include_sample: boolean; kpis: ReportKpi[]; chart: ReportChart | null; tables: ReportTable[]
+  notes: string[]; sources: string[]
+}
+export type ReportQuery = { start?: string; end?: string; site?: string; include_sample?: boolean }
+export type ReportFormat = 'pdf' | 'xlsx' | 'csv'
+
+const reportQs = (q: ReportQuery) =>
+  [q.start && `start=${enc(q.start)}`, q.end && `end=${enc(q.end)}`, q.site && `site=${enc(q.site)}`,
+    q.include_sample && 'include_sample=true'].filter(Boolean).join('&')
+
+export const reportLibrary = {
+  list: () => get<ReportLibrary>('/api/v1/reports/library'),
+  preview: (id: string, q: ReportQuery) => get<ReportResult>(`/api/v1/reports/library/${enc(id)}?${reportQs(q)}`),
+  download: (id: string, format: ReportFormat, q: ReportQuery) =>
+    download(`/api/v1/reports/library/${enc(id)}/download?format=${format}&${reportQs(q)}`, `${id}.${format}`),
+  /** Opens the PDF in a new tab, ready for the browser's print dialog. */
+  print: async (id: string, q: ReportQuery) => {
+    const tab = window.open('', '_blank')  // opened now, while the click still counts, so it is not blocked
+    let res: Response
+    try {
+      res = await check(await fetch(`/api/v1/reports/library/${enc(id)}/download?format=pdf&${reportQs(q)}`, { headers: authHeaders() }))
+    } catch (e) {
+      tab?.close()
+      throw e
+    }
+    const url = URL.createObjectURL(await res.blob())
+    if (tab) tab.location.href = url
+    else window.location.assign(url)
+    setTimeout(() => URL.revokeObjectURL(url), 60_000)
+  },
+}

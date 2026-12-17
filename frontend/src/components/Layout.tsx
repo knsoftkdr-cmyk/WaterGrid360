@@ -2,7 +2,7 @@ import { AlertToasts } from './AlertToasts'
 import {
   AlertOctagon, AlertTriangle, Factory, Waves, CalendarDays, ChevronDown, ChevronRight, ClipboardList, Clock, Cpu, Database, Home,
   LayoutDashboard, MapPin, Menu, Search, WifiOff,
-  UsersRound, LogOut, KeyRound, BarChart3, Bell, Map as MapIcon, Network,
+  UsersRound, LogOut, KeyRound, BarChart3, Bell, Map as MapIcon, Network, FileText,
 } from 'lucide-react'
 import { useEffect, useState, type FormEvent, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
@@ -36,6 +36,7 @@ const GROUPS: { title: string; items: Item[] }[] = [
     title: 'Analytics',
     items: [
       { to: '/analytics', label: 'Operations', icon: <BarChart3 size={18} /> },
+      { to: '/reports', label: 'Reports', icon: <FileText size={18} /> },
     ],
   },
   { title: 'Data', items: [{ to: '/quality', label: 'Data quality', icon: <AlertTriangle size={18} />, badge: 'issues' }] },
@@ -61,6 +62,7 @@ const PAGE: Record<string, { title: string; icon: ReactNode }> = {
   alerts: { title: 'Alerts', icon: <Bell size={16} /> },
   incidents: { title: 'Incidents', icon: <ClipboardList size={16} /> },
   analytics: { title: 'Operations analytics', icon: <BarChart3 size={16} /> },
+  reports: { title: 'Reports', icon: <FileText size={16} /> },
   quality: { title: 'Data quality', icon: <AlertTriangle size={16} /> },
   users: { title: 'Users & roles', icon: <UsersRound size={16} /> },
 }

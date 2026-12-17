@@ -6,6 +6,8 @@ from pydantic import BaseModel, Field
 
 from ..config import get_settings
 from ..services.auth import User
+from ..services import report_library as lib
+from ..services.report_writers import write as write_report
 from ..services.reports import ReportError, ReportRepo, device_export
 from .deps import _conn, active_user
 
@@ -47,6 +49,42 @@ def generate(body: ReportRequest, user: User = Depends(active_user), repo: Repor
         raise HTTPException(400, str(exc)) from exc
     except ModuleNotFoundError as exc:
         raise HTTPException(503, "Excel export needs openpyxl: run pip install -r requirements.txt") from exc
+
+
+# ---------------------------------------------------------------------------------------------- report library
+# The Master Reports Module: predefined reports, previewed on screen and downloaded as PDF, Excel or CSV.
+# Nothing is stored; each download is built from the readings when asked.
+
+@router.get("/reports/library")
+def report_library(repo: ReportRepo = Depends(get_repo)) -> dict:
+    return {**lib.library(), "range": repo.data_range(), "supply_points": lib.supply_point_list(repo.conn)}
+
+
+def _run(repo: ReportRepo, user: User, report_id: str, start, end, site, include_sample) -> dict:
+    try:
+        return lib.run(repo.conn, report_id, start, end, site, include_sample, user.full_name, repo.mode)
+    except (lib.ReportError, ReportError) as exc:
+        raise HTTPException(404 if str(exc) == "Unknown report" else 400, str(exc)) from exc
+
+
+@router.get("/reports/library/{report_id}")
+def report_preview(report_id: str, start: date | None = None, end: date | None = None,
+                   site: str | None = Query(None, max_length=60), include_sample: bool = False,
+                   user: User = Depends(active_user), repo: ReportRepo = Depends(get_repo)) -> dict:
+    return _run(repo, user, report_id, start, end, site, include_sample)
+
+
+@router.get("/reports/library/{report_id}/download")
+def report_download(report_id: str, format: str = Query("pdf", pattern="^(pdf|xlsx|csv)$"),
+                    start: date | None = None, end: date | None = None, site: str | None = Query(None, max_length=60),
+                    include_sample: bool = False, user: User = Depends(active_user),
+                    repo: ReportRepo = Depends(get_repo)) -> Response:
+    result = _run(repo, user, report_id, start, end, site, include_sample)
+    try:
+        data, name, ctype = write_report(result, format)
+    except ModuleNotFoundError as exc:
+        raise HTTPException(503, "Report export needs openpyxl and fpdf2: run pip install -r requirements.txt") from exc
+    return Response(data, media_type=ctype, headers={"Content-Disposition": f'attachment; filename="{name}"'})
 
 
 @router.get("/reports")
