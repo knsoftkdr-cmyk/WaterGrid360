@@ -48,7 +48,7 @@ export function AlertToasts() {
     const load = () => alerts.list('open').then((r) => {
       if (!alive) return
       const active = r.filter((a) => a.status === 'active')
-      if (seen.current && active.some((a) => !seen.current!.has(a.id) && a.severity !== 'info')) beep()
+      if (seen.current && active.some((a) => !seen.current!.has(a.id) && a.severity !== 'info')) setTimeout(beep, 2500)
       seen.current = new Set(active.map((a) => a.id))
       setList(active)
     }).catch(() => {})
