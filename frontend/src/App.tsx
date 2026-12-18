@@ -7,7 +7,6 @@ import { Activity } from './pages/Activity'
 import { Alerts } from './pages/Alerts'
 import { Analytics } from './pages/Analytics'
 import { MapPage } from './pages/Map'
-import { MyDashboard } from './pages/MyDashboard'
 import { Profile } from './pages/Profile'
 import { Network } from './pages/Network'
 import { DeviceDetail } from './pages/DeviceDetail'
@@ -55,7 +54,6 @@ function Gate() {
           <Route index element={<Overview />} />
           <Route path="twin" element={<Twin />} />
           {can('users.manage') && <Route path="activity" element={<Activity />} />}
-          <Route path="dashboard" element={<MyDashboard />} />
           <Route path="profile" element={<Profile />} />
           <Route path="wtp" element={<Wtp />} />
           <Route path="ips" element={<Ips />} />

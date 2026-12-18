@@ -23,7 +23,6 @@ const GROUPS: { title: string; items: Item[] }[] = [
     items: [
       { to: '/', label: 'Overview', icon: <LayoutDashboard size={18} />, end: true },
       { to: '/twin', label: 'Digital twin', icon: <Network size={18} /> },
-      { to: '/dashboard', label: 'My dashboard', icon: <LayoutDashboard size={18} /> },
       { to: '/wtp', label: 'WTP', icon: <Factory size={18} /> },
       { to: '/ips', label: 'IPS', icon: <Waves size={18} /> },
       { to: '/network', label: 'Network', icon: <Waves size={18} /> },

@@ -158,9 +158,7 @@ export const api = {
   usage: () => get<Usage>('/api/v1/usage'),
   myProfile: () => get<{ full_name: string; username: string; role_name: string; email: string | null; phone: string | null }>('/api/v1/auth/profile'),
   saveMyPhone: (phone: string) => send<{ phone: string | null }>('PUT', '/api/v1/auth/profile', { phone }),
-  myDashboard: () => get<{ boards: { name: string; tiles: string[] }[] | null }>('/api/v1/my-dashboard'),
-  saveMyDashboard: (boards: { name: string; tiles: string[] }[]) =>
-    send<{ boards: { name: string; tiles: string[] }[] }>('PUT', '/api/v1/my-dashboard', { boards }),
+ 
   sites: () => get<SiteRow[]>('/api/v1/sites'),
   site: (code: string) => get<SiteDetail>(`/api/v1/sites/${enc(code)}`),
   tags: (deviceCode: string) => get<TagRow[]>(`/api/v1/devices/${enc(deviceCode)}/tags`),

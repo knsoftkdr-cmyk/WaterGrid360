@@ -8,7 +8,7 @@ from fastapi import Depends, FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
 from . import __version__
-from .api import activity, agents, alerts, analytics, auth, dashboard, health, incidents, quality, registry, reports, telemetry
+from .api import activity, agents, alerts, analytics, auth, health, incidents, quality, registry, reports, telemetry
 from .api.deps import active_user
 from .config import get_settings
 from .db import close_pool, get_pool
@@ -99,7 +99,7 @@ def create_app() -> FastAPI:
     app.include_router(auth.router)
     # Every data endpoint needs a signed-in user; write endpoints check the role's permissions as well.
     signed_in = [Depends(active_user)]
-    for module in (activity, registry, telemetry, quality, incidents, analytics, alerts, agents, reports, dashboard):
+    for module in (activity, registry, telemetry, quality, incidents, analytics, alerts, agents, reports):
         app.include_router(module.router, dependencies=signed_in)
     return app
 
