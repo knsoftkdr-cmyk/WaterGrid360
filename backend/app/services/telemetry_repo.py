@@ -1,9 +1,33 @@
 """Read queries for telemetry: latest values and chart series."""
 
+import math
 from datetime import datetime, timedelta, timezone
 
 MAX_RAW_POINTS = 4000
 TARGET_BUCKETS = 500
+NTU_MAX = 1000.0  # same ceiling as the registry's expected range for TURBIDITY
+
+
+def clean_ntu_rows(rows: list[dict]) -> tuple[list[dict], int]:
+    """Keep valid, unique NTU samples; return them with how many rows were skipped.
+
+    A sample is identified by its timestamp (storage is unique per tag and timestamp). Missing, non-numeric,
+    non-finite, negative or impossibly high values are dropped rather than charted.
+    """
+    seen: set[str] = set()
+    out: list[dict] = []
+    for r in rows:
+        ts, v = r.get("ts"), r.get("value")
+        if not isinstance(ts, datetime) or isinstance(v, bool) or not isinstance(v, (int, float)):
+            continue
+        if not math.isfinite(v) or not 0 <= v <= NTU_MAX:
+            continue
+        sid = ts.isoformat()
+        if sid in seen:
+            continue
+        seen.add(sid)
+        out.append({"id": sid, "t": sid, "v": float(v)})
+    return out, len(rows) - len(out)
 
 
 def hourly_points(rows: list[dict], until: datetime, kind: str) -> list[dict]:
@@ -160,3 +184,23 @@ class TelemetryRepo:
             "bucket_seconds": int(bucket.total_seconds()) if bucket else None,
             "points": rows,
         }
+
+    def ntu_samples(self, device_code: str, tag_code: str, after: datetime | None, limit: int) -> dict | None:
+        """New readings of one tag after `after` (exclusive). Without `after`, the latest `limit` readings."""
+        tag = self.conn.execute(
+            "select t.num, t.code, t.name, t.unit, t.quantity from wg.tag t join wg.device d on d.id = t.device_id "
+            "where d.code = %s and t.code = %s", (device_code, tag_code)).fetchone()
+        if tag is None:
+            return None
+        num = tag.pop("num")
+        if after is None:
+            rows = self.conn.execute(
+                "select ts, value from wg.observation where tag_num = %s order by ts desc limit %s", (num, limit)).fetchall()
+            rows.reverse()
+        else:
+            rows = self.conn.execute(
+                "select ts, value from wg.observation where tag_num = %s and ts > %s order by ts limit %s",
+                (num, after, limit)).fetchall()
+        samples, skipped = clean_ntu_rows(rows) if tag["quantity"] == "turbidity" else ([], 0)
+        # the cursor moves past every row read, valid or not, so a bad row is not fetched again
+        return {"tag": tag, "samples": samples, "skipped": skipped, "cursor": rows[-1]["ts"].isoformat() if rows else None}

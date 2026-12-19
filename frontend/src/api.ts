@@ -108,6 +108,8 @@ export type Series = {
   points: SeriesPoint[]
 }
 
+export type NtuSamples = { samples: { id: string; t: string; v: number }[]; cursor: string | null; skipped: number }
+
 // ---------------------------------------------------------------- session token
 const TOKEN_KEY = 'wg.token'
 export const session = {
@@ -164,6 +166,9 @@ export const api = {
   tags: (deviceCode: string) => get<TagRow[]>(`/api/v1/devices/${enc(deviceCode)}/tags`),
   latest: () => get<LatestRow[]>('/api/v1/latest'),
   latestAt: (iso: string) => get<LatestRow[]>(`/api/v1/latest?at=${encodeURIComponent(iso)}`),
+  /** Valid NTU samples newer than `after` (the previous cursor); without it, the latest few. */
+  ntuSamples: (deviceCode: string, tagCode: string, after?: string | null) =>
+    get<NtuSamples>(`/api/v1/devices/${enc(deviceCode)}/tags/${enc(tagCode)}/samples${after ? `?after=${enc(after)}` : ''}`),
   devices: () => get<DeviceListRow[]>('/api/v1/devices'),
   device: (code: string) => get<DeviceListRow>(`/api/v1/devices/${enc(code)}`),
   series: (deviceCode: string, tagCode: string, hours: number, range?: DateRange, step: 'raw' | 'hourly' | 'daily' = 'raw') =>
@@ -656,8 +661,42 @@ export const reportLibrary = {
       throw e
     }
     const url = URL.createObjectURL(await res.blob())
-    if (tab) tab.location.href = url
+        if (tab) tab.location.href = url
     else window.location.assign(url)
     setTimeout(() => URL.revokeObjectURL(url), 60_000)
+  },
+}
+
+// ---- meter certificates ------------------------------------------------------
+export type MeterCertificate = {
+  id: string
+  device_id: string
+  device_code: string
+  serial_number: string
+  certificate_number: string
+  calibration_date: string
+  expiry_date: string
+  days_left: number
+  filename: string
+  size_bytes: number
+  uploaded_by: string
+  uploaded_at: string
+}
+
+export const certificates = {
+  list: (code: string) => get<MeterCertificate[]>(`/api/v1/devices/${enc(code)}/certificates`),
+  /** The request body is the PDF itself; details go in the query string. */
+  upload: async (code: string, file: File, details: Record<'serial_number' | 'certificate_number' | 'calibration_date' | 'expiry_date', string>) => {
+    const q = new URLSearchParams({ ...details, filename: file.name })
+    const res = await check(await fetch(`/api/v1/devices/${enc(code)}/certificates?${q}`, {
+      method: 'POST', headers: authHeaders({ 'Content-Type': 'application/pdf' }), body: file,
+    }))
+    return (await res.json()) as MeterCertificate
+  },
+  viewUrl: async (id: string) => {
+    const res = await check(await fetch(`/api/v1/certificates/${enc(id)}/file`, { headers: authHeaders() }))
+    const url = URL.createObjectURL(await res.blob())
+    setTimeout(() => URL.revokeObjectURL(url), 60_000)
+    return url
   },
 }

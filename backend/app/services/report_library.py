@@ -8,7 +8,7 @@ into the same result shape:
 
 The same result is shown on screen, and written to PDF, Excel and CSV by `report_writers`.
 
-Implemented now: categories 1-3 (Executive & Government MIS, Village Water Supply, Raw Water Intake), 24 reports.
+Implemented now: categories 1-11, 96 reports (Executive MIS ... Distribution, Electricity & Energy, IoT Devices, Integration & Data Quality).
 The other categories are listed in the library as planned.
 
 Rules, so every figure can be defended:
@@ -22,8 +22,9 @@ Rules, so every figure can be defended:
 
 from __future__ import annotations
 
+import re
 import statistics
-from collections import defaultdict
+from collections import Counter, defaultdict
 from dataclasses import dataclass, field
 from datetime import date, datetime, time, timedelta, timezone
 from typing import Callable
@@ -1482,6 +1483,2266 @@ def r_availability(d: Data, p: dict) -> dict:
                       "(backwash, sludge) are not metered yet. Design demand is the 37 MLD plant capacity."]}
 
 
+# ================================================================================================ 4. Water Treatment Plant
+
+WTP_SITE = "WTP-BALAPPAKONA"
+RAW_ANALYSER, CLEAR_ANALYSER = "DEV-MA262FM_AM1", "DEV-MA262FM_D1"
+WTP_PUMPS = (1, 2, 3, 4, 5)       # clear water pump house pumps
+WTP_ENERGY_METERS = (1, 2, 3, 4, 5)
+LOSS_TOLERANCE_PCT = 5.0          # receipt vs production difference treated as meter tolerance
+
+
+def _plant_name(d: Data) -> str:
+    return d.site_names().get(WTP_SITE, "Water Treatment Plant")
+
+
+def _levels(d: Data, code: str) -> dict[date, dict]:
+    t = d.tag(WTP_SITE, code)
+    return d.daily([t["num"]], "avg").get(t["num"], {}) if t else {}
+
+
+@report(25, 4, "WTP Production & Capacity Utilisation Report", "Raw water received, treated water produced and plant loading")
+def r_wtp_production(d: Data, p: dict) -> dict:
+    rec, prod = wtp_receipt(d), wtp_production(d)
+    rows = []
+    for day in d.days:
+        a, b = rec.get(day, {}).get("m3"), prod.get(day)
+        if a is None and b is None:
+            continue
+        diff = a - b if a is not None and b is not None and a > 0 else None
+        rows.append({"day": _fmt_day(day), "raw": _r(a), "treated": _r(b), "util": pct(b, WTP_DESIGN_M3_PER_DAY),
+                     "diff": _r(diff), "diff_pct": pct(diff, a),
+                     "status": ("Treated water reading missing" if b is None else "Raw water reading missing" if a is None else
+                                "Raw inlet meter reads zero: meter fault" if a <= 0 else
+                                "Within tolerance" if abs(diff) <= LOSS_TOLERANCE_PCT / 100 * a else
+                                "Process loss (backwash, sludge, meter error)" if diff > 0 else "Treated exceeds raw: meter mismatch")})
+    made = [r["treated"] for r in rows if r["treated"] is not None]
+    utils = [r["util"] for r in rows if r["util"] is not None]
+    peak = max((r for r in rows if r["treated"] is not None), key=lambda r: r["treated"], default=None)
+    return {"kpis": [kpi("Treated water produced", total(made), "m³", f"{len(made)} days with a reading", "good" if made else "warn"),
+                     kpi("Average per day", _r(sum(made) / len(made), 0) if made else None, "m³"),
+                     kpi("Average plant loading", _r(sum(utils) / len(utils)) if utils else None, "%", "of 37 MLD design capacity"),
+                     kpi("Peak day", peak["treated"] if peak else None, "m³", peak["day"] if peak else None)],
+            "chart": chart("bar", "day", [("raw", "Raw water received (m³)"), ("treated", "Treated water produced (m³)")],
+                           rows, "m³", "Raw water received vs treated water produced"),
+            "tables": [table("Daily production", [col("day", "Day"), col("raw", "Raw water received", "m³", True),
+                                                  col("treated", "Treated water produced", "m³", True),
+                                                  col("util", "Of design capacity", "%", True), col("diff", "Difference", "m³", True),
+                                                  col("diff_pct", "Difference", "%", True), col("status", "Status")], rows,
+                             None if rows else "No WTP inlet or outlet readings in this period.")],
+            "notes": ["Raw water = the two raw water inlet flowmeters at the WTP. Treated water = the highest reading of the "
+                      "clear water outlet meter's daily counter.",
+                      f"Difference = raw − treated. Within {LOSS_TOLERANCE_PCT:.0f} % is treated as meter tolerance. Backwash and sludge "
+                      "water are not metered, so a loss cannot be split between process use and meter error.",
+                      "Design capacity is 37 MLD (37,000 m³/day)."]}
+
+
+@report(26, 4, "Raw vs Treated Water Quality Report", "Treatment efficiency: turbidity removal and pH before and after treatment")
+def r_wtp_quality(d: Data, p: dict) -> dict:
+    rt, ct = quality_daily(d, RAW_ANALYSER, "TURBIDITY"), quality_daily(d, CLEAR_ANALYSER, "TURBIDITY")
+    rp, cp = quality_daily(d, RAW_ANALYSER, "PH"), quality_daily(d, CLEAR_ANALYSER, "PH")
+    rows = []
+    for day in d.days:
+        if not any(day in x for x in (rt, ct, rp, cp)):
+            continue
+        raw, clr = rt.get(day), ct.get(day)
+        raw_m, clr_m = (float(raw["mean"]) if raw else None), (float(clr["mean"]) if clr else None)
+        meaningful = raw_m is not None and raw_m > BIS_TURBIDITY_ACCEPTABLE and clr_m is not None
+        rows.append({"day": _fmt_day(day), "raw_ntu": _r(raw_m, 2), "treated_ntu": _r(clr_m, 2),
+                     "treated_max": _r(float(clr["hi"]), 2) if clr else None,
+                     "removal": _r(max(0.0, (1 - clr_m / raw_m) * 100)) if meaningful else None,
+                     "turb_ok": None if not clr else ("Yes" if not clr["outside"] else f"No ({clr['outside']} readings)"),
+                     "raw_ph": _r(float(rp[day]["mean"]), 2) if day in rp else None,
+                     "treated_ph": _r(float(cp[day]["mean"]), 2) if day in cp else None,
+                     "ph_ok": None if day not in cp else ("Yes" if not cp[day]["outside"] else f"No ({cp[day]['outside']} readings)"),
+                     "note": ("Raw water already clear: removal not meaningful" if raw_m is not None and not meaningful and clr_m is not None
+                              else None)})
+    rem = [r["removal"] for r in rows if r["removal"] is not None]
+    t_days = [r for r in rows if r["turb_ok"]]
+    p_days = [r for r in rows if r["ph_ok"]]
+    return {"kpis": [kpi("Average turbidity removal", _r(sum(rem) / len(rem)) if rem else None, "%",
+                         f"{len(rem)} days with turbid raw water", "good" if rem else "warn"),
+                     kpi("Treated turbidity within limit", f"{sum(r['turb_ok'] == 'Yes' for r in t_days)} / {len(t_days)}", "days",
+                         "all readings ≤ 1 NTU", "good" if t_days and all(r["turb_ok"] == "Yes" for r in t_days) else "warn"),
+                     kpi("Treated pH within limit", f"{sum(r['ph_ok'] == 'Yes' for r in p_days)} / {len(p_days)}", "days",
+                         "6.5 to 8.5", "good" if p_days and all(r["ph_ok"] == "Yes" for r in p_days) else "warn")],
+            "chart": chart("line", "day", [("raw_ntu", "Raw turbidity (NTU)"), ("treated_ntu", "Treated turbidity (NTU)")], rows, "NTU",
+                           "Raw vs treated turbidity (daily average)"),
+            "tables": [table("Daily quality before and after treatment",
+                             [col("day", "Day"), col("raw_ntu", "Raw turbidity", "NTU", True), col("treated_ntu", "Treated turbidity", "NTU", True),
+                              col("treated_max", "Treated max", "NTU", True), col("removal", "Removal", "%", True),
+                              col("turb_ok", "Treated ≤ 1 NTU"), col("raw_ph", "Raw pH", None, True),
+                              col("treated_ph", "Treated pH", None, True), col("ph_ok", "pH 6.5-8.5"), col("note", "Note")], rows,
+                             None if rows else "No raw or clear water analyser readings in this period.")],
+            "notes": ["Raw water comes from the raw water analyser and treated water from the clear water analyser. Daily values are "
+                      "averages of the good readings; limits are from IS 10500:2012 (turbidity 1 NTU acceptable, pH 6.5 to 8.5).",
+                      "Removal = 1 − treated ÷ raw, shown only when the raw water average is above 1 NTU. The two analysers sample "
+                      "at different points, so treat removal as an indicator, not a lab result."]}
+
+
+@report(27, 4, "Clear Water Chlorine Residual Report", "Residual chlorine leaving the treatment plant")
+def r_wtp_chlorine(d: Data, p: dict) -> dict:
+    cl = quality_daily(d, CLEAR_ANALYSER, "CHLORINE")
+    rows = []
+    for day in d.days:
+        r = cl.get(day)
+        if not r:
+            continue
+        bad, low = int(r.get("implausible") or 0), int(r.get("outside") or 0)
+        ok = int(r["n"]) - bad
+        rows.append({"day": _fmt_day(day), "n": int(r["n"]), "min": _r(r.get("plo"), 2), "avg": _r(r.get("pavg"), 2),
+                     "max": _r(r.get("phi"), 2), "low": low, "implausible": bad,
+                     "verdict": ("Instrument fault: no plausible reading" if ok <= 0 else "Meets 0.2 mg/L minimum" if not low else
+                                 f"{low} of {ok} readings below 0.2 mg/L")})
+    good, bad_n = _chlorine_compliance({d_: v for d_, v in cl.items() if d.start <= d_ <= d.end})
+    ok_days = sum(r["verdict"] == "Meets 0.2 mg/L minimum" for r in rows)
+    return {"kpis": [kpi("Readings meeting 0.2 mg/L", good, "%", "of plausible readings", "good" if good and good >= 95 else "warn"),
+                     kpi("Days fully compliant", f"{ok_days} / {len(rows)}", "days", None, "good" if rows and ok_days == len(rows) else "warn"),
+                     kpi("Implausible readings", bad_n, None, f"above {CHLORINE_PLAUSIBLE_MAX:g} mg/L, left out", "bad" if bad_n else "good")],
+            "chart": chart("line", "day", [("min", "Min (mg/L)"), ("avg", "Average (mg/L)"), ("max", "Max (mg/L)")], rows, "mg/L",
+                           "Clear water residual chlorine"),
+            "tables": [table("Daily residual chlorine", [col("day", "Day"), col("n", "Readings", None, True), col("min", "Min", "mg/L", True),
+                                                         col("avg", "Average", "mg/L", True), col("max", "Max", "mg/L", True),
+                                                         col("low", "Below 0.2", None, True), col("implausible", "Implausible", None, True),
+                                                         col("verdict", "Verdict")], rows,
+                             None if rows else "No clear water chlorine readings in this period.")],
+            "notes": ["Source: the chlorine sensor on the clear water analyser. Minimum free residual chlorine is 0.2 mg/L (IS 10500).",
+                      f"Readings above {CHLORINE_PLAUSIBLE_MAX:g} mg/L are treated as instrument faults and are counted, not averaged."]}
+
+
+def _cwph(d: Data) -> dict[int, dict[date, dict]]:
+    """Per CWPH pump and IST day: running hours (counter), starts and trips (from the status points)."""
+    hrs = counter_daily(d, WTP_SITE, [f"P{n}_TODAY_RUN_HOURS" for n in WTP_PUMPS])
+    st = {n: d.tag(WTP_SITE, f"P{n}_STATUS") for n in WTP_PUMPS}
+    tr = {n: d.tag(WTP_SITE, f"P{n}_TRIP") for n in WTP_PUMPS}
+    pts = d.points([t["num"] for t in (*st.values(), *tr.values()) if t])
+    out: dict[int, dict[date, dict]] = {}
+    for n in WTP_PUMPS:
+        runs = _status_runs(pts.get(st[n]["num"], []), d.t1) if st[n] else {}
+        trips = _status_runs(pts.get(tr[n]["num"], []), d.t1) if tr[n] else {}
+        h = hrs.get(f"P{n}_TODAY_RUN_HOURS", {})
+        out[n] = {day: {"hours": h.get(day), "starts": runs[day]["starts"] if day in runs else (0 if st[n] else None),
+                        "trips": trips[day]["starts"] if day in trips else (0 if tr[n] else None)}
+                  for day in d.days if day in h or day in runs or day in trips}
+    return out
+
+
+@report(28, 4, "Clear Water Pump House (CWPH) Performance Report", "Running hours, starts and trips of the clear water pumps")
+def r_wtp_pumps(d: Data, p: dict) -> dict:
+    per = _cwph(d)
+    rows = [{"day": _fmt_day(day), "pump": f"Pump {n}", "hours": _r(v["hours"], 2), "starts": v["starts"], "trips": v["trips"]}
+            for n, days in per.items() for day, v in sorted(days.items())]
+    rows.sort(key=lambda r: (r["day"], r["pump"]))
+    summary = []
+    for n, days in per.items():
+        hs = [v["hours"] for v in days.values() if v["hours"] is not None]
+        summary.append({"pump": f"Pump {n}", "days": sum(1 for v in days.values() if (v["hours"] or 0) > 0), "hours": _r(sum(hs), 1) if hs else None,
+                        "starts": sum(v["starts"] or 0 for v in days.values()) if days else None,
+                        "trips": sum(v["trips"] or 0 for v in days.values()) if days else None})
+    by_day: dict[str, dict] = {}
+    for r in rows:
+        by_day.setdefault(r["day"], {"day": r["day"]})[r["pump"]] = r["hours"]
+    trips = sum(s["trips"] or 0 for s in summary)
+    active = [s for s in summary if (s["hours"] or 0) > 0]
+    return {"kpis": [kpi("Pumps that ran", f"{len(active)} / {len(WTP_PUMPS)}", None, None, "good" if active else "warn"),
+                     kpi("Total running hours", total(s["hours"] for s in summary), "h"),
+                     kpi("Total starts", sum(s["starts"] or 0 for s in summary)),
+                     kpi("Pump trips", trips, None, None, "bad" if trips else "good")],
+            "chart": chart("stacked", "day", [(f"Pump {n}", f"Pump {n} (h)") for n in WTP_PUMPS], list(by_day.values()), "h",
+                           "Running hours per pump") if by_day else None,
+            "tables": [table("Pump summary", [col("pump", "Pump"), col("days", "Days running", None, True), col("hours", "Running hours", "h", True),
+                                              col("starts", "Starts", None, True), col("trips", "Trips", None, True)], summary),
+                       table("Daily pump record", [col("day", "Day"), col("pump", "Pump"), col("hours", "Running hours", "h", True),
+                                                   col("starts", "Starts", None, True), col("trips", "Trips", None, True)], rows,
+                             None if rows else "No clear water pump readings in this period.")],
+            "notes": ["Running hours = the pump's own daily run-hours counter. Starts and trips are counted from changes in the pump "
+                      "status and trip signals, so they depend on the signals being recorded.",
+                      "A pump with no counter or status readings shows no row rather than zero."]}
+
+
+@report(29, 4, "WTP Energy Consumption & Specific Energy Report", "Electricity used by the plant and per cubic metre treated")
+def r_wtp_energy(d: Data, p: dict) -> dict:
+    got = counter_daily(d, WTP_SITE, [f"EM{k}_DAILY_KWH" for k in WTP_ENERGY_METERS])
+    prod = wtp_production(d)
+    rows = []
+    for day in d.days:
+        parts = {k: got.get(f"EM{k}_DAILY_KWH", {}).get(day) for k in WTP_ENERGY_METERS}
+        if all(v is None for v in parts.values()):
+            continue
+        kwh = sum(v for v in parts.values() if v is not None)
+        m3 = prod.get(day)
+        rows.append({"day": _fmt_day(day), **{f"em{k}": _r(v, 1) for k, v in parts.items()}, "kwh": _r(kwh, 1), "m3": _r(m3),
+                     "kwh_m3": round(kwh / m3, 3) if m3 and m3 > 0 else None,
+                     "meters": sum(v is not None for v in parts.values())})
+    used = sum(r["kwh"] for r in rows)
+    both = [r for r in rows if r["kwh_m3"] is not None]
+    spec = sum(r["kwh"] for r in both) / sum(r["m3"] for r in both) if both else None
+    return {"kpis": [kpi("Energy used", _r(used, 0) if rows else None, "kWh", f"{len(rows)} days with readings", "good" if rows else "warn"),
+                     kpi("Average per day", _r(used / len(rows), 0) if rows else None, "kWh"),
+                     kpi("Specific energy", round(spec, 3) if spec is not None else None, "kWh/m³", "days with both energy and production")],
+            "chart": chart("bar", "day", [("kwh", "Energy (kWh)")], rows, "kWh", "Daily energy consumption"),
+            "tables": [table("Daily energy by meter", [col("day", "Day"), *[col(f"em{k}", f"Meter {k}", "kWh", True) for k in WTP_ENERGY_METERS],
+                                                       col("kwh", "Total", "kWh", True), col("m3", "Treated water", "m³", True),
+                                                       col("kwh_m3", "Specific energy", "kWh/m³", True), col("meters", "Meters reporting", None, True)],
+                             rows, None if rows else "No WTP energy meter readings in this period.")],
+            "notes": ["Daily energy = the highest reading of each meter's daily kWh counter for the IST day; total = sum of the meters "
+                      "that reported. A day with fewer meters reporting understates the total.",
+                      "Which energy meter feeds which load is not recorded in WaterGrid, so meters are not matched to pumps.",
+                      "Specific energy = kWh ÷ treated water produced that day."]}
+
+
+@report(30, 4, "Clear Water Sump Level & Pressure Report", "Clear water sump level and pump header pressure")
+def r_wtp_sump(d: Data, p: dict) -> dict:
+    lv, ps = _levels(d, "CWPH_SUMP_LEVEL"), _levels(d, "CWPH_PRESSURE")
+    rows = []
+    for day in d.days:
+        if day not in lv and day not in ps:
+            continue
+        a, b = lv.get(day), ps.get(day)
+        rows.append({"day": _fmt_day(day), "lo": _r(float(a["lo"]), 2) if a else None, "avg": _r(float(a["mean"]), 2) if a else None,
+                     "hi": _r(float(a["hi"]), 2) if a else None, "n": int(a["n"]) if a else None,
+                     "p_lo": _r(float(b["lo"]), 2) if b else None, "p_avg": _r(float(b["mean"]), 2) if b else None,
+                     "p_hi": _r(float(b["hi"]), 2) if b else None})
+    avg = [r["avg"] for r in rows if r["avg"] is not None]
+    return {"kpis": [kpi("Average sump level", _r(sum(avg) / len(avg), 2) if avg else None, "m", None, "neutral" if avg else "warn"),
+                     kpi("Lowest level", min((r["lo"] for r in rows if r["lo"] is not None), default=None), "m"),
+                     kpi("Highest header pressure", max((r["p_hi"] for r in rows if r["p_hi"] is not None), default=None), "bar")],
+            "chart": chart("line", "day", [("lo", "Min level (m)"), ("avg", "Average level (m)"), ("hi", "Max level (m)")], rows, "m",
+                           "Clear water sump level"),
+            "tables": [table("Daily level and pressure", [col("day", "Day"), col("lo", "Level min", "m", True), col("avg", "Level avg", "m", True),
+                                                          col("hi", "Level max", "m", True), col("n", "Readings", None, True),
+                                                          col("p_lo", "Pressure min", "bar", True), col("p_avg", "Pressure avg", "bar", True),
+                                                          col("p_hi", "Pressure max", "bar", True)], rows,
+                             None if rows else "No clear water sump or pressure readings in this period.")],
+            "notes": ["Level and pressure come from the CWPH sensors on the WTP controller; out-of-range readings are left out.",
+                      "Sump capacity and low-level alarm settings are not recorded, so no low or overflow verdict is given."]}
+
+
+@report(31, 4, "Filter & Backwash Report", "Backwash tank level; filter runs and backwash events once recorded", status="partial",
+        needs="Filter in-service status, backwash start/stop events and filter head loss")
+def r_wtp_backwash(d: Data, p: dict) -> dict:
+    lv = _levels(d, "BACKWASH_LEVEL")
+    rows = [{"day": _fmt_day(day), "lo": _r(float(lv[day]["lo"]), 2), "avg": _r(float(lv[day]["mean"]), 2),
+             "hi": _r(float(lv[day]["hi"]), 2), "swing": _r(float(lv[day]["hi"]) - float(lv[day]["lo"]), 2), "n": int(lv[day]["n"])}
+            for day in d.days if day in lv]
+    gaps = [{"item": i, "value": NOT_RECORDED} for i in ("Filters in service", "Filter run time", "Backwash events", "Backwash duration",
+                                                         "Filter head loss", "Filter outlet turbidity")]
+    return {"kpis": [kpi("Days with tank readings", len(rows), None, None, "good" if rows else "warn"),
+                     kpi("Largest daily level swing", max((r["swing"] for r in rows), default=None), "m", "highest − lowest in a day"),
+                     kpi("Backwash events", NOT_RECORDED, None, "no event signal yet", "warn")],
+            "chart": chart("line", "day", [("lo", "Min (m)"), ("avg", "Average (m)"), ("hi", "Max (m)")], rows, "m", "Backwash tank level"),
+            "tables": [table("Backwash tank level", [col("day", "Day"), col("lo", "Min", "m", True), col("avg", "Average", "m", True),
+                                                     col("hi", "Max", "m", True), col("swing", "Swing", "m", True), col("n", "Readings", None, True)],
+                             rows, None if rows else "No backwash tank readings in this period."),
+                       table("Filter records", [col("item", "Item"), col("value", "Value")], gaps)],
+            "notes": ["Only the backwash tank level is measured today. A large daily swing can point to backwashing, but it is not "
+                      "counted as a backwash event because the plant sends no event signal."]}
+
+
+@report(32, 4, "Chemical Dosing & Consumption Report", "Chemical dosing, consumption and stock against treated water", status="needs_data",
+        needs="Alum/PAC, lime and chlorine dosing rates, consumption and stock records")
+def r_wtp_chemicals(d: Data, p: dict) -> dict:
+    prod = wtp_production(d)
+    ct, cc = quality_daily(d, CLEAR_ANALYSER, "TURBIDITY"), quality_daily(d, CLEAR_ANALYSER, "CHLORINE")
+    chems = [{"chemical": c, "dose": NOT_RECORDED, "used": NOT_RECORDED, "stock": NOT_RECORDED, "per_m3": NOT_RECORDED}
+             for c in ("Alum / PAC (coagulant)", "Lime / soda ash (pH correction)", "Chlorine (disinfection)")]
+    rows = [{"day": _fmt_day(day), "m3": _r(prod.get(day)), "ntu": _r(float(ct[day]["mean"]), 2) if day in ct else None,
+             "cl": _r(cc[day].get("pavg"), 2) if day in cc else None}
+            for day in d.days if day in prod or day in ct or day in cc]
+    return {"kpis": [kpi("Chemicals tracked", f"0 / {len(chems)}", None, "no dosing or stock records", "warn"),
+                     kpi("Treated water produced", total(prod.get(x) for x in d.days), "m³")],
+            "chart": None,
+            "tables": [table("Chemical records", [col("chemical", "Chemical"), col("dose", "Dose rate"), col("used", "Consumed"),
+                                                  col("stock", "Stock"), col("per_m3", "Per m³ treated")], chems),
+                       table("Measured treatment outcome", [col("day", "Day"), col("m3", "Treated water", "m³", True),
+                                                            col("ntu", "Treated turbidity", "NTU", True), col("cl", "Residual chlorine", "mg/L", True)],
+                             rows, None if rows else "No treated water or clear water analyser readings in this period.")],
+            "notes": ["No dosing pump, chemical tank or stock readings exist in WaterGrid, so dose and consumption are not estimated.",
+                      "The outcome table shows what treatment achieved, which is useful once dosing records are added alongside it."]}
+
+
+# ================================================================================================ shared helpers, categories 5-8
+
+def _episodes(points: list[tuple[datetime, float]], bad: Callable, dev: Callable, t1: datetime) -> list[dict]:
+    """Periods where readings fail a test (bad(value) is true). A reading holds until the next one, at most 15 min.
+    dev(value) says how far a value is past the limit; the worst reading of each period is reported."""
+    out, cur, prev = [], None, None
+    hold = timedelta(seconds=MAX_HOLD_S)
+
+    def close(at):
+        nonlocal cur
+        if cur:
+            out.append({"start": cur["start"], "end": at, "hours": (at - cur["start"]).total_seconds() / 3600, "worst": cur["worst"]})
+            cur = None
+
+    for t, v in points:
+        if cur and prev is not None and t - prev > hold:
+            close(prev + hold)                 # a gap in readings ends the period: it is not assumed to continue
+        if bad(v):
+            if cur is None:
+                cur = {"start": t, "worst": v}
+            elif dev(v) > dev(cur["worst"]):
+                cur["worst"] = v
+        elif cur:
+            close(t)
+        prev = t
+    if cur and prev is not None:
+        close(min(t1, prev + hold))
+    return out
+
+
+def _hourly_avg(d: Data, nums: list[int], positive: bool = False) -> dict[int, dict[datetime, float]]:
+    """Average of the good readings per IST hour (start of hour), for level-type tags."""
+    if not nums:
+        return {}
+    rows = d.conn.execute(
+        f"""select tag_num, date_bin(interval '1 hour', ts, %s) h, avg(value) v, bit_or(quality) q from wg.observation
+            where tag_num = any(%s) and ts >= %s and ts < %s and quality & %s = 0{' and value > 0' if positive else ''}
+            group by 1, 2""", (d.t0, nums, d.t0, d.t1, d.bad)).fetchall()
+    out: dict[int, dict] = defaultdict(dict)
+    for r in rows:
+        d._seen(r["q"])
+        out[r["tag_num"]][r["h"]] = r["v"]
+    return out
+
+
+def _daily_pos(d: Data, nums: list[int], above: float = 0.0) -> dict[tuple[int, date], dict]:
+    """Daily average and maximum of the good readings above a floor (pressure and flow while pumping)."""
+    if not nums:
+        return {}
+    rows = d.conn.execute(
+        """select tag_num, (ts at time zone 'Asia/Kolkata')::date d, avg(value) av, max(value) mx, count(*) n, bit_or(quality) q
+           from wg.observation where tag_num = any(%s) and ts >= %s and ts < %s and quality & %s = 0 and value > %s
+           group by 1, 2""", (nums, d.t0, d.t1, d.bad, above)).fetchall()
+    for r in rows:
+        d._seen(r["q"])
+    return {(r["tag_num"], r["d"]): r for r in rows}
+
+
+def _site_type_tags(d: Data, types: tuple[str, ...]) -> list[dict]:
+    return [t for t in d.tags() if t["site_type"] in types]
+
+
+def _alerts(d: Data, rule_like: str | None = None, rules: tuple[str, ...] | None = None, quantities: tuple[str, ...] | None = None) -> list[dict]:
+    """Alerts that were active at any time in the period."""
+    return d.conn.execute(
+        """select a.rule_code, r.name rule, a.severity, a.status, a.started_at, a.cleared_at, a.message, a.worst_value, s.name site,
+                  i.ref incident
+           from wg.alert a join wg.alert_rule r on r.code = a.rule_code left join wg.site s on s.id = a.site_id
+           left join wg.incident i on i.id = a.incident_id
+           where a.started_at < %s and coalesce(a.cleared_at, 'infinity'::timestamptz) >= %s
+             and (%s::text[] is null or a.rule_code = any(%s)) and (%s::text[] is null or r.quantity = any(%s))
+           order by a.started_at""", (d.t1, d.t0, list(rules) if rules else None, list(rules) if rules else None,
+                                      list(quantities) if quantities else None, list(quantities) if quantities else None)).fetchall()
+
+
+def _alert_rows(rows: list[dict]) -> list[dict]:
+    return [{"rule": a["rule"], "site": a["site"] or "-", "severity": a["severity"], "status": a["status"],
+             "start": _ist(a["started_at"]), "end": _ist(a["cleared_at"]) if a["cleared_at"] else "Still active",
+             "worst": _r(a["worst_value"], 2), "incident": a["incident"] or "-"} for a in rows]
+
+
+ALERT_COLS = [col("rule", "Alert"), col("site", "Site"), col("severity", "Severity"), col("status", "Status"),
+              col("start", "From (IST)"), col("end", "To (IST)"), col("worst", "Worst value", None, True), col("incident", "Incident")]
+
+
+def _gap_table(title: str, items: list[tuple], labels: tuple[str, str] = ("Item", "Value")) -> dict:
+    return table(title, [col("item", labels[0]), col("value", labels[1])], [{"item": i, "value": NOT_RECORDED} for i in items])
+
+
+# ================================================================================================ 5. Water Quality & Safety
+
+QUALITY_PARAMS = (("PH", "pH", "pH", "6.5 to 8.5"), ("TURBIDITY", "Turbidity", "NTU", "≤ 1 NTU (5 NTU permissible)"),
+                  ("CHLORINE", "Residual chlorine", "mg/L", "≥ 0.2 mg/L"))
+
+
+def _param_totals(rows: dict[date, dict], code: str, d: Data) -> dict:
+    """Readings, readings outside the IS 10500 limit, min, average and max of one parameter over the period."""
+    days = [r for day, r in rows.items() if d.start <= day <= d.end]
+    chl = code == "CHLORINE"
+    n = sum(int(r["n"]) - (int(r.get("implausible") or 0) if chl else 0) for r in days)
+    out = sum(int(r.get("outside") or 0) for r in days)
+    lo, hi, mean = ("plo", "phi", "pavg") if chl else ("lo", "hi", "mean")
+    vals = [r for r in days if r[mean] is not None]
+    w = sum(int(r["n"]) - (int(r.get("implausible") or 0) if chl else 0) for r in vals)
+    avg = sum(float(r[mean]) * (int(r["n"]) - (int(r.get("implausible") or 0) if chl else 0)) for r in vals) / w if w else None
+    return {"n": n, "out": out, "pct": pct(n - out, n), "lo": min((float(r[lo]) for r in vals), default=None),
+            "hi": max((float(r[hi]) for r in vals), default=None), "avg": avg, "days": len(days),
+            "bad": sum(int(r.get("implausible") or 0) for r in days) if chl else 0}
+
+
+def _q_summary(d: Data, p: dict) -> dict:
+    rows, daily, ok_days = [], {}, defaultdict(dict)
+    for code, name, unit, limit in QUALITY_PARAMS:
+        q = quality_daily(d, CLEAR_ANALYSER, code)
+        t = _param_totals(q, code, d)
+        for day, r in q.items():
+            if d.start <= day <= d.end:
+                ok_days[day][code] = (int(r.get("outside") or 0) == 0) if (int(r["n"]) - int(r.get("implausible") or 0)) > 0 else None
+        rows.append({"param": name, "limit": limit, "n": t["n"], "out": t["out"], "pct": t["pct"], "lo": _r(t["lo"], 2), "avg": _r(t["avg"], 2),
+                     "hi": _r(t["hi"], 2), "days": t["days"],
+                     "verdict": "No readings" if not t["n"] else "Compliant" if not t["out"] else "Readings outside the limit"})
+    day_rows = [{"day": _fmt_day(day), **{c: ("Yes" if v.get(c) else "No" if v.get(c) is False else "No reading") for c, *_ in QUALITY_PARAMS}}
+                for day, v in sorted(ok_days.items())]
+    full = [r for r in day_rows if all(r[c] != "No reading" for c, *_ in QUALITY_PARAMS)]
+    clean = [r for r in full if all(r[c] == "Yes" for c, *_ in QUALITY_PARAMS)]
+    measured = [r for r in rows if r["n"]]
+    return {"kpis": [kpi("Parameters compliant", f"{sum(r['verdict'] == 'Compliant' for r in measured)} / {len(measured)}", None,
+                         "of those with readings", "good" if measured and all(r["verdict"] == "Compliant" for r in measured) else "warn"),
+                     kpi("Readings within limit", pct(sum(r["n"] - r["out"] for r in rows), sum(r["n"] for r in rows)), "%"),
+                     kpi("Fully compliant days", f"{len(clean)} / {len(full)}", None, "days with all three parameters measured")],
+            "chart": chart("bar", "param", [("pct", "Readings within limit (%)")], [r for r in rows if r["pct"] is not None], "%",
+                           "Share of readings within the limit"),
+            "tables": [table("Compliance by parameter", [col("param", "Parameter"), col("limit", "IS 10500 limit"), col("n", "Readings", None, True),
+                                                         col("out", "Outside limit", None, True), col("pct", "Within limit", "%", True),
+                                                         col("lo", "Min", None, True), col("avg", "Average", None, True), col("hi", "Max", None, True),
+                                                         col("days", "Days with data", None, True), col("verdict", "Verdict")], rows),
+                       table("Day by day", [col("day", "Day")] + [col(c, n) for c, n, *_ in QUALITY_PARAMS], day_rows,
+                             None if day_rows else "No clear water analyser readings in this period.")],
+            "notes": ["Source: the clear water analyser at the WTP, the only online quality sensors in the network.",
+                      "Limits: IS 10500:2012 acceptable limits. Chlorine readings above 5 mg/L are instrument faults and are left out of the "
+                      "counts."]}
+
+
+@report(36, 5, "Turbidity Monitoring Report", "Track turbidity changes and exceptions")
+def r_q_turbidity(d: Data, p: dict) -> dict:
+    raw, clr = quality_daily(d, RAW_ANALYSER, "TURBIDITY"), quality_daily(d, CLEAR_ANALYSER, "TURBIDITY")
+    rows = [{"day": _fmt_day(day), "raw": _r(raw[day]["mean"], 2) if day in raw else None, "avg": _r(clr[day]["mean"], 2) if day in clr else None,
+             "max": _r(clr[day]["hi"], 2) if day in clr else None, "n": int(clr[day]["n"]) if day in clr else None,
+             "out": int(clr[day]["outside"]) if day in clr else None,
+             "pct": pct(int(clr[day]["n"]) - int(clr[day]["outside"]), int(clr[day]["n"])) if day in clr else None}
+            for day in d.days if day in raw or day in clr]
+    t = next((x for x in d.tags() if x["device"] == CLEAR_ANALYSER and x["code"] == "TURBIDITY"), None)
+    pts = d.points([t["num"]]).get(t["num"], []) if t else []
+    eps = [{"start": _ist(e["start"]), "end": _ist(e["end"]), "hours": _r(e["hours"], 2), "peak": _r(e["worst"], 2),
+            "level": "Above 5 NTU permissible limit" if e["worst"] > 5 else "Above 1 NTU acceptable limit"}
+           for e in _episodes(pts, lambda v: v > BIS_TURBIDITY_ACCEPTABLE, lambda v: v, d.t1)]
+    tot = _param_totals(clr, "TURBIDITY", d)
+    return {"kpis": [kpi("Treated readings within 1 NTU", tot["pct"], "%", f"{tot['n']} readings", "good" if tot["pct"] == 100 else "warn" if tot["n"] else "warn"),
+                     kpi("Exceedance periods", len(eps), None, "treated water above 1 NTU", "bad" if eps else "good"),
+                     kpi("Peak treated turbidity", _r(tot["hi"], 2), "NTU")],
+            "chart": chart("line", "day", [("raw", "Raw (NTU)"), ("avg", "Treated average (NTU)"), ("max", "Treated max (NTU)")], rows, "NTU",
+                           "Raw and treated turbidity"),
+            "tables": [table("Daily turbidity", [col("day", "Day"), col("raw", "Raw average", "NTU", True), col("avg", "Treated average", "NTU", True),
+                                                 col("max", "Treated max", "NTU", True), col("n", "Readings", None, True),
+                                                 col("out", "Above 1 NTU", None, True), col("pct", "Within limit", "%", True)], rows,
+                             None if rows else "No turbidity readings in this period."),
+                       table("Exceedance periods (treated water)", [col("start", "From (IST)"), col("end", "To (IST)"), col("hours", "Duration", "h", True),
+                                                                    col("peak", "Peak", "NTU", True), col("level", "Level")], eps,
+                             None if eps else "Treated turbidity stayed within 1 NTU.")],
+            "notes": ["IS 10500:2012: 1 NTU acceptable, 5 NTU permissible where no alternative source exists.",
+                      "A period starts at the first reading above the limit and ends at the next reading within it. A gap in readings of more "
+                      "than 15 minutes ends the period, so it is not assumed to continue."]}
+
+
+@report(35, 5, "pH Monitoring Report", "Analyse pH measurements and trends")
+def r_q_ph(d: Data, p: dict) -> dict:
+    raw, clr = quality_daily(d, RAW_ANALYSER, "PH"), quality_daily(d, CLEAR_ANALYSER, "PH")
+    rows = [{"day": _fmt_day(day), "raw": _r(raw[day]["mean"], 2) if day in raw else None, "lo": _r(clr[day]["lo"], 2) if day in clr else None,
+             "avg": _r(clr[day]["mean"], 2) if day in clr else None, "hi": _r(clr[day]["hi"], 2) if day in clr else None,
+             "n": int(clr[day]["n"]) if day in clr else None, "out": int(clr[day]["outside"]) if day in clr else None,
+             "pct": pct(int(clr[day]["n"]) - int(clr[day]["outside"]), int(clr[day]["n"])) if day in clr else None}
+            for day in d.days if day in raw or day in clr]
+    tot = _param_totals(clr, "PH", d)
+    return {"kpis": [kpi("Treated readings in range", tot["pct"], "%", f"{tot['n']} readings", "good" if tot["pct"] == 100 else "warn"),
+                     kpi("Readings outside 6.5 to 8.5", tot["out"], None, None, "bad" if tot["out"] else "good"),
+                     kpi("Treated pH range", f"{_r(tot['lo'], 2)} to {_r(tot['hi'], 2)}" if tot["lo"] is not None else None)],
+            "chart": chart("line", "day", [("lo", "Treated min"), ("avg", "Treated average"), ("hi", "Treated max")], rows, "pH", "Treated water pH"),
+            "tables": [table("Daily pH", [col("day", "Day"), col("raw", "Raw average", "pH", True), col("lo", "Treated min", "pH", True),
+                                          col("avg", "Treated average", "pH", True), col("hi", "Treated max", "pH", True), col("n", "Readings", None, True),
+                                          col("out", "Outside range", None, True), col("pct", "In range", "%", True)], rows,
+                             None if rows else "No pH readings in this period.")],
+            "notes": ["Range: IS 10500:2012 acceptable pH 6.5 to 8.5. Source: raw and clear water analysers at the WTP."]}
+
+
+def _q_episodes(d: Data, p: dict) -> dict:
+    rules = (("PH", "pH", lambda v: v < BIS_PH[0] or v > BIS_PH[1], lambda v: max(BIS_PH[0] - v, v - BIS_PH[1]), "outside 6.5 to 8.5"),
+             ("TURBIDITY", "Turbidity (NTU)", lambda v: v > BIS_TURBIDITY_ACCEPTABLE, lambda v: v, "above 1 NTU"),
+             ("CHLORINE", "Residual chlorine (mg/L)", lambda v: v < BIS_CHLORINE_MIN, lambda v: BIS_CHLORINE_MIN - v, "below 0.2 mg/L"))
+    rows = []
+    for code, name, bad, dev, limit in rules:
+        t = next((x for x in d.tags() if x["device"] == CLEAR_ANALYSER and x["code"] == code), None)
+        pts = d.points([t["num"]]).get(t["num"], []) if t else []
+        for e in _episodes(pts, bad, dev, d.t1):
+            rows.append({"param": name, "limit": limit, "start": _ist(e["start"]), "end": _ist(e["end"]), "hours": _r(e["hours"], 2),
+                         "worst": _r(e["worst"], 2), "_s": e["start"]})
+    rows.sort(key=lambda r: r["_s"])
+    for r in rows:
+        del r["_s"]
+    per = Counter(r["param"] for r in rows)
+    return {"kpis": [kpi("Exceedance periods", len(rows), None, None, "bad" if rows else "good"),
+                     kpi("Hours outside limits", total(r["hours"] for r in rows), "h"),
+                     kpi("Parameters affected", len(per), "of 3")],
+            "chart": chart("bar", "param", [("n", "Periods")], [{"param": k, "n": v} for k, v in per.items()], None, "Exceedance periods by parameter") if per else None,
+            "tables": [table("Exceedance periods", [col("param", "Parameter"), col("limit", "Limit"), col("start", "From (IST)"), col("end", "To (IST)"),
+                                                    col("hours", "Duration", "h", True), col("worst", "Worst reading", None, True)], rows,
+                             None if rows else "No reading was outside the limits in this period.")],
+            "notes": ["Source: clear water analyser. Chlorine readings flagged out of range (above 5 mg/L) are instrument faults, not exceedances.",
+                      "A period ends at the next reading within the limit, or when readings stop for more than 15 minutes."]}
+
+
+def _q_raw(d: Data, p: dict) -> dict:
+    tu, ph = quality_daily(d, RAW_ANALYSER, "TURBIDITY"), quality_daily(d, RAW_ANALYSER, "PH")
+    rows = [{"day": _fmt_day(day), "t_lo": _r(tu[day]["lo"], 2) if day in tu else None, "t_avg": _r(tu[day]["mean"], 2) if day in tu else None,
+             "t_hi": _r(tu[day]["hi"], 2) if day in tu else None, "p_lo": _r(ph[day]["lo"], 2) if day in ph else None,
+             "p_avg": _r(ph[day]["mean"], 2) if day in ph else None, "p_hi": _r(ph[day]["hi"], 2) if day in ph else None}
+            for day in d.days if day in tu or day in ph]
+    avgs = [r["t_avg"] for r in rows if r["t_avg"] is not None]
+    peak = max((r for r in rows if r["t_hi"] is not None), key=lambda r: r["t_hi"], default=None)
+    return {"kpis": [kpi("Average raw turbidity", _r(sum(avgs) / len(avgs), 2) if avgs else None, "NTU", None, "neutral" if avgs else "warn"),
+                     kpi("Peak raw turbidity", peak["t_hi"] if peak else None, "NTU", peak["day"] if peak else None),
+                     kpi("Days with readings", len(rows), f"of {len(d.days)}")],
+            "chart": chart("line", "day", [("t_lo", "Min (NTU)"), ("t_avg", "Average (NTU)"), ("t_hi", "Max (NTU)")], rows, "NTU", "Raw water turbidity"),
+            "tables": [table("Daily raw water quality", [col("day", "Day"), col("t_lo", "Turbidity min", "NTU", True), col("t_avg", "Turbidity avg", "NTU", True),
+                                                         col("t_hi", "Turbidity max", "NTU", True), col("p_lo", "pH min", None, True),
+                                                         col("p_avg", "pH avg", None, True), col("p_hi", "pH max", None, True)], rows,
+                             None if rows else "No raw water analyser readings in this period."),
+                       _gap_table("Raw water parameters not measured", ("Conductivity / TDS", "Colour", "Alkalinity", "Hardness"))],
+            "notes": ["Source: the raw water analyser at the WTP. Raw water has no IS 10500 limit; the trend shows what the plant must treat."]}
+
+
+def _q_alerts(d: Data, p: dict) -> dict:
+    alerts = _alerts(d, quantities=("ph", "turbidity", "chlorine"))
+    inc = d.conn.execute(
+        """select i.ref, i.title, i.severity, i.status, i.created_at, s.name site from wg.incident i left join wg.site s on s.id = i.site_id
+           where i.category = 'water_quality' and i.created_at >= %s and i.created_at < %s order by i.created_at""", (d.t0, d.t1)).fetchall()
+    inc_rows = [{"ref": i["ref"], "title": i["title"], "site": i["site"] or "-", "severity": i["severity"], "status": i["status"], "at": _ist(i["created_at"])}
+                for i in inc]
+    by = Counter(a["rule"] for a in alerts)
+    return {"kpis": [kpi("Quality alerts", len(alerts), None, None, "bad" if alerts else "good"),
+                     kpi("Still active", sum(a["status"] != "cleared" for a in alerts), None, None, "warn" if any(a["status"] != "cleared" for a in alerts) else "good"),
+                     kpi("Quality incidents", len(inc_rows))],
+            "chart": chart("bar", "rule", [("n", "Alerts")], [{"rule": k, "n": v} for k, v in by.items()], None, "Alerts by rule") if by else None,
+            "tables": [table("Quality alerts", ALERT_COLS, _alert_rows(alerts), None if alerts else "No pH, turbidity or chlorine alert in this period."),
+                       table("Water quality incidents", [col("ref", "Incident"), col("title", "Title"), col("site", "Site"), col("severity", "Severity"),
+                                                         col("status", "Status"), col("at", "Opened (IST)")], inc_rows,
+                             None if inc_rows else "No water quality incident was opened in this period.")],
+            "notes": ["Alerts use the thresholds set in the alert rules (for example chlorine below 0.2 mg/L, turbidity above 5 NTU). They differ "
+                      "from the IS 10500 acceptable limits used in the compliance reports.", "Source: WaterGrid alerts and incidents."]}
+
+
+@report(42, 5, "Water Quality Sampling & Calibration Report", "Monitor sampling coverage, analyser accuracy and calibration", status="partial",
+        needs="Sampling schedule and records, and analyser calibration or accuracy checks")
+def r_q_sensors(d: Data, p: dict) -> dict:
+    tags = [t for t in d.tags() if t["quantity"] in ("ph", "turbidity", "chlorine")]
+    nums = [t["num"] for t in tags]
+    cnt = {r["tag_num"]: r for r in d.conn.execute(
+        """select tag_num, count(*) filter (where quality & %s = 0) good, count(*) filter (where quality & 1 <> 0) oor,
+                  count(*) filter (where quality & 8 <> 0) spike, max(ts) filter (where quality & %s = 0) last,
+                  count(distinct (ts at time zone 'Asia/Kolkata')::date) filter (where quality & %s = 0) days
+           from wg.observation where tag_num = any(%s) and ts >= %s and ts < %s group by 1""",
+        (d.bad, d.bad, d.bad, nums, d.t0, d.t1)).fetchall()} if nums else {}
+    issues = Counter(r["tag_id"] for r in d.conn.execute(
+        "select tag_id from wg.quality_issue where status <> 'resolved' and started_at < %s", (d.t1,)).fetchall())
+    tag_ids = {t["num"]: r["id"] for t in tags for r in [d.conn.execute("select id from wg.tag where num = %s", (t["num"],)).fetchone()]}
+    rows = []
+    for t in tags:
+        c = cnt.get(t["num"], {})
+        rows.append({"sensor": f"{t['device_name']}: {t['code']}", "days": int(c.get("days") or 0), "good": int(c.get("good") or 0),
+                     "oor": int(c.get("oor") or 0), "spike": int(c.get("spike") or 0), "last": _ist(c["last"]) if c.get("last") else "No reading",
+                     "issues": issues.get(tag_ids[t["num"]], 0),
+                     "status": "No readings" if not c.get("good") else "Reading, with fault flags" if (c.get("oor") or c.get("spike")) else "Reading"})
+    return {"kpis": [kpi("Sensors reporting", f"{sum(r['good'] > 0 for r in rows)} / {len(rows)}", None, None, "good" if rows and all(r["good"] for r in rows) else "warn"),
+                     kpi("Out-of-range readings", sum(r["oor"] for r in rows), None, "left out of reports", "warn" if any(r["oor"] for r in rows) else "good"),
+                     kpi("Open data quality issues", sum(r["issues"] for r in rows))],
+            "chart": chart("bar", "sensor", [("good", "Good readings")], rows, None, "Good readings per sensor"),
+            "tables": [table("Sensor health", [col("sensor", "Sensor"), col("days", "Days with data", None, True), col("good", "Good readings", None, True),
+                                               col("oor", "Out of range", None, True), col("spike", "Spikes", None, True), col("last", "Last good reading (IST)"),
+                                               col("issues", "Open quality issues", None, True), col("status", "Status")], rows),
+                       _gap_table("Calibration and maintenance", ("Sampling schedule and coverage", "Last calibration date", "Next calibration due", "Calibration certificate", "Analyser accuracy check against a reference"))],
+            "notes": ["Counts are for the chosen period. Readings are stored on change with a 15-minute heartbeat, so counts show "
+                      "activity, not a fixed sampling rate."]}
+
+
+@report(39, 5, "Laboratory Water Testing Report", "Record physicochemical and microbiological laboratory results", status="needs_data",
+        needs="Laboratory results (physicochemical and microbiological)")
+def r_q_lab(d: Data, p: dict) -> dict:
+    rows = []
+    for code, name, unit, limit in QUALITY_PARAMS:
+        t = _param_totals(quality_daily(d, CLEAR_ANALYSER, code), code, d)
+        rows.append({"param": name, "limit": limit, "lab": NOT_RECORDED, "field": NOT_RECORDED, "online": _r(t["avg"], 2), "n": t["n"]})
+    chems = [{"param": x, "lab": NOT_RECORDED, "field": NOT_RECORDED} for x in ("TDS", "Fluoride", "Nitrate", "Iron", "Total coliform", "E. coli")]
+    return {"kpis": [kpi("Test results recorded", 0, None, "no laboratory or field results in WaterGrid", "warn"),
+                     kpi("Online parameters", f"{sum(1 for r in rows if r['n'])} / 3", None, "for context")],
+            "chart": None,
+            "tables": [table("Parameters with an online sensor", [col("param", "Parameter"), col("limit", "IS 10500 limit"), col("lab", "Laboratory result"),
+                                                                  col("field", "Field test"), col("online", "Online average", None, True),
+                                                                  col("n", "Online readings", None, True)], rows),
+                       table("Parameters with no sensor", [col("param", "Parameter"), col("lab", "Laboratory result"), col("field", "Field test")], chems)],
+            "notes": ["WaterGrid holds no laboratory or field test results, so nothing is compared. Online averages are shown for context only."]}
+
+
+# ================================================================================================ 6. Pump Houses & IPS
+
+def _rule_threshold(d: Data, code: str, fallback: float) -> float:
+    r = d.conn.execute("select threshold from wg.alert_rule where code = %s", (code,)).fetchone()
+    return float(r["threshold"]) if r and r["threshold"] is not None else fallback
+
+
+def _stations(d: Data) -> list[dict]:
+    """Per pump house: daily volume pumped, energy, and each pump's running hours and starts (from the stored readings only)."""
+    out = []
+    for s in d.sites():
+        if s["site_type"] != "pump_house":
+            continue
+        code = s["code"]
+        codes = {t["code"] for t in d.tags() if t["site"] == code}
+        pumps = sorted({c.split("_")[0] for c in codes if re.fullmatch(r"P\d+_TODAY_RUN_HOURS", c)})
+        vol_codes = sorted(c for c in codes if re.fullmatch(r"FM\d+_TODAY_VOLUME", c))
+        if vol_codes:
+            got = counter_daily(d, code, vol_codes)
+            volume = {day: sum(got[c][day] for c in vol_codes if day in got[c]) for day in d.days if any(day in got[c] for c in vol_codes)}
+        else:
+            volume = {day: v["m3"] for day, v in supply_daily(d, [s]).get(code, {}).items() if v["m3"] is not None}
+        e_codes = ["STATION_DAILY_KWH"] if "STATION_DAILY_KWH" in codes else sorted(c for c in codes if re.fullmatch(r"EM\d+_DAILY_KWH", c))
+        got = counter_daily(d, code, e_codes) if e_codes else {}
+        energy = {day: sum(got[c][day] for c in e_codes if day in got[c]) for day in d.days if any(day in got[c] for c in e_codes)}
+        hrs = counter_daily(d, code, [f"{x}_TODAY_RUN_HOURS" for x in pumps]) if pumps else {}
+        st = {x: d.tag(code, f"{x}_STATUS") for x in pumps}
+        pts = d.points([t["num"] for t in st.values() if t]) if pumps else {}
+        hours, starts = {}, {}
+        for x in pumps:
+            runs = _status_runs(pts.get(st[x]["num"], []), d.t1) if st[x] else {}
+            hours[x] = {day: h for day in d.days if (h := hrs.get(f"{x}_TODAY_RUN_HOURS", {}).get(day)) is not None}
+            starts[x] = {day: runs[day]["starts"] for day in d.days if day in runs}
+        out.append({"site": code, "name": s["name"], "volume": volume, "energy": energy, "pumps": pumps, "hours": hours, "starts": starts,
+                    "full": bool(pumps), "kind": "Pumps, flow and energy" if pumps else "Flow meter only"})
+    return out
+
+
+def _pump_hours_by_day(st: dict) -> dict[date, float]:
+    days = {day for h in st["hours"].values() for day in h}
+    return {day: sum(h.get(day, 0) for h in st["hours"].values()) for day in days}
+
+
+def _ph_hours(d: Data, p: dict) -> dict:
+    summ, daily = [], []
+    for st in _stations(d):
+        for x in st["pumps"]:
+            h, s = st["hours"][x], st["starts"][x]
+            summ.append({"station": st["name"], "pump": x.replace("P", "Pump "), "days": sum(1 for v in h.values() if v > 0),
+                         "hours": _r(sum(h.values()), 1) if h else None, "starts": sum(s.values()) if s else None,
+                         "avg": _r(sum(v for v in h.values() if v > 0) / max(1, sum(1 for v in h.values() if v > 0)), 1) if h else None})
+            for day in d.days:
+                if day in h or day in s:
+                    daily.append({"day": _fmt_day(day), "station": st["name"], "pump": x.replace("P", "Pump "), "hours": _r(h.get(day), 2), "starts": s.get(day)})
+    return {"kpis": [kpi("Pumps recorded", len(summ)), kpi("Pumps that ran", sum(1 for r in summ if (r["hours"] or 0) > 0), None, None, "good"),
+                     kpi("Total running hours", total(r["hours"] for r in summ), "h"), kpi("Total starts", sum(r["starts"] or 0 for r in summ))],
+            "chart": chart("bar", "pump", [("hours", "Running hours")], [{**r, "pump": f"{r['station'][:14]} {r['pump']}"} for r in summ if r["hours"]], "h",
+                           "Running hours per pump"),
+            "tables": [table("Pump summary", [col("station", "Pump house"), col("pump", "Pump"), col("days", "Days running", None, True),
+                                              col("hours", "Running hours", "h", True), col("avg", "Average per running day", "h", True),
+                                              col("starts", "Starts", None, True)], summ, None if summ else "No pump signals are recorded."),
+                       table("Daily record", [col("day", "Day"), col("station", "Pump house"), col("pump", "Pump"), col("hours", "Running hours", "h", True),
+                                              col("starts", "Starts", None, True)], daily)],
+            "notes": ["Running hours come from each pump's daily run-hours counter. Starts are counted from changes in the pump status signal.",
+                      "Pump houses with no pump signals are not listed."]}
+
+
+@report(52, 6, "Pump Operating Status vs Actual Delivery Report", "Identify operating pumps that are not delivering expected water", status="partial",
+        needs="Pump status and run-hours signals at Aravinda and Bugga pump houses")
+def r_ph_idle(d: Data, p: dict) -> dict:
+    rows, checked = [], 0
+    for st in _stations(d):
+        if not st["full"]:
+            continue
+        checked += 1
+        hrs = _pump_hours_by_day(st)
+        for day in d.days:
+            h, v = hrs.get(day), st["volume"].get(day)
+            if h is None and v is None:
+                continue
+            finding = ("Pumps ran but the flow meter read zero" if h and h > 0 and v is not None and v <= 0 else
+                       "Pumps ran but there is no flow reading" if h and h > 0 and v is None else
+                       "Flow measured but the pumps show no running hours" if v and v > 0 and h is not None and h <= 0 else None)
+            if finding:
+                rows.append({"day": _fmt_day(day), "station": st["name"], "hours": _r(h, 1), "m3": _r(v), "finding": finding})
+    return {"kpis": [kpi("Stations checked", f"{checked}", None, "with pump and flow signals"),
+                     kpi("Days with a mismatch", len(rows), None, None, "bad" if rows else "good"),
+                     kpi("Stations affected", len({r["station"] for r in rows}))],
+            "chart": chart("bar", "station", [("n", "Days")], [{"station": k, "n": v} for k, v in Counter(r["station"] for r in rows).items()], None, "Mismatch days by station") if rows else None,
+            "tables": [table("Days where pumps and flow disagree", [col("day", "Day"), col("station", "Pump house"), col("hours", "Pump hours", "h", True),
+                                                                   col("m3", "Water pumped", "m³", True), col("finding", "Finding")], rows,
+                             None if rows else "Pump hours and flow agree on every day with readings."),
+                       _gap_table("Not available for every pump house", ("Aravinda: pump status and run hours", "Bugga: pump status and run hours"))],
+            "notes": ["A mismatch points to a faulty flow meter, a closed valve or a faulty run-hours counter; the report does not say which.",
+                      "Only pump houses with both pump and flow signals are checked."]}
+
+
+@report(46, 6, "Pump Trip & Shutdown Report", "Track pump trips and unexpected shutdowns", status="partial",
+        needs="Pump trip signals at the pump houses (recorded only at the WTP)")
+def r_ph_faults(d: Data, p: dict) -> dict:
+    alerts = _alerts(d, rules=("PUMP_TRIP", "POWER_NO_FLOW", "ENERGY_PER_M3_HIGH", "SUMP_LOW"))
+    trips = [{"pump": f"WTP pump {n}", "trips": sum((v["trips"] or 0) for v in days.values()), "days": sum(1 for v in days.values() if (v["trips"] or 0) > 0)}
+             for n, days in _cwph(d).items() if days]
+    by = Counter(a["rule"] for a in alerts)
+    return {"kpis": [kpi("Pump-related alerts", len(alerts), None, None, "bad" if alerts else "good"),
+                     kpi("Still active", sum(a["status"] != "cleared" for a in alerts)), kpi("WTP pump trips", sum(t["trips"] for t in trips), None, "only the WTP has trip signals")],
+            "chart": chart("bar", "rule", [("n", "Alerts")], [{"rule": k, "n": v} for k, v in by.items()], None, "Alerts by rule") if by else None,
+            "tables": [table("Alerts", ALERT_COLS, _alert_rows(alerts), None if alerts else "No pump alert in this period."),
+                       table("WTP pump trips", [col("pump", "Pump"), col("trips", "Trips", None, True), col("days", "Days with a trip", None, True)], trips,
+                             None if trips else "No WTP pump signals in this period."),
+                       _gap_table("Trip signals not recorded", ("Pump house trip signals", "Motor overload and phase failure"))],
+            "notes": ["Alerts come from the WaterGrid alert rules for pump trips, power with no flow, high energy per m³ and low sump level."]}
+
+
+@report(49, 6, "Pump Hydraulic Efficiency Report", "Evaluate pumping efficiency where measurements permit", status="needs_data",
+        needs="Motor current, voltage, discharge head, pump curves and rated duty")
+def r_ph_efficiency(d: Data, p: dict) -> dict:
+    sts = _stations(d)
+    rows = []
+    for st in sts:
+        both = [day for day in d.days if st["energy"].get(day) is not None and (st["volume"].get(day) or 0) > 0]
+        rows.append({"station": st["name"], "kwh_m3": round(sum(st["energy"][x] for x in both) / sum(st["volume"][x] for x in both), 3) if both else None,
+                     "eff": NOT_RECORDED, "curve": NOT_RECORDED})
+    return {"kpis": [kpi("Pumps with an efficiency figure", 0, None, "needs current, voltage and head", "warn"),
+                     kpi("Stations with kWh per m³", sum(1 for r in rows if r["kwh_m3"] is not None), f"of {len(rows)}")],
+            "chart": None,
+            "tables": [table("Pump house performance", [col("station", "Pump house"), col("kwh_m3", "Measured kWh per m³", None, True), col("eff", "Pump efficiency"), col("curve", "Duty point on curve")], rows),
+                       _gap_table("Inputs needed", ("Motor current and voltage", "Power factor", "Discharge head (from pressure at the pump)", "Rated flow, head and efficiency", "Manufacturer pump curve"))],
+            "notes": ["Efficiency needs electrical and hydraulic inputs that WaterGrid does not record, so none is calculated. Measured kWh per m³ is shown "
+                      "as the nearest real indicator."]}
+
+
+# ================================================================================================ 7. Reservoirs & Storage Tanks
+
+RESERVOIR_TYPES = ("glbr", "glsr")
+
+
+def _overflow_limits(d: Data) -> dict[str, float]:
+    """Overflow levels per site, from the 'level above' alert rules that name a device (for example GLBR_OVERFLOW_S1)."""
+    return {r["site"]: float(r["threshold"]) for r in d.conn.execute(
+        """select s.code site, r.threshold from wg.alert_rule r join wg.device dv on dv.vendor_device_id = r.device_code
+           join wg.site s on s.id = dv.site_id where r.kind = 'above' and r.quantity = 'level' and r.threshold is not null""").fetchall()}
+
+
+def _reservoirs(d: Data) -> list[dict]:
+    out = []
+    for s in d.sites():
+        if s["site_type"] in RESERVOIR_TYPES:
+            t = next((x for x in d.tags() if x["site"] == s["code"] and x["quantity"] == "level"), None)
+            out.append({"site": s["code"], "name": s["name"], "type": s["site_type"].upper(), "tag": t})
+    return out
+
+
+def _is_stuck(r: dict | None) -> bool:
+    return bool(r) and int(r["n"]) >= 20 and float(r["hi"]) - float(r["lo"]) <= 0.01
+
+
+def _res_daily(d: Data) -> tuple[list[dict], dict]:
+    rs = _reservoirs(d)
+    return rs, d.daily([r["tag"]["num"] for r in rs if r["tag"]], "avg")
+
+
+def _res_total(days: dict[date, dict]) -> dict | None:
+    if not days:
+        return None
+    n = sum(int(r["n"]) for r in days.values())
+    return {"n": n, "lo": min(float(r["lo"]) for r in days.values()), "hi": max(float(r["hi"]) for r in days.values()),
+            "avg": sum(float(r["mean"]) * int(r["n"]) for r in days.values()) / n if n else None, "days": len(days)}
+
+
+def _rs_status(d: Data, p: dict) -> dict:
+    rs, daily = _res_daily(d)
+    nums = [r["tag"]["num"] for r in rs if r["tag"]]
+    latest = {r["tag_num"]: r for r in d.conn.execute(
+        """select distinct on (tag_num) tag_num, ts, value from wg.observation where tag_num = any(%s) and ts >= %s and ts < %s and quality & %s = 0
+           order by tag_num, ts desc""", (nums, d.t0, d.t1, d.bad)).fetchall()} if nums else {}
+    rows = []
+    for r in rs:
+        days = daily.get(r["tag"]["num"], {}) if r["tag"] else {}
+        t = _res_total(days)
+        last = latest.get(r["tag"]["num"]) if r["tag"] else None
+        stuck = _is_stuck(t and {"n": t["n"], "lo": t["lo"], "hi": t["hi"]})
+        rows.append({"name": r["name"], "type": r["type"], "latest": _r(last["value"], 2) if last else None, "at": _ist(last["ts"]) if last else None,
+                     "lo": _r(t["lo"], 2) if t else None, "avg": _r(t["avg"], 2) if t else None, "hi": _r(t["hi"], 2) if t else None, "n": t["n"] if t else 0,
+                     "status": "No readings in this period" if not t else "Sensor stuck: level never changed" if stuck else "Reporting"})
+    ok = [r for r in rows if r["status"] == "Reporting"]
+    return {"kpis": [kpi("Reservoirs reporting", f"{len(ok)} / {len(rows)}", None, None, "good" if rows and len(ok) == len(rows) else "warn"),
+                     kpi("Sensors stuck", sum(r["status"].startswith("Sensor stuck") for r in rows), None, None, "bad" if any(r["status"].startswith("Sensor stuck") for r in rows) else "good"),
+                     kpi("No readings", sum(r["status"].startswith("No readings") for r in rows), None, None, "warn" if any(r["status"].startswith("No readings") for r in rows) else "good")],
+            "chart": chart("bar", "name", [("avg", "Average level (m)")], [r for r in rows if r["avg"] is not None], "m", "Average level by reservoir"),
+            "tables": [table("Reservoir levels", [col("name", "Reservoir"), col("type", "Type"), col("latest", "Latest level", "m", True), col("at", "At (IST)"),
+                                                  col("lo", "Min", "m", True), col("avg", "Average", "m", True), col("hi", "Max", "m", True),
+                                                  col("n", "Readings", None, True), col("status", "Status")], rows, None if rows else "No reservoir is registered.")],
+            "notes": ["Level is the water depth read by the reservoir's level sensor. A level that never changes (for example fixed at 0.01 m) "
+                      "is treated as a stuck sensor, not as an empty tank.", "Capacity is not recorded, so no percentage full is shown (see R058)."]}
+
+
+def _rs_daily(d: Data, p: dict) -> dict:
+    rs, daily = _res_daily(d)
+    rows, pivot = [], defaultdict(dict)
+    for r in rs:
+        for day in d.days:
+            x = daily.get(r["tag"]["num"], {}).get(day) if r["tag"] else None
+            if x:
+                rows.append({"day": _fmt_day(day), "name": r["name"], "lo": _r(float(x["lo"]), 2), "avg": _r(float(x["mean"]), 2), "hi": _r(float(x["hi"]), 2), "n": int(x["n"])})
+                pivot[_fmt_day(day)][r["name"]] = _r(float(x["mean"]), 2)
+    shown = [r["name"] for r in rs if any(r["name"] in v for v in pivot.values())]
+    return {"kpis": [kpi("Reservoirs with readings", len(shown), f"of {len(rs)}", None, "good" if shown else "warn"),
+                     kpi("Days with readings", len(pivot), f"of {len(d.days)}"), kpi("Highest level", max((r["hi"] for r in rows), default=None), "m")],
+            "chart": chart("line", "day", [(n, n) for n in shown[:6]], [{"day": k, **v} for k, v in pivot.items()], "m", "Average daily level") if pivot else None,
+            "tables": [table("Daily level by reservoir", [col("day", "Day"), col("name", "Reservoir"), col("lo", "Min", "m", True), col("avg", "Average", "m", True),
+                                                          col("hi", "Max", "m", True), col("n", "Readings", None, True)], rows, None if rows else "No reservoir level readings in this period.")],
+            "notes": ["Daily values use the good readings of each IST day. Out-of-range and spike readings are left out. The chart shows up to 6 reservoirs."]}
+
+
+@report(59, 7, "Reservoir Filling & Depletion Report", "Analyse filling and emptying behaviour")
+def r_rs_pattern(d: Data, p: dict) -> dict:
+    rs = [r for r in _reservoirs(d) if r["tag"]]
+    hourly = _hourly_avg(d, [r["tag"]["num"] for r in rs])
+    hours = sorted({h for v in hourly.values() for h in v})
+    rows = [{"hour": h.astimezone(IST).strftime("%d %b %H:00"), **{r["name"]: _r(hourly.get(r["tag"]["num"], {}).get(h), 2) for r in rs}} for h in hours]
+    summ = []
+    for r in rs:
+        v = hourly.get(r["tag"]["num"], {})
+        hs = sorted(v)
+        steps = [(v[b] - v[a]) / ((b - a).total_seconds() / 3600) for a, b in zip(hs, hs[1:]) if b - a <= timedelta(hours=2)]
+        up, dn = [s for s in steps if s > 0.005], [s for s in steps if s < -0.005]
+        if v:
+            summ.append({"name": r["name"], "hours": len(hs), "up": len(up), "down": len(dn), "steady": len(steps) - len(up) - len(dn),
+                         "rise": _r(sum(up) / len(up), 3) if up else None, "fall": _r(sum(dn) / len(dn), 3) if dn else None})
+    return {"kpis": [kpi("Reservoirs with hourly data", len(summ), f"of {len(rs)}", None, "good" if summ else "warn"),
+                     kpi("Hours rising", sum(r["up"] for r in summ)), kpi("Hours falling", sum(r["down"] for r in summ))],
+            "chart": chart("line", "hour", [(r["name"], r["name"]) for r in rs if any(r["name"] in x and x[r["name"]] is not None for x in rows)][:6], rows, "m", "Hourly average level") if rows else None,
+            "tables": [table("Filling and drawdown", [col("name", "Reservoir"), col("hours", "Hours with data", None, True), col("up", "Hours rising", None, True),
+                                                      col("down", "Hours falling", None, True), col("steady", "Hours steady", None, True),
+                                                      col("rise", "Avg rise", "m/h", True), col("fall", "Avg fall", "m/h", True)], summ,
+                             None if summ else "No hourly level readings in this period."),
+                       table("Hourly average level (m)", [col("hour", "Hour (IST)")] + [col(r["name"], r["name"], "m", True) for r in rs], rows)],
+            "notes": ["Rising or falling means the hourly average moved by more than 5 mm between consecutive hours (gaps over 2 hours are skipped). "
+                      f"Hourly reports cover at most {MAX_DAYS_HOURLY} days. Inflow and outflow volumes cannot be separated (see R059)."]}
+
+
+@report(55, 7, "Reservoir Capacity Utilisation Report", "Compare actual storage with tank capacity", status="needs_data",
+        needs="Tank capacity and dimensions for each reservoir")
+def r_rs_capacity(d: Data, p: dict) -> dict:
+    rs, daily = _res_daily(d)
+    rows = []
+    for r in rs:
+        t = _res_total(daily.get(r["tag"]["num"], {})) if r["tag"] else None
+        rows.append({"name": r["name"], "type": r["type"], "cap": NOT_RECORDED, "dim": NOT_RECORDED, "avg": _r(t["avg"], 2) if t else None, "vol": NOT_RECORDED, "util": NOT_RECORDED})
+    return {"kpis": [kpi("Reservoirs with a capacity", 0, f"of {len(rows)}", "capacity is not recorded", "warn"), kpi("Reservoirs with level readings", sum(r["avg"] is not None for r in rows), f"of {len(rows)}")],
+            "chart": None,
+            "tables": [table("Reservoir storage", [col("name", "Reservoir"), col("type", "Type"), col("cap", "Capacity"), col("dim", "Plan area / dimensions"),
+                                                   col("avg", "Average level (measured)", "m", True), col("vol", "Volume stored"), col("util", "Utilisation")], rows)],
+            "notes": ["A level in metres cannot be turned into litres without the tank's size, so volume and utilisation are not calculated or guessed."]}
+
+
+@report(56, 7, "Reservoir Inflow & Outflow Report", "Compare incoming and outgoing water", status="needs_data",
+        needs="Inlet and outlet flow meters on each reservoir")
+def r_rs_balance(d: Data, p: dict) -> dict:
+    rs, daily = _res_daily(d)
+    pts = d.points([r["tag"]["num"] for r in rs if r["tag"]])
+    rows = []
+    for r in rs:
+        v = pts.get(r["tag"]["num"], []) if r["tag"] else []
+        rows.append({"name": r["name"], "inlet": "No meter", "outlet": "No meter", "first": _r(v[0][1], 2) if v else None, "last": _r(v[-1][1], 2) if v else None,
+                     "change": _r(v[-1][1] - v[0][1], 2) if len(v) > 1 else None, "vol": NOT_RECORDED})
+    return {"kpis": [kpi("Reservoirs with inlet and outlet meters", 0, f"of {len(rows)}", None, "warn"), kpi("Storage change in m³", NOT_RECORDED)],
+            "chart": None,
+            "tables": [table("Reservoir balance", [col("name", "Reservoir"), col("inlet", "Inlet flow"), col("outlet", "Outlet flow"), col("first", "First level", "m", True),
+                                                   col("last", "Last level", "m", True), col("change", "Level change", "m", True), col("vol", "Storage change")], rows)],
+            "notes": ["No reservoir has an inlet or outlet meter, so inflow and outflow are not known. Level change is measured; turning it into volume needs tank size."]}
+
+
+# ================================================================================================ 8. Distribution, Pipeline & Leakage
+
+BULK_LABEL = {"trunk_main": "Trunk main", "branch_line": "Branch line", "municipal_supply": "Municipal supply", "bulk_industrial": "Bulk industrial",
+              "housing": "Housing", "office": "Office"}
+CONSUMER_TYPES = ("branch_line", "municipal_supply", "bulk_industrial", "housing", "office")   # trunk main only carries water onward
+NIGHT_HOURS = range(0, 5)   # 00:00 to 05:00 IST
+
+
+def _bulk(d: Data, types: tuple[str, ...] = tuple(BULK_LABEL)) -> tuple[list[dict], dict]:
+    pts = [x for x in d.supply_points() if x["site_type"] in types]
+    return pts, supply_daily(d, pts)
+
+
+def _hourly_vol(d: Data, pts: list[dict]) -> dict[str, dict[datetime, float]]:
+    codes = {x["code"] for x in pts}
+    tags = [t for t in d.tags() if t["site"] in codes]
+    hv = {t["site"]: t["num"] for t in tags if t["code"] == "HOURLY_VOLUME"}
+    fr = {t["site"]: t["num"] for t in tags if t["code"] == "FLOW_RATE"}
+    h, f = d.hourly(list(hv.values())), d.flow(list(fr.values()), "hour")
+    out = {}
+    for x in pts:
+        c = x["code"]
+        if c in hv and h.get(hv[c]):
+            out[c] = dict(h[hv[c]])
+        elif c in fr and f.get(fr[c]):
+            out[c] = {k: v["vol"] for k, v in f[fr[c]].items()}
+    return out
+
+
+def _consumer_balance(d: Data) -> tuple[list[dict], list[dict], list[dict], int]:
+    """Daily WTP output against the sum of the consumer meters that reported."""
+    pts, daily = _bulk(d, CONSUMER_TYPES)
+    prod = wtp_production(d)
+    rows = []
+    for day in d.days:
+        got = [daily[x["code"]][day]["m3"] for x in pts if day in daily[x["code"]]]
+        a = prod.get(day)
+        if a is None and not got:
+            continue
+        sold = sum(got) if got else None
+        full = len(got) == len(pts)
+        diff = a - sold if a is not None and sold is not None else None
+        rows.append({"day": _fmt_day(day), "prod": _r(a), "sold": _r(sold), "n": len(got), "of": len(pts), "diff": _r(diff), "diff_pct": pct(diff, a), "full": full,
+                     "status": ("Treated water reading missing" if a is None else "No delivery meter reported" if sold is None else
+                                "Incomplete: only " f"{len(got)} of {len(pts)} meters reported" if not full else "All meters reported")})
+    return pts, daily, rows, len(pts)
+
+
+def _ds_summary(d: Data, p: dict) -> dict:
+    pts, daily = _bulk(d)
+    last = d.last_readings()
+    rows = []
+    for x in pts:
+        v = daily[x["code"]]
+        peak = max(v.items(), key=lambda kv: kv[1]["m3"] or 0) if v else None
+        m3 = sum(r["m3"] for r in v.values() if r["m3"] is not None)
+        rows.append({"name": x["name"], "type": BULK_LABEL[x["site_type"]], "days": len(v), "m3": _r(m3) if v else None, "avg": _r(m3 / len(v)) if v else None,
+                     "peak": _fmt_day(peak[0]) if peak else None, "method": next(iter(v.values()))["method"] if v else None,
+                     "last": _ist(last[x["code"]]) if x["code"] in last else "No reading",
+                     "status": "Reporting" if v else "No readings in this period"})
+    delivered = total(r["m3"] for r, x in zip(rows, pts) if x["site_type"] in CONSUMER_TYPES)
+    ok = [r for r in rows if r["status"] == "Reporting"]
+    return {"kpis": [kpi("Meters reporting", f"{len(ok)} / {len(rows)}", None, None, "good" if rows and len(ok) == len(rows) else "warn"),
+                     kpi("Delivered to consumers", delivered, "m³", "excludes the trunk main, which carries water onward"),
+                     kpi("Largest meter", max(ok, key=lambda r: r["m3"] or 0)["name"] if ok else None)],
+            "chart": chart("bar", "name", [("m3", "Water (m³)")], [r for r in rows if r["m3"]], "m³", "Water through each meter"),
+            "tables": [table("Meters", [col("name", "Meter"), col("type", "Type"), col("days", "Days", None, True), col("m3", "Water", "m³", True), col("avg", "Average per day", "m³", True),
+                                        col("peak", "Peak day"), col("method", "Method"), col("last", "Last reading (IST)"), col("status", "Status")], rows,
+                             None if rows else "No bulk or trunk meter is registered.")],
+            "notes": ["Daily volume uses the best meter available: the Mirrant daily total, else the sum of hourly totals, else the flow rate integrated over time.",
+                      "The trunk main is listed but is not added to the delivered total, because the water it carries is delivered by the other meters."]}
+
+
+def _ds_types(d: Data, p: dict) -> dict:
+    pts, daily = _bulk(d, CONSUMER_TYPES)
+    classes = sorted({BULK_LABEL[x["site_type"]] for x in pts})
+    by_day = []
+    for day in d.days:
+        r, hit = {"day": _fmt_day(day)}, False
+        for c in classes:
+            vs = [daily[x["code"]][day]["m3"] for x in pts if BULK_LABEL[x["site_type"]] == c and day in daily[x["code"]]]
+            r[c] = _r(sum(vs)) if vs else None
+            hit = hit or bool(vs)
+        if hit:
+            r["total"] = total(r[c] for c in classes)
+            by_day.append(r)
+    summ = [{"cls": c, "meters": sum(1 for x in pts if BULK_LABEL[x["site_type"]] == c), "m3": total(r[c] for r in by_day)} for c in classes]
+    grand = sum(r["m3"] or 0 for r in summ)
+    for r in summ:
+        r["share"] = pct(r["m3"], grand) if grand else None
+    return {"kpis": [kpi("Delivered to consumers", total(r["m3"] for r in summ), "m³", None, "good" if grand else "warn"),
+                     kpi("Largest consumer type", max(summ, key=lambda r: r["m3"] or 0)["cls"] if grand else None),
+                     kpi("Days with deliveries", len(by_day), f"of {len(d.days)}")],
+            "chart": chart("stacked", "day", [(c, c) for c in classes], by_day, "m³", "Daily delivery by consumer type") if by_day else None,
+            "tables": [table("Share by consumer type", [col("cls", "Consumer type"), col("meters", "Meters", None, True), col("m3", "Water", "m³", True), col("share", "Share", "%", True)], summ),
+                       table("Daily delivery (m³)", [col("day", "Day")] + [col(c, c, "m³", True) for c in classes] + [col("total", "Total", "m³", True)], by_day,
+                             None if by_day else "No consumer meter readings in this period.")],
+            "notes": ["Consumer types follow the site type (branch line, municipal, bulk industrial, housing, office). Blank means the meter had no reading that day, not zero."]}
+
+
+def _line_report(d: Data, types: tuple[str, ...], what: str) -> dict:
+    pts, daily = _bulk(d, types)
+    tags = {t["site"]: t for t in d.tags() if t["code"] == "FLOW_RATE" and t["site"] in {x["code"] for x in pts}}
+    flows = d.points([t["num"] for t in tags.values()])
+    rate = d.flow([t["num"] for t in tags.values()], "day")
+    rows, stops = [], []
+    for x in pts:
+        t = tags.get(x["code"])
+        ints = interruptions(flows.get(t["num"], []), d.t0, d.t1) if t else []
+        for i in ints:
+            stops.append({"name": x["name"], "start": _ist(i["start"]), "end": _ist(i["end"]), "hours": _r(i["hours"], 2), "cause": i["cause"], "_s": i["start"]})
+        for day in d.days:
+            v = daily[x["code"]].get(day)
+            if v:
+                n = [i for i in ints if i["start"].astimezone(IST).date() == day]
+                r = rate.get(t["num"], {}).get(day) if t else None
+                rows.append({"day": _fmt_day(day), "name": x["name"], "m3": _r(v["m3"]), "avg": _r(float(r["vol"]) / (float(r["covered"]) / 3600), 1) if r and r.get("covered") else None,
+                             "stops": len(n), "stop_h": _r(sum(i["hours"] for i in n), 2)})
+    stops.sort(key=lambda r: r["_s"])
+    for r in stops:
+        r.pop("_s")
+    return {"kpis": [kpi(f"{what} metered", len(pts), None, None, "good" if pts else "warn"), kpi("Water delivered", total(r["m3"] for r in rows), "m³"),
+                     kpi("Interruptions", len(stops), None, "no flow for 30 min or more", "bad" if stops else "good"), kpi("Hours without flow", total(r["hours"] for r in stops), "h")],
+            "chart": chart("bar", "day", [("m3", "Water (m³)")], rows, "m³", "Daily volume") if len({r["name"] for r in rows}) == 1 else
+            chart("bar", "name", [("m3", "Water (m³)")], [{"name": n, "m3": sum(r["m3"] or 0 for r in rows if r["name"] == n)} for n in dict.fromkeys(r["name"] for r in rows)], "m³", "Water by meter") if rows else None,
+            "tables": [table("Daily flow", [col("day", "Day"), col("name", "Meter"), col("m3", "Water", "m³", True), col("avg", "Avg flow while flowing", "m³/h", True),
+                                            col("stops", "Interruptions", None, True), col("stop_h", "Hours without flow", "h", True)], rows,
+                             None if rows else f"No {what.lower()} readings in this period."),
+                       table("Interruptions", [col("name", "Meter"), col("start", "From (IST)"), col("end", "To (IST)"), col("hours", "Duration", "h", True), col("cause", "Cause")], stops,
+                             None if stops else "No interruption in this period.")],
+            "notes": ["An interruption is flow at or below 1 m³/h for 30 minutes or more, or no readings for more than 15 minutes (shown as 'no data'). "
+                      "A 'no data' period may be a communication gap, not a real stop."]}
+
+
+@report(62, 8, "Branch Pipeline Flow Report", "Analyse water movement across distribution branches")
+def r_ds_branch(d: Data, p: dict) -> dict:
+    return _line_report(d, ("branch_line",), "Branch lines")
+
+
+def _ds_balance(d: Data, p: dict) -> dict:
+    pts, daily, rows, n = _consumer_balance(d)
+    full = [r for r in rows if r["full"] and r["diff"] is not None]
+    return {"kpis": [kpi("Treated water produced", total(r["prod"] for r in rows), "m³"), kpi("Delivered through meters", total(r["sold"] for r in rows), "m³"),
+                     kpi("Days with every meter reporting", f"{len(full)} / {len(rows)}", None, None, "good" if rows and len(full) == len(rows) else "warn")],
+            "chart": chart("bar", "day", [("prod", "Produced (m³)"), ("sold", "Delivered (m³)")], rows, "m³", "Produced vs delivered"),
+            "tables": [table("Daily balance", [col("day", "Day"), col("prod", "Treated water produced", "m³", True), col("sold", "Delivered (metered)", "m³", True),
+                                               col("n", "Meters reporting", None, True), col("of", "Of", None, True), col("diff", "Difference", "m³", True),
+                                               col("diff_pct", "Difference", "%", True), col("status", "Status")], rows, None if rows else "No production or delivery readings in this period."),
+                       table("Meters counted as deliveries", [col("name", "Meter"), col("type", "Type")], [{"name": x["name"], "type": BULK_LABEL[x["site_type"]]} for x in pts])],
+            "notes": ["Produced = the WTP clear water outlet counter. Delivered = the sum of the branch line, municipal, industrial, housing and office meters.",
+                      "The difference also contains unmetered use, storage change, meter error and any leakage. Whether a branch line feeds a meter that is also "
+                      "counted is not recorded, so double counting cannot be ruled out. Do not read the difference as leakage."]}
+
+
+def _ds_unaccounted(d: Data, p: dict) -> dict:
+    pts, daily, rows, n = _consumer_balance(d)
+    full = [r for r in rows if r["full"] and r["diff"] is not None and r["prod"]]
+    prod, sold = sum(r["prod"] for r in full), sum(r["sold"] for r in full)
+    per = [{"name": x["name"], "type": BULK_LABEL[x["site_type"]], "days": len(daily[x["code"]]), "m3": total(v["m3"] for v in daily[x["code"]].values()),
+            "share": pct(sum(v["m3"] or 0 for v in daily[x["code"]].values()), sold) if sold else None} for x in pts]
+    return {"kpis": [kpi("Unaccounted water (complete days)", _r(prod - sold) if full else None, "m³", f"{len(full)} days with every meter", "neutral" if full else "warn"),
+                     kpi("As share of production", pct(prod - sold, prod) if full else None, "%"),
+                     kpi("Days usable", f"{len(full)} / {len(rows)}", None, "every meter reported", "good" if rows and len(full) == len(rows) else "warn")],
+            "chart": chart("line", "day", [("diff_pct", "Unaccounted (%)")], [r for r in full], "%", "Unaccounted water share, complete days"),
+            "tables": [table("Complete days", [col("day", "Day"), col("prod", "Produced", "m³", True), col("sold", "Delivered", "m³", True), col("diff", "Unaccounted", "m³", True),
+                                               col("diff_pct", "Of production", "%", True)], full, None if full else "No day had every consumer meter reporting."),
+                       table("Meter contribution (complete days only is not applied here)", [col("name", "Meter"), col("type", "Type"), col("days", "Days", None, True),
+                                                                                           col("m3", "Water", "m³", True), col("share", "Share of delivered", "%", True)], per),
+                       _gap_table("Needed for a leakage estimate", ("Unmetered consumption", "Number of connections", "Storage change", "Meter accuracy tests"))],
+            "notes": ["Only days when every consumer meter reported are used, so a missing meter is not mistaken for lost water.",
+                      "'Unaccounted' is production minus metered delivery. It is an indicator that needs review, not a measured leak, and includes unmetered use, "
+                      "storage change and meter error."]}
+
+
+@report(67, 8, "Minimum Night Flow Analysis Report", "Investigate abnormal night-time flow", status="partial",
+        needs="Number of connections and legitimate night use at each meter")
+def r_ds_night(d: Data, p: dict) -> dict:
+    pts, _ = _bulk(d, CONSUMER_TYPES)
+    hv = _hourly_vol(d, pts)
+    rows = []
+    for x in pts:
+        v = hv.get(x["code"], {})
+        for day in d.days:
+            hrs = {h.astimezone(IST).hour: val for h, val in v.items() if h.astimezone(IST).date() == day}
+            night = [hrs[h] for h in NIGHT_HOURS if h in hrs]
+            if len(night) >= 3 and len(hrs) >= 18:
+                avg = sum(hrs.values()) / len(hrs)
+                rows.append({"day": _fmt_day(day), "name": x["name"], "type": BULK_LABEL[x["site_type"]], "night": _r(min(night), 2), "avg": _r(avg, 2),
+                             "ratio": pct(min(night), avg), "hrs": len(hrs)})
+    by_meter = defaultdict(list)
+    for r in rows:
+        by_meter[r["name"]].append(r["ratio"] or 0)
+    summ = [{"name": k, "days": len(v), "ratio": _r(sum(v) / len(v))} for k, v in by_meter.items()]
+    return {"kpis": [kpi("Meters analysed", len(summ), f"of {len(pts)}", None, "good" if summ else "warn"), kpi("Meter-days analysed", len(rows)),
+                     kpi("Highest night-to-average ratio", max((r["ratio"] for r in rows if r["ratio"] is not None), default=None), "%")],
+            "chart": chart("bar", "name", [("ratio", "Night min as % of average hour")], summ, "%", "Night flow ratio by meter") if summ else None,
+            "tables": [table("Night flow by meter", [col("name", "Meter"), col("days", "Days analysed", None, True), col("ratio", "Avg night ÷ avg hour", "%", True)], summ,
+                             None if summ else "No consumer meter has enough hourly readings for night flow in this period."),
+                       table("Daily night flow", [col("day", "Day"), col("name", "Meter"), col("type", "Type"), col("night", "Lowest night hour", "m³", True),
+                                                  col("avg", "Average hour", "m³", True), col("ratio", "Night ÷ average", "%", True), col("hrs", "Hours with data", None, True)], rows)],
+            "notes": ["Night flow = the lowest hourly volume between 00:00 and 05:00 IST. A day is used only with at least 3 night hours and 18 hours in all.",
+                      "A high ratio can mean leakage, but also legitimate night use (industry, tank filling). WaterGrid cannot tell which, so no leak is declared."]}
+
+
+@report(63, 8, "Pipeline Pressure Monitoring Report", "Identify high-pressure and low-pressure conditions", status="needs_data",
+        needs="Pressure sensors on the distribution network and their locations")
+def r_ds_pressure(d: Data, p: dict) -> dict:
+    tags = [t for t in d.tags() if t["quantity"] == "pressure"]
+    pr = _daily_pos(d, [t["num"] for t in tags])
+    rows = []
+    for t in tags:
+        v = [r for (n, day), r in pr.items() if n == t["num"]]
+        rows.append({"point": f"{t['site_name']}: {t['device_name']}", "where": "Pump discharge" if t["site_type"] in ("pump_house", "wtp") else "Plant / intake", "days": len(v),
+                     "avg": _r(sum(float(r["av"]) * int(r["n"]) for r in v) / sum(int(r["n"]) for r in v), 2) if v else None, "max": _r(max((float(r["mx"]) for r in v), default=None), 2)})
+    net = [{"point": x, "avg": NOT_RECORDED, "max": NOT_RECORDED} for x in ("Distribution mains", "Branch line ends", "Reservoir outlets", "Village tail ends")]
+    return {"kpis": [kpi("Network pressure points", 0, None, "pressure is measured only at pumps", "warn"), kpi("Pump and plant pressure points", len([r for r in rows if r["days"]]), f"of {len(rows)}")],
+            "chart": None,
+            "tables": [table("Network pressure", [col("point", "Location"), col("avg", "Average"), col("max", "Max")], net),
+                       table("Pressure measured at pumps and the plant", [col("point", "Sensor"), col("where", "Position"), col("days", "Days", None, True),
+                                                                          col("avg", "Average while above zero", "bar", True), col("max", "Max", "bar", True)], rows)],
+            "notes": ["The distribution network has no pressure sensors, so no pressure profile can be drawn. Pressures at pump discharges are real but do not "
+                      "describe what customers receive."]}
+
+
+@report(70, 8, "Leakage Repair & Water Recovery Report", "Measure improvements after confirmed leakage repairs", status="needs_data",
+        needs="Leak and burst reports, repair work orders and the asset register")
+def r_ds_leaks(d: Data, p: dict) -> dict:
+    inc = d.conn.execute(
+        """select i.ref, i.title, i.category, i.status, i.created_at, s.name site from wg.incident i left join wg.site s on s.id = i.site_id
+           where i.created_at >= %s and i.created_at < %s
+             and (i.title ilike any(array['%%leak%%', '%%burst%%', '%%pipeline%%']) or i.description ilike any(array['%%leak%%', '%%burst%%', '%%pipeline%%']))
+           order by i.created_at""",
+        (d.t0, d.t1)).fetchall()
+    rows = [{"ref": i["ref"], "title": i["title"], "site": i["site"] or "-", "category": i["category"], "status": i["status"], "at": _ist(i["created_at"])} for i in inc]
+    return {"kpis": [kpi("Leak records", len(rows), None, "incidents mentioning a leak, burst or pipeline", "neutral" if rows else "warn"), kpi("Repair work orders", NOT_RECORDED),
+                     kpi("Pipeline length and age", NOT_RECORDED)],
+            "chart": None,
+            "tables": [table("Incidents about leaks or pipelines", [col("ref", "Incident"), col("title", "Title"), col("site", "Site"), col("category", "Category"),
+                                                                    col("status", "Status"), col("at", "Opened (IST)")], rows, None if rows else "No leak, burst or pipeline incident was opened in this period."),
+                       _gap_table("Not recorded in WaterGrid", ("Leak location and size", "Repair date and cost", "Valve operations", "Pipeline length, diameter and material", "Hydrant register"))],
+            "notes": ["WaterGrid has no leak detection or asset records. Only incidents that staff opened and described as a leak, burst or pipeline problem are listed."]}
+
+
+
+
+
+# ================================================================================================ official catalogue (Master Reports Module PDF), categories 5-8
+
+# ---- 5. Water Quality & Safety
+@report(33, 5, "Raw Water Quality Report", "Monitor raw water quality parameters")
+def r_q_rawwater(d: Data, p: dict) -> dict:
+    return _q_raw(d, p)
+
+
+@report(34, 5, "Treated Water Quality Report", "Monitor quality at the treatment outlet")
+def r_q_treated(d: Data, p: dict) -> dict:
+    q = {code: quality_daily(d, CLEAR_ANALYSER, code) for code, *_ in QUALITY_PARAMS}
+
+    def stat(code, day):
+        r = q[code].get(day)
+        if not r:
+            return None, None, None
+        return (r.get("plo"), r.get("pavg"), r.get("phi")) if code == "CHLORINE" else (r["lo"], r["mean"], r["hi"])
+
+    rows = []
+    for day in d.days:
+        if any(day in q[c] for c in q):
+            row = {"day": _fmt_day(day)}
+            for code, k in (("PH", "ph"), ("TURBIDITY", "t"), ("CHLORINE", "c")):
+                lo, av, hi = stat(code, day)
+                row.update({f"{k}_lo": _r(lo, 2), f"{k}_av": _r(av, 2), f"{k}_hi": _r(hi, 2)})
+            rows.append(row)
+    tot = {c: _param_totals(q[c], c, d) for c in q}
+    return {"kpis": [kpi("Average treated pH", _r(tot["PH"]["avg"], 2)), kpi("Average treated turbidity", _r(tot["TURBIDITY"]["avg"], 2), "NTU"),
+                     kpi("Average residual chlorine", _r(tot["CHLORINE"]["avg"], 2), "mg/L"),
+                     kpi("Days with readings", len(rows), f"of {len(d.days)}", None, "good" if rows else "warn")],
+            "chart": chart("line", "day", [("t_av", "Turbidity average (NTU)"), ("c_av", "Chlorine average (mg/L)")], rows, None, "Treated turbidity and chlorine"),
+            "tables": [table("Daily treated water quality", [col("day", "Day")] + [col(f"{k}_{s}", f"{n} {l}", u, True)
+                                                                                    for k, n, u in (("ph", "pH", None), ("t", "Turbidity", "NTU"), ("c", "Chlorine", "mg/L"))
+                                                                                    for s, l in (("lo", "min"), ("av", "avg"), ("hi", "max"))], rows,
+                             None if rows else "No clear water analyser readings in this period.")],
+            "notes": ["Source: the clear water analyser at the WTP outlet. Compliance against limits is in R038.",
+                      f"Chlorine readings above {CHLORINE_PLAUSIBLE_MAX:g} mg/L are instrument faults and are left out."]}
+
+
+@report(37, 5, "Residual Chlorine Monitoring Report", "Monitor residual chlorine readings")
+def r_q_chlorine(d: Data, p: dict) -> dict:
+    return r_wtp_chlorine(d, p)
+
+
+@report(38, 5, "Water Quality Parameter Compliance Report", "Compare validated readings against approved limits")
+def r_q_compliance(d: Data, p: dict) -> dict:
+    res, ep = _q_summary(d, p), _q_episodes(d, p)
+    res["tables"].append(ep["tables"][0])
+    res["notes"].append(ep["notes"][1])
+    return res
+
+
+@report(40, 5, "Water Contamination Risk & Incident Report", "Track suspected contamination and confirmed incidents", status="partial",
+        needs="Laboratory confirmation of contamination and the villages affected")
+def r_q_contam(d: Data, p: dict) -> dict:
+    res, ep = _q_alerts(d, p), _q_episodes(d, p)
+    e = ep["tables"][0]
+    res["tables"] += [table("Treated water outside the limits (suspected risk)", e["columns"], e["rows"], e["note"]),
+                      _gap_table("Confirmed contamination", ("Laboratory confirmation", "Villages affected", "Corrective action and approval"))]
+    res["kpis"] = res["kpis"][:3] + [kpi("Suspected-risk periods", len(e["rows"]), None, "treated water outside a limit", "bad" if e["rows"] else "good")]
+    res["notes"].append("A suspected risk is a period when treated pH, turbidity or chlorine was outside its limit. It is not a confirmed contamination: "
+                        "confirmation needs laboratory evidence, which is not recorded.")
+    return res
+
+
+@report(41, 5, "Water Quality Retesting & Restoration Report", "Document retesting and authorised restoration approvals", status="needs_data",
+        needs="Retest results and restoration approvals for water quality incidents")
+def r_q_retest(d: Data, p: dict) -> dict:
+    inc = d.conn.execute(
+        """select i.ref, i.title, i.status, i.created_at, i.closed_at, i.approved_by, s.name site from wg.incident i left join wg.site s on s.id = i.site_id
+           where i.category = 'water_quality' and i.created_at >= %s and i.created_at < %s order by i.created_at""", (d.t0, d.t1)).fetchall()
+    rows = [{"ref": i["ref"], "title": i["title"], "site": i["site"] or "-", "status": i["status"], "opened": _ist(i["created_at"]),
+             "closed": _ist(i["closed_at"]) if i["closed_at"] else "Open", "approved": i["approved_by"] or "Not approved", "retest": NOT_RECORDED} for i in inc]
+    return {"kpis": [kpi("Water quality incidents", len(rows)), kpi("Closed", sum(r["closed"] != "Open" for r in rows)),
+                     kpi("With an approver recorded", sum(r["approved"] != "Not approved" for r in rows)), kpi("Retest results recorded", 0, None, None, "warn")],
+            "chart": None,
+            "tables": [table("Water quality incidents", [col("ref", "Incident"), col("title", "Title"), col("site", "Site"), col("status", "Status"), col("opened", "Opened (IST)"),
+                                                         col("closed", "Closed (IST)"), col("approved", "Approved by"), col("retest", "Retest result")], rows,
+                             None if rows else "No water quality incident was opened in this period."),
+                       _gap_table("Not recorded in WaterGrid", ("Retest sample date and result", "Retest laboratory", "Restoration approval for supply"))],
+            "notes": ["Incident status, closing time and approver are real records. Retest results and restoration approvals are not stored, so none is shown."]}
+
+
+# ---- 6. Pump Houses & IPS
+@report(43, 6, "Pump-wise Operating Status Report", "Pump ON/OFF and operating availability")
+def r_ph_status(d: Data, p: dict) -> dict:
+    sts = _stations(d)
+    tags = {(s["site"], x): d.tag(s["site"], f"{x}_STATUS") for s in sts for x in s["pumps"]}
+    pts = d.points([t["num"] for t in tags.values() if t])
+    rows = []
+    for s in sts:
+        for x in s["pumps"]:
+            t, h = tags[(s["site"], x)], s["hours"][x]
+            last = (pts.get(t["num"]) or [None])[-1] if t else None
+            rows.append({"station": s["name"], "pump": x.replace("P", "Pump "), "state": ("ON" if last[1] > 0 else "OFF") if last else "No reading",
+                         "at": _ist(last[0]) if last else None, "hours": _r(sum(h.values()), 1) if h else None, "days": len(h),
+                         "share": pct(sum(h.values()), 24 * len(h)) if h else None})
+    on = sum(r["state"] == "ON" for r in rows)
+    shares = [r["share"] for r in rows if r["share"] is not None]
+    return {"kpis": [kpi("Pumps with a status signal", sum(r["state"] != "No reading" for r in rows), f"of {len(rows)}", None, "good" if rows else "warn"),
+                     kpi("ON at the end of the period", on), kpi("Average share of time running", _r(sum(shares) / len(shares)) if shares else None, "%")],
+            "chart": chart("bar", "pump", [("share", "Share of time running (%)")], [{**r, "pump": f"{r['station'][:12]} {r['pump']}"} for r in rows if r["share"] is not None], "%",
+                           "Share of time each pump ran"),
+            "tables": [table("Pump status", [col("station", "Pump house"), col("pump", "Pump"), col("state", "Last state"), col("at", "Last change seen (IST)"),
+                                             col("hours", "Running hours", "h", True), col("days", "Days with counter", None, True),
+                                             col("share", "Share of time running", "%", True)], rows, None if rows else "No pump status signals are recorded.")],
+            "notes": ["Last state = the newest good reading of the pump status signal in the period. Share of time running = running hours ÷ 24 h for each day "
+                      "that has a run-hours reading; it is an on-time share, not a guarantee the pump was healthy.",
+                      "Pump houses with no pump signals (Aravinda, Bugga) are not listed."]}
+
+
+@report(44, 6, "Pump Running Hours Report", "Daily, monthly and cumulative operating hours")
+def r_ph_hours_report(d: Data, p: dict) -> dict:
+    res = _ph_hours(d, p)
+    life = {(r["site"], r["code"]): r["v"] for r in d.conn.execute(
+        """select distinct on (t.num) s.name site, t.code, o.value v from wg.tag t join wg.device dv on dv.id = t.device_id join wg.site s on s.id = dv.site_id
+           join wg.observation o on o.tag_num = t.num where s.site_type = 'pump_house' and t.code ~ '^P[0-9]+_RUN_HOURS$' and o.ts < %s and o.quality & %s = 0
+           order by t.num, o.ts desc""", (d.t1, d.bad)).fetchall()}
+    for r in res["tables"][0]["rows"]:
+        r["life"] = _r(life.get((r["station"], "P" + r["pump"].split()[1] + "_RUN_HOURS")), 1)
+    res["tables"][0]["columns"].append(col("life", "Cumulative (pump's own counter)", "h", True))
+    agg: dict = {}
+    for r in res["tables"][1]["rows"]:
+        a = agg.setdefault((r["station"], r["pump"], r["day"][3:]), {"station": r["station"], "pump": r["pump"], "month": r["day"][3:], "hours": 0.0, "starts": 0})
+        a["hours"] += r["hours"] or 0
+        a["starts"] += r["starts"] or 0
+    months = [{**a, "hours": _r(a["hours"], 1)} for a in agg.values()]
+    res["tables"].insert(1, table("Monthly running hours", [col("station", "Pump house"), col("pump", "Pump"), col("month", "Month"), col("hours", "Running hours", "h", True),
+                                                          col("starts", "Starts", None, True)], months))
+    res["notes"].append("Cumulative hours are each pump's lifetime run-hours counter at the end of the period, where the pump records one.")
+    return res
+
+
+@report(45, 6, "Pump Start & Stop Frequency Report", "Identify excessive switching")
+def r_ph_starts(d: Data, p: dict) -> dict:
+    summ, daily = [], []
+    for st in _stations(d):
+        for x in st["pumps"]:
+            s, h = st["starts"][x], st["hours"][x]
+            if not s:
+                continue
+            tot, hrs = sum(s.values()), sum(h.values()) if h else None
+            summ.append({"station": st["name"], "pump": x.replace("P", "Pump "), "days": len(s), "starts": tot, "avg": _r(tot / len(s), 1), "max": max(s.values()),
+                         "per_start": _r(hrs / tot, 2) if hrs and tot else None})
+            daily += [{"day": _fmt_day(day), "station": st["name"], "pump": x.replace("P", "Pump "), "starts": n} for day, n in sorted(s.items())]
+    summ.sort(key=lambda r: -r["avg"])
+    return {"kpis": [kpi("Pumps with a status signal", len(summ), None, None, "good" if summ else "warn"), kpi("Total starts", sum(r["starts"] for r in summ)),
+                     kpi("Most frequent", f"{summ[0]['station'][:18]} {summ[0]['pump']}" if summ else None, None, f"{summ[0]['avg']} starts/day" if summ else None)],
+            "chart": chart("bar", "pump", [("avg", "Starts per day")], [{**r, "pump": f"{r['station'][:12]} {r['pump']}"} for r in summ], None, "Average starts per day"),
+            "tables": [table("Switching by pump", [col("station", "Pump house"), col("pump", "Pump"), col("days", "Days", None, True), col("starts", "Starts", None, True),
+                                                   col("avg", "Average per day", None, True), col("max", "Most in a day", None, True),
+                                                   col("per_start", "Hours per start", "h", True)], summ, None if summ else "No pump status signals are recorded."),
+                       table("Daily starts", [col("day", "Day"), col("station", "Pump house"), col("pump", "Pump"), col("starts", "Starts", None, True)], daily)],
+            "notes": ["Starts are counted from OFF to ON changes in the pump status signal. WaterGrid holds no limit for starts per hour or per day, "
+                      "so no pump is declared excessive; compare against the motor maker's limit. A low 'hours per start' means short runs."]}
+
+
+@report(47, 6, "Pump Discharge Flow Report", "Measure actual water delivery")
+def r_ph_flow(d: Data, p: dict) -> dict:
+    tags = [t for t in d.tags() if t["site_type"] == "pump_house" and re.fullmatch(r"(FM\d+_)?FLOW_RATE", t["code"])]
+    fl = _daily_pos(d, [t["num"] for t in tags], FLOW_ON)
+    rows = []
+    for st in _stations(d):
+        for day in d.days:
+            vol = st["volume"].get(day)
+            fv = [fl[(t["num"], day)] for t in tags if t["site"] == st["site"] and (t["num"], day) in fl]
+            if vol is not None or fv:
+                rows.append({"day": _fmt_day(day), "station": st["name"], "m3": _r(vol), "f_avg": _r(sum(float(x["av"]) for x in fv), 1) if fv else None,
+                             "f_max": _r(max(float(x["mx"]) for x in fv), 1) if fv else None})
+    summ = []
+    for name in dict.fromkeys(r["station"] for r in rows):
+        rs = [r for r in rows if r["station"] == name]
+        fa = [r["f_avg"] for r in rs if r["f_avg"] is not None]
+        summ.append({"station": name, "days": len(rs), "m3": total(r["m3"] for r in rs), "f_avg": _r(sum(fa) / len(fa), 1) if fa else None,
+                     "f_max": max((r["f_max"] for r in rs if r["f_max"] is not None), default=None)})
+    return {"kpis": [kpi("Stations with flow", len(summ), None, None, "good" if summ else "warn"), kpi("Water delivered", total(r["m3"] for r in summ), "m³"),
+                     kpi("Highest flow rate", max((r["f_max"] for r in summ if r["f_max"] is not None), default=None), "m³/h")],
+            "chart": chart("bar", "station", [("m3", "Water pumped (m³)")], [r for r in summ if r["m3"]], "m³", "Water pumped by station"),
+            "tables": [table("Summary by pump house", [col("station", "Pump house"), col("days", "Days", None, True), col("m3", "Water pumped", "m³", True),
+                                                       col("f_avg", "Avg flow while pumping", "m³/h", True), col("f_max", "Max flow", "m³/h", True)], summ,
+                             None if summ else "No pump house flow readings in this period."),
+                       table("Daily record", [col("day", "Day"), col("station", "Pump house"), col("m3", "Water pumped", "m³", True), col("f_avg", "Avg flow", "m³/h", True),
+                                              col("f_max", "Max flow", "m³/h", True)], rows)],
+            "notes": ["Water pumped = the highest reading of each flow meter's daily volume counter, added across the station's meters (flow-only stations use their "
+                      "daily total). Average flow uses readings above 1 m³/h only, so idle time does not lower it."]}
+
+
+@report(48, 6, "Pump Suction & Discharge Pressure Report", "Compare pumping pressure measurements", status="partial",
+        needs="Pump suction pressure transmitters (only discharge pressure is recorded)")
+def r_ph_pressure_report(d: Data, p: dict) -> dict:
+    pt = {t["num"]: t for t in d.tags() if t["site_type"] == "pump_house" and re.fullmatch(r"PT\d+", t["code"])}
+    pr, names = _daily_pos(d, list(pt)), d.site_names()
+    daily = []
+    for site in sorted({t["site"] for t in pt.values()}):
+        for day in d.days:
+            v = [pr[(n, day)] for n, t in pt.items() if t["site"] == site and (n, day) in pr]
+            if v:
+                daily.append({"day": _fmt_day(day), "station": names[site], "avg": _r(sum(float(x["av"]) for x in v) / len(v), 2), "max": _r(max(float(x["mx"]) for x in v), 2),
+                              "n": sum(int(x["n"]) for x in v), "suction": NOT_RECORDED})
+    summ = []
+    for name in dict.fromkeys(r["station"] for r in daily):
+        rs = [r for r in daily if r["station"] == name]
+        summ.append({"station": name, "days": len(rs), "avg": _r(sum(r["avg"] for r in rs) / len(rs), 2), "max": max(r["max"] for r in rs), "suction": NOT_RECORDED})
+    return {"kpis": [kpi("Stations with discharge pressure", len(summ), None, None, "good" if summ else "warn"),
+                     kpi("Highest discharge pressure", max((r["max"] for r in summ), default=None), "bar"), kpi("Stations with suction pressure", 0, None, None, "warn")],
+            "chart": chart("bar", "station", [("avg", "Average discharge pressure (bar)")], summ, "bar", "Discharge pressure while pumping"),
+            "tables": [table("Pressure by pump house", [col("station", "Pump house"), col("days", "Days", None, True), col("avg", "Discharge avg", "bar", True),
+                                                        col("max", "Discharge max", "bar", True), col("suction", "Suction pressure")], summ,
+                             None if summ else "No pump house pressure readings in this period."),
+                       table("Daily discharge pressure", [col("day", "Day"), col("station", "Pump house"), col("avg", "Average", "bar", True), col("max", "Max", "bar", True),
+                                                          col("n", "Readings", None, True), col("suction", "Suction")], daily)],
+            "notes": ["Discharge pressure averages use readings above zero, so idle periods are left out. No suction pressure sensor is recorded, so suction and the "
+                      "pressure rise across the pump are not calculated."]}
+
+
+@report(50, 6, "Pump Vibration & Condition Monitoring Report", "Identify abnormal equipment behaviour", status="needs_data",
+        needs="Vibration sensors and condition-monitoring readings on the pumps")
+def r_ph_vibration(d: Data, p: dict) -> dict:
+    rows = [{"station": st["name"], "pump": x.replace("P", "Pump "), "vib": NOT_RECORDED, "limit": NOT_RECORDED, "hours": _r(sum(st["hours"][x].values()), 1) if st["hours"][x] else None,
+             "starts": sum(st["starts"][x].values()) if st["starts"][x] else None} for st in _stations(d) for x in st["pumps"]]
+    return {"kpis": [kpi("Pumps with vibration data", 0, f"of {len(rows)}", None, "warn"), kpi("Total running hours", total(r["hours"] for r in rows), "h")],
+            "chart": None,
+            "tables": [table("Pump condition", [col("station", "Pump house"), col("pump", "Pump"), col("vib", "Vibration"), col("limit", "Alarm limit"),
+                                                col("hours", "Running hours (measured)", "h", True), col("starts", "Starts (measured)", None, True)], rows)],
+            "notes": ["No vibration or condition sensor is installed, so abnormal behaviour cannot be identified. Running hours and starts are shown as the only "
+                      "real wear indicators."]}
+
+
+@report(51, 6, "Motor & Bearing Temperature Report", "Monitor equipment temperature trends", status="needs_data",
+        needs="Motor winding and bearing temperature sensors")
+def r_ph_temperature(d: Data, p: dict) -> dict:
+    tags = [t for t in d.tags() if t["quantity"] == "temperature"]
+    daily = d.daily([t["num"] for t in tags], "avg") if tags else {}
+    rows = [{"day": _fmt_day(day), "sensor": f"{t['site_name']}: {t['name']}", "avg": _r(float(r["mean"]), 1), "max": _r(float(r["hi"]), 1)}
+            for t in tags for day, r in sorted(daily.get(t["num"], {}).items())]
+    gaps = [{"item": x, "value": NOT_RECORDED} for x in ("Motor winding temperature", "Drive-end bearing temperature", "Non-drive-end bearing temperature")]
+    return {"kpis": [kpi("Temperature sensors", len(tags), None, "on pumps or motors: none" if not tags else None, "warn" if not tags else "good"),
+                     kpi("Motor and bearing channels", 0, "of 3", None, "warn")],
+            "chart": None,
+            "tables": [table("Motor and bearing temperature", [col("item", "Item"), col("value", "Value")], gaps),
+                       table("Temperature sensors found", [col("day", "Day"), col("sensor", "Sensor"), col("avg", "Average", "°C", True), col("max", "Max", "°C", True)], rows,
+                             None if rows else "WaterGrid has no temperature sensor in this period.")],
+            "notes": ["No motor or bearing temperature is recorded, so no trend or alarm is shown."]}
+
+
+# ---- 7. Reservoirs & Storage Tanks
+@report(53, 7, "Reservoir Water Level Report", "Monitor GLSR, GLBR, OHSR and other storage levels")
+def r_rs_level(d: Data, p: dict) -> dict:
+    a, b = _rs_status(d, p), _rs_daily(d, p)
+    return {"kpis": a["kpis"], "chart": b["chart"] or a["chart"], "tables": [a["tables"][0], b["tables"][0]], "notes": a["notes"] + b["notes"]}
+
+
+@report(54, 7, "Reservoir Storage Volume Report", "Calculate stored water using approved tank geometry", status="needs_data",
+        needs="Approved tank geometry (shape, dimensions or a level-to-volume table) for each reservoir")
+def r_rs_volume(d: Data, p: dict) -> dict:
+    rs, daily = _res_daily(d)
+    rows = []
+    for r in rs:
+        t = _res_total(daily.get(r["tag"]["num"], {})) if r["tag"] else None
+        rows.append({"name": r["name"], "type": r["type"], "shape": NOT_RECORDED, "dims": NOT_RECORDED, "avg": _r(t["avg"], 2) if t else None,
+                     "hi": _r(t["hi"], 2) if t else None, "vol": NOT_RECORDED})
+    return {"kpis": [kpi("Reservoirs with approved geometry", 0, f"of {len(rows)}", None, "warn"), kpi("Reservoirs with level readings", sum(r["avg"] is not None for r in rows), f"of {len(rows)}")],
+            "chart": None,
+            "tables": [table("Stored volume", [col("name", "Reservoir"), col("type", "Type"), col("shape", "Tank shape"), col("dims", "Dimensions"),
+                                               col("avg", "Average level (measured)", "m", True), col("hi", "Highest level (measured)", "m", True), col("vol", "Stored volume")], rows)],
+            "notes": ["Stored volume needs the approved tank geometry. WaterGrid holds none, so no volume is calculated or guessed. Measured levels are shown."]}
+
+
+@report(57, 7, "Reservoir Overflow Report", "Identify overflow and associated water loss", status="partial",
+        needs="Overflow levels for every reservoir, and a measure of the water lost")
+def r_rs_overflow(d: Data, p: dict) -> dict:
+    overflow = _overflow_limits(d)
+    rs, daily = _res_daily(d)
+    pts = d.points([r["tag"]["num"] for r in rs if r["tag"]])
+    rows, status = [], []
+    for r in rs:
+        t = _res_total(daily.get(r["tag"]["num"], {})) if r["tag"] else None
+        lim = overflow.get(r["site"])
+        stuck = bool(t) and _is_stuck({"n": t["n"], "lo": t["lo"], "hi": t["hi"]})
+        status.append({"name": r["name"], "limit": f"{lim:g} m" if lim else NOT_RECORDED, "hi": _r(t["hi"], 2) if t else None,
+                       "status": "No overflow level set" if not lim else "No readings in this period" if not t else "Sensor stuck: not assessed" if stuck else "Assessed"})
+        if lim and t and not stuck:
+            for e in _episodes(pts.get(r["tag"]["num"], []), lambda v: v > lim, lambda v: v - lim, d.t1):
+                rows.append({"name": r["name"], "start": _ist(e["start"]), "end": _ist(e["end"]), "hours": _r(e["hours"], 2), "peak": _r(e["worst"], 2), "loss": NOT_RECORDED, "_s": e["start"]})
+    rows.sort(key=lambda r: r["_s"])
+    for r in rows:
+        r.pop("_s")
+    return {"kpis": [kpi("Overflow events", len(rows), None, None, "bad" if rows else "good"), kpi("Reservoirs with an overflow level", len(overflow), f"of {len(rs)}", None, "warn" if len(overflow) < len(rs) else "good"),
+                     kpi("Water lost to overflow", NOT_RECORDED)],
+            "chart": None,
+            "tables": [table("Overflow events", [col("name", "Reservoir"), col("start", "From (IST)"), col("end", "To (IST)"), col("hours", "Duration", "h", True),
+                                                 col("peak", "Peak level", "m", True), col("loss", "Water lost")], rows, None if rows else "No overflow in this period."),
+                       table("Overflow levels used", [col("name", "Reservoir"), col("limit", "Overflow level"), col("hi", "Highest level", "m", True), col("status", "Status")], status)],
+            "notes": ["The overflow level comes from the 'level above' alert rule tied to a device (today only GLBR Balappakona, 2.9 m). Other reservoirs are not assessed.",
+                      "Water lost cannot be measured without tank size and an overflow meter. A reservoir whose sensor never changes level is not assessed."]}
+
+
+@report(58, 7, "Low Water Level & Dry Tank Report", "Identify critically low storage conditions")
+def r_rs_low(d: Data, p: dict) -> dict:
+    low = _rule_threshold(d, "RESERVOIR_LOW", 0.3)
+    rs, daily = _res_daily(d)
+    pts = d.points([r["tag"]["num"] for r in rs if r["tag"]])
+    rows, summ = [], []
+    for r in rs:
+        t = _res_total(daily.get(r["tag"]["num"], {})) if r["tag"] else None
+        stuck = bool(t) and _is_stuck({"n": t["n"], "lo": t["lo"], "hi": t["hi"]})
+        eps = [] if not t or stuck else _episodes(pts.get(r["tag"]["num"], []), lambda v: v < low, lambda v: low - v, d.t1)
+        summ.append({"name": r["name"], "lowest": _r(t["lo"], 2) if t else None, "events": len(eps), "hours": _r(sum(e["hours"] for e in eps), 2),
+                     "status": "No readings in this period" if not t else "Sensor stuck: not assessed" if stuck else "Below the low-level limit" if eps else "Above the low-level limit"})
+        rows += [{"name": r["name"], "start": _ist(e["start"]), "end": _ist(e["end"]), "hours": _r(e["hours"], 2), "lowest": _r(e["worst"], 2), "_s": e["start"]} for e in eps]
+    rows.sort(key=lambda r: r["_s"])
+    for r in rows:
+        r.pop("_s")
+    return {"kpis": [kpi("Low-level events", len(rows), None, f"below {low:g} m", "bad" if rows else "good"), kpi("Reservoirs affected", sum(1 for s in summ if s["events"]), f"of {len(rs)}"),
+                     kpi("Reservoirs not assessed", sum(s["status"].startswith(("Sensor", "No readings")) for s in summ), None, "stuck or silent sensor", "warn")],
+            "chart": chart("bar", "name", [("hours", "Hours below limit")], [s for s in summ if s["events"]], "h", "Hours below the low-level limit") if rows else None,
+            "tables": [table("Low-level events", [col("name", "Reservoir"), col("start", "From (IST)"), col("end", "To (IST)"), col("hours", "Duration", "h", True),
+                                                  col("lowest", "Lowest level", "m", True)], rows, None if rows else "No reservoir fell below the low-level limit."),
+                       table("By reservoir", [col("name", "Reservoir"), col("lowest", "Lowest level", "m", True), col("events", "Events", None, True), col("hours", "Hours below limit", "h", True),
+                                              col("status", "Status")], summ)],
+            "notes": [f"Low level = below the RESERVOIR_LOW alert threshold ({low:g} m). WaterGrid has no separate 'dry tank' level, so a dry tank cannot be told apart from a low one.",
+                      "A reservoir whose sensor never changes level is not assessed: a constant reading would look like a continuous event."]}
+
+
+@report(60, 7, "Reservoir Water Balance Report", "Reconcile inflow, outflow and storage changes", status="needs_data",
+        needs="Inlet and outlet meters and tank geometry for each reservoir")
+def r_rs_waterbalance(d: Data, p: dict) -> dict:
+    rs, _ = _res_daily(d)
+    pts = d.points([r["tag"]["num"] for r in rs if r["tag"]])
+    rows = []
+    for r in rs:
+        v = pts.get(r["tag"]["num"], []) if r["tag"] else []
+        rows.append({"name": r["name"], "inflow": NOT_RECORDED, "outflow": NOT_RECORDED, "change_m": _r(v[-1][1] - v[0][1], 2) if len(v) > 1 else None,
+                     "change_vol": NOT_RECORDED, "diff": NOT_RECORDED})
+    return {"kpis": [kpi("Reservoirs that can be balanced", 0, f"of {len(rows)}", None, "warn")],
+            "chart": None,
+            "tables": [table("Water balance", [col("name", "Reservoir"), col("inflow", "Inflow"), col("outflow", "Outflow"), col("change_m", "Level change (measured)", "m", True),
+                                               col("change_vol", "Storage change"), col("diff", "Unexplained difference")], rows)],
+            "notes": ["A balance needs inflow, outflow and the storage change in m³. Only the level change is measured, so no balance or difference is calculated."]}
+
+
+# ---- 8. Distribution, Pipeline & Leakage
+@report(61, 8, "Bulk Water Distribution Report", "Monitor water distributed through major pipelines")
+def r_ds_bulk(d: Data, p: dict) -> dict:
+    a, b = _ds_summary(d, p), _ds_types(d, p)
+    a["kpis"][2] = kpi("Largest consumer type", b["kpis"][1]["value"])
+    a["tables"] = [a["tables"][0], b["tables"][0], b["tables"][1]]
+    a["notes"] += b["notes"]
+    return a
+
+
+@report(64, 8, "Flow Meter Performance Report", "Monitor flow rate, totaliser and measurement availability")
+def r_ds_meters(d: Data, p: dict) -> dict:
+    flows = [t for t in d.tags() if re.fullmatch(r"(FM\d+_)?FLOW_RATE", t["code"])]
+    nums = [t["num"] for t in flows]
+    stats = {r["tag_num"]: r for r in d.conn.execute(
+        """select tag_num, count(*) n, count(distinct (ts at time zone 'Asia/Kolkata')::date) days, count(*) filter (where value <= %s) zero, max(value) mx, max(ts) last
+           from wg.observation where tag_num = any(%s) and ts >= %s and ts < %s and quality & %s = 0 group by 1""", (FLOW_ON, nums, d.t0, d.t1, d.bad)).fetchall()} if nums else {}
+    tots = {(t["site"], t["code"][:-len("TOTALIZER")]): t["num"] for t in d.tags() if re.fullmatch(r"(FM\d+_)?TOTALIZER", t["code"])}
+    falls = {r["tag_num"]: r["falls"] for r in d.conn.execute(
+        """select tag_num, count(*) filter (where value < prev) falls from (select tag_num, value, lag(value) over (partition by tag_num order by ts) prev from wg.observation
+           where tag_num = any(%s) and ts >= %s and ts < %s and quality & %s = 0) x group by 1""", (list(tots.values()), d.t0, d.t1, d.bad)).fetchall()} if tots else {}
+    rows = []
+    for t in flows:
+        s = stats.get(t["num"])
+        key, tn = (t["site"], t["code"][:-len("FLOW_RATE")]), None
+        tn = tots.get(key)
+        f = falls.get(tn) if tn else None
+        rows.append({"meter": f"{t['site_name']}" + (f" ({t['code'].split('_')[0]})" if t["code"] != "FLOW_RATE" else ""), "days": int(s["days"]) if s else 0,
+                     "avail": pct(int(s["days"]), len(d.days)) if s else 0.0, "n": int(s["n"]) if s else 0, "zero": pct(int(s["zero"]), int(s["n"])) if s else None,
+                     "mx": _r(float(s["mx"]), 1) if s else None, "last": _ist(s["last"]) if s else "No reading", "falls": f if tn else None,
+                     "status": "No readings in this period" if not s else f"Totaliser fell {f} time(s): reset or fault" if f else "Reading"})
+    ok = [r for r in rows if r["n"]]
+    return {"kpis": [kpi("Flow meters reporting", f"{len(ok)} / {len(rows)}", None, None, "good" if rows and len(ok) == len(rows) else "warn"),
+                     kpi("Average availability", _r(sum(r["avail"] for r in rows) / len(rows)) if rows else None, "%", "days with a reading"),
+                     kpi("Totaliser faults", sum(1 for r in rows if r["falls"]), None, "totaliser decreased", "bad" if any(r["falls"] for r in rows) else "good")],
+            "chart": chart("bar", "meter", [("avail", "Availability (%)")], rows, "%", "Measurement availability by meter"),
+            "tables": [table("Flow meters", [col("meter", "Meter"), col("days", "Days with readings", None, True), col("avail", "Availability", "%", True), col("n", "Readings", None, True),
+                                             col("zero", "Zero-flow readings", "%", True), col("mx", "Max flow", "m³/h", True), col("last", "Last reading (IST)"),
+                                             col("falls", "Totaliser decreases", None, True), col("status", "Status")], rows, None if rows else "No flow meter is registered.")],
+            "notes": ["Availability = days with at least one good reading ÷ days in the period. Zero-flow readings are flow at or below 1 m³/h, which can be a real stop or a fault.",
+                      "A totaliser should only increase; a decrease means a reset, rollover or fault. Accuracy against a reference meter is not recorded."]}
+
+
+@report(65, 8, "Transmission & Distribution Water Balance Report", "Calculate unexplained differences between measured boundaries", status="partial",
+        needs="Meters on every delivery point and the pipeline topology (which meter feeds which)")
+def r_ds_td_balance(d: Data, p: dict) -> dict:
+    prod = wtp_production(d)
+    tm_pts, tm = _bulk(d, ("trunk_main",))
+    trans = []
+    for day in d.days:
+        a = prod.get(day)
+        vs = [tm[x["code"]][day]["m3"] for x in tm_pts if day in tm[x["code"]] and tm[x["code"]][day]["m3"] is not None]
+        b = sum(vs) if vs else None
+        if a is None and b is None:
+            continue
+        diff = a - b if a is not None and b is not None else None
+        trans.append({"day": _fmt_day(day), "prod": _r(a), "trunk": _r(b), "diff": _r(diff), "diff_pct": pct(diff, a)})
+    pts, _, dist, _n = _consumer_balance(d)
+    full = [r for r in dist if r["full"] and r["diff"] is not None]
+    return {"kpis": [kpi("Treated water produced", total(r["prod"] for r in dist), "m³"), kpi("Through the trunk main", total(r["trunk"] for r in trans), "m³"),
+                     kpi("Delivered through meters", total(r["sold"] for r in dist), "m³"),
+                     kpi("Days with every delivery meter", f"{len(full)} / {len(dist)}", None, None, "good" if dist and len(full) == len(dist) else "warn")],
+            "chart": chart("bar", "day", [("prod", "Produced (m³)"), ("sold", "Delivered (m³)")], dist, "m³", "Produced vs delivered"),
+            "tables": [table("Transmission: WTP outlet to trunk main", [col("day", "Day"), col("prod", "WTP outlet", "m³", True), col("trunk", "Trunk main", "m³", True),
+                                                                      col("diff", "Difference", "m³", True), col("diff_pct", "Difference", "%", True)], trans,
+                             None if trans else "No WTP or trunk main readings in this period."),
+                       table("Distribution: WTP outlet to consumer meters", [col("day", "Day"), col("prod", "Produced", "m³", True), col("sold", "Delivered (metered)", "m³", True),
+                                                                            col("n", "Meters reporting", None, True), col("of", "Of", None, True), col("diff", "Difference", "m³", True),
+                                                                            col("diff_pct", "Difference", "%", True), col("status", "Status")], dist,
+                             None if dist else "No production or delivery readings in this period.")],
+            "notes": ["Boundaries: WTP clear water outlet, trunk main meter, and the branch line, municipal, industrial, housing and office meters. Which meter feeds which is not "
+                      "recorded, so the trunk main may carry only part of the plant output.",
+                      "The difference includes unmetered use, storage change, meter error and any leakage. It is an unexplained difference, not a measured loss."]}
+
+
+@report(66, 8, "Suspected Pipeline Leakage Report", "Identify potential leakage locations", status="partial",
+        needs="Pressure and acoustic leak data, network topology and field verification to locate a leak")
+def r_ds_leakage(d: Data, p: dict) -> dict:
+    u, n = _ds_unaccounted(d, p), r_ds_night(d, p)
+    return {"kpis": [u["kpis"][0], u["kpis"][1], n["kpis"][2]],
+            "chart": n["chart"],
+            "tables": [u["tables"][0], n["tables"][0], _gap_table("Needed to locate a leak", ("Network pressure along the pipeline", "Acoustic or correlator survey", "Valve and pipe asset register", "Field verification"))],
+            "notes": ["Two indicators are shown: unaccounted water on days when every consumer meter reported, and the night-to-average flow ratio at each meter.",
+                      "Neither says where a leak is. They are reasons to inspect a section, and a high night flow can also be legitimate night use."]}
+
+
+@report(68, 8, "Valve Operation & Condition Report", "Track valve status and operational exceptions", status="needs_data",
+        needs="Valve register, valve position or status signals and operation records")
+def r_ds_valves(d: Data, p: dict) -> dict:
+    stops = _line_report(d, ("branch_line", "trunk_main"), "Pipeline meters")["tables"][1]
+    return {"kpis": [kpi("Valves with status data", 0, None, "no valve is monitored", "warn"), kpi("Pipeline interruptions (measured)", len(stops["rows"]))],
+            "chart": None,
+            "tables": [_gap_table("Valve records", ("Valve register", "Open / closed status", "Last operation", "Condition", "Operational exceptions")),
+                       table("Interruptions seen on pipeline meters (context only)", stops["columns"], stops["rows"], stops["note"])],
+            "notes": ["No valve is recorded or monitored in WaterGrid. Interruptions are real flow stops, but they are not evidence of a valve operation."]}
+
+
+@report(69, 8, "Tail-End Water Supply Report", "Verify water availability at remote distribution points", status="needs_data",
+        needs="Designation of tail-end points and pressure or tap-level verification there")
+def r_ds_tail(d: Data, p: dict) -> dict:
+    pts, daily = _bulk(d, CONSUMER_TYPES)
+    rows = [{"name": x["name"], "type": BULK_LABEL[x["site_type"]], "days": len(daily[x["code"]]), "m3": total(v["m3"] for v in daily[x["code"]].values()),
+             "tail": NOT_RECORDED, "verify": NOT_RECORDED} for x in pts]
+    return {"kpis": [kpi("Tail-end points designated", 0, None, None, "warn"), kpi("Delivery points with a meter", len(rows)),
+                     kpi("Water delivered at those meters", total(r["m3"] for r in rows), "m³")],
+            "chart": None,
+            "tables": [table("Delivery points", [col("name", "Delivery point"), col("type", "Type"), col("days", "Days with flow data", None, True), col("m3", "Water delivered", "m³", True),
+                                                 col("tail", "Tail-end point?"), col("verify", "Pressure / tap verification")], rows, None if rows else "No delivery meter is registered.")],
+            "notes": ["WaterGrid does not record which points are tail ends, nor any pressure or tap check there. Delivery at the metered points is shown for context only; "
+                      "it does not show that water reaches a tail end."]}
+
+
+# ================================================================================================ 9-11 shared helpers
+
+COMM_GAP_MIN = 60      # minutes without a reading from every sensor of a device = communication failure (devices send at least every 15 min)
+ACTIVE_HOURS = 24      # a device is Active if it sent a good reading in the last 24 hours of the period
+FLAG_OUT_OF_RANGE, FLAG_SPIKE = 1, 8
+
+
+def _clean_error(text: str | None, n: int = 160) -> str | None:
+    """Strip connection strings and passwords from an error before it is shown."""
+    if not text:
+        return text
+    text = re.sub(r"\w+://\S+", "<url>", text)
+    return re.sub(r"(?i)(password|passwd|secret|token)\s*[=:]\s*\S+", r"\1=<hidden>", text)[:n]
+
+
+def _end(d: Data) -> datetime:
+    return min(d.t1, d.data_end)           # time after the newest stored reading is not counted as an outage
+
+
+def _devices(d: Data) -> list[dict]:
+    return d.conn.execute(
+        """select dv.id, dv.code, dv.name, dv.vendor, dv.vendor_device_id vid, dv.vendor_device_type vtype, dv.status, dv.added_on,
+                  dv.last_calibration_on lastcal, dv.calibration_interval_days intv, s.code site, s.name site_name, s.site_type,
+                  extensions.st_y(s.location::extensions.geometry) lat, extensions.st_x(s.location::extensions.geometry) lon,
+                  (select count(*) from wg.tag t where t.device_id = dv.id) tags,
+                  (select string_agg(distinct t.quantity, ', ' order by t.quantity) from wg.tag t where t.device_id = dv.id) measures
+           from wg.device dv join wg.site s on s.id = dv.site_id where dv.merged_into is null and s.merged_into is null order by s.name, dv.name""").fetchall()
+
+
+def _dev_last(d: Data) -> dict:
+    end = _end(d)
+    return {r["device_id"]: r for r in d.conn.execute(
+        """select t.device_id, min(o.ts) first_ts, max(o.ts) last_ts, count(*) filter (where o.ts >= %s) n from wg.observation o join wg.tag t on t.num = o.tag_num
+           where o.quality & %s = 0 and o.ts <= %s group by 1""", (d.t0, d.bad, end)).fetchall()}
+
+
+def _dev_gaps(d: Data) -> dict:
+    """Communication failures per device: every stretch over COMM_GAP_MIN minutes with no good reading from any of its sensors."""
+    end, t0, gap = _end(d), d.t0, timedelta(minutes=COMM_GAP_MIN)
+    out = {dv["id"]: {"gaps": [], "readings": False} for dv in _devices(d)}
+    if end <= t0:
+        return out
+    base = (t0 - timedelta(days=1), end, d.bad)
+    ext = {r["device_id"]: r for r in d.conn.execute(
+        """select t.device_id, min(o.ts) first_all, min(o.ts) filter (where o.ts >= %s) first_in, max(o.ts) last_ts from wg.observation o join wg.tag t on t.num = o.tag_num
+           where o.ts >= %s and o.ts <= %s and o.quality & %s = 0 group by 1""", (t0, *base)).fetchall()}
+    for r in d.conn.execute(
+            """with x as (select distinct t.device_id, o.ts from wg.observation o join wg.tag t on t.num = o.tag_num where o.ts >= %s and o.ts <= %s and o.quality & %s = 0),
+                    y as (select device_id, ts, lag(ts) over (partition by device_id order by ts) prev from x)
+               select device_id, prev, ts from y where prev is not null and ts - prev > make_interval(mins => %s) order by device_id, ts""", (*base, COMM_GAP_MIN)).fetchall():
+        s, e = max(r["prev"], t0), min(r["ts"], end)
+        if e > s:
+            out[r["device_id"]]["gaps"].append((s, e))
+    for dev, r in ext.items():
+        o = out.setdefault(dev, {"gaps": [], "readings": False})
+        o["readings"] = r["first_in"] is not None or r["last_ts"] >= t0
+        if r["first_all"] >= t0 and r["first_in"] - t0 > gap:
+            o["gaps"].append((t0, r["first_in"]))
+        if end - r["last_ts"] > gap:
+            o["gaps"].append((max(r["last_ts"], t0), end))
+    for dev, o in out.items():
+        if not o["readings"] and not o["gaps"]:
+            o["gaps"].append((t0, end))
+        o["down"] = sum((e - s).total_seconds() for s, e in o["gaps"])
+    return out
+
+
+# ================================================================================================ 9. Electricity & Energy
+
+def _energy_assets(d: Data) -> list[dict]:
+    """Every site with energy meters: daily kWh (station counter, else the sum of its meters) and each meter's own daily values."""
+    codes: dict[str, set] = defaultdict(set)
+    for t in d.tags():
+        codes[t["site"]].add(t["code"])
+    out = []
+    for s in d.sites():
+        ec = ["STATION_DAILY_KWH"] if "STATION_DAILY_KWH" in codes[s["code"]] else sorted(c for c in codes[s["code"]] if re.fullmatch(r"EM\d+_DAILY_KWH", c))
+        if not ec:
+            continue
+        got = counter_daily(d, s["code"], ec)
+        energy = {day: sum(got[c][day] for c in ec if day in got[c]) for day in d.days if any(day in got[c] for c in ec)}
+        out.append({"site": s["code"], "name": s["name"], "type": s["site_type"], "codes": ec, "meters": got, "energy": energy})
+    return out
+
+
+def _asset_volume(d: Data) -> dict[str, dict]:
+    vol = {s["site"]: s["volume"] for s in _stations(d)}
+    vol[WTP_SITE] = wtp_production(d)
+    return vol
+
+
+@report(71, 9, "Daily Electricity Consumption Report", "Daily energy consumption across assets")
+def r_en_daily(d: Data, p: dict) -> dict:
+    assets = _energy_assets(d)
+    rows = [{"day": _fmt_day(day), **{a["site"]: _r(a["energy"].get(day), 1) for a in assets}, "total": _r(sum(a["energy"].get(day, 0) for a in assets), 1),
+             "n": sum(day in a["energy"] for a in assets)} for day in d.days if any(day in a["energy"] for a in assets)]
+    summ = [{"asset": a["name"], "type": a["type"], "meters": len(a["codes"]), "days": len(a["energy"]), "kwh": _r(sum(a["energy"].values()), 0),
+             "avg": _r(sum(a["energy"].values()) / len(a["energy"]), 0) if a["energy"] else None} for a in assets]
+    top = sorted((a for a in assets if a["energy"]), key=lambda a: -sum(a["energy"].values()))[:6]
+    return {"kpis": [kpi("Energy used", total(r["kwh"] for r in summ), "kWh", f"{len([a for a in assets if a['energy']])} assets with readings", "good" if rows else "warn"),
+                     kpi("Average per day", _r(sum(r["total"] for r in rows) / len(rows), 0) if rows else None, "kWh"),
+                     kpi("Highest day", max(rows, key=lambda r: r["total"])["day"] if rows else None, None, f"{max(r['total'] for r in rows)} kWh" if rows else None)],
+            "chart": chart("stacked", "day", [(a["site"], a["name"]) for a in top], rows, "kWh", "Daily energy by asset") if rows else None,
+            "tables": [table("By asset", [col("asset", "Asset"), col("type", "Type"), col("meters", "Meters", None, True), col("days", "Days with readings", None, True),
+                                          col("kwh", "Energy", "kWh", True), col("avg", "Average per day", "kWh", True)], summ,
+                             None if summ else "No energy meter is registered."),
+                       table("Daily energy (kWh)", [col("day", "Day")] + [col(a["site"], a["name"], "kWh", True) for a in assets if a["energy"]] +
+                             [col("total", "Total", "kWh", True), col("n", "Assets reporting", None, True)], rows)],
+            "notes": ["Daily energy = the highest reading of each daily kWh counter for the IST day (the station counter, or the sum of its energy meters).",
+                      "A day with fewer assets reporting understates the total; a blank means no reading, not zero."]}
+
+
+@report(72, 9, "Pump-wise Energy Consumption Report", "Individual pump electricity utilisation", status="partial",
+        needs="Which energy meter feeds which pump (meter-to-pump mapping)")
+def r_en_pumps(d: Data, p: dict) -> dict:
+    assets = _energy_assets(d)
+    rows, hrs = [], []
+    for a in assets:
+        site_tot = sum(a["energy"].values())
+        for c in a["codes"]:
+            v = a["meters"][c]
+            rows.append({"asset": a["name"], "meter": c.replace("_DAILY_KWH", ""), "days": len(v), "kwh": _r(sum(v.values()), 0), "share": pct(sum(v.values()), site_tot) if site_tot else None,
+                         "pump": NOT_RECORDED})
+    for st in _stations(d):
+        hrs += [{"asset": st["name"], "pump": x.replace("P", "Pump "), "hours": _r(sum(h.values()), 1) if h else None} for x, h in st["hours"].items()]
+    for n, days in _cwph(d).items():
+        hrs.append({"asset": _plant_name(d), "pump": f"Pump {n}", "hours": _r(sum(v["hours"] or 0 for v in days.values()), 1) if days else None})
+    return {"kpis": [kpi("Energy meters", len(rows), None, None, "good" if rows else "warn"), kpi("Meters matched to a pump", 0, None, "mapping not recorded", "warn"),
+                     kpi("Energy used", total(r["kwh"] for r in rows), "kWh")],
+            "chart": chart("bar", "meter", [("kwh", "Energy (kWh)")], [{**r, "meter": f"{r['asset'][:12]} {r['meter']}"} for r in rows if r["kwh"]], "kWh", "Energy by meter"),
+            "tables": [table("Energy by meter", [col("asset", "Asset"), col("meter", "Energy meter"), col("pump", "Pump fed"), col("days", "Days", None, True), col("kwh", "Energy", "kWh", True),
+                                                 col("share", "Share of asset", "%", True)], rows, None if rows else "No energy meter readings in this period."),
+                       table("Pump running hours at the same assets", [col("asset", "Asset"), col("pump", "Pump"), col("hours", "Running hours", "h", True)], [h for h in hrs if h["hours"]])],
+            "notes": ["WaterGrid knows each energy meter but not which pump it feeds, so energy is reported per meter and not per pump. Dividing a meter's energy by one pump's "
+                      "hours would be a guess, so it is not done."]}
+
+
+@report(73, 9, "Pump House Energy Performance Report", "Compare energy performance across pump houses")
+def r_en_performance(d: Data, p: dict) -> dict:
+    rows = []
+    for st in _stations(d):
+        both = [day for day in d.days if st["energy"].get(day) is not None and (st["volume"].get(day) or 0) > 0]
+        if not st["energy"]:
+            continue
+        hrs = sum(_pump_hours_by_day(st).values())
+        k = sum(st["energy"][x] for x in both)
+        m = sum(st["volume"][x] for x in both)
+        rows.append({"station": st["name"], "days": len(both), "kwh": _r(k, 0), "m3": _r(m), "kwh_m3": round(k / m, 3) if m > 0 else None,
+                     "hours": _r(hrs, 1) if hrs else None, "kwh_h": _r(sum(st["energy"].values()) / hrs, 1) if hrs else None})
+    ranked = sorted((r for r in rows if r["kwh_m3"] is not None), key=lambda r: r["kwh_m3"])
+    fleet = sum(r["kwh"] for r in ranked) / sum(r["m3"] for r in ranked) if ranked and sum(r["m3"] for r in ranked) else None
+    for i, r in enumerate(ranked, 1):
+        r["rank"], r["vs"] = i, _r((r["kwh_m3"] / fleet - 1) * 100) if fleet else None
+    return {"kpis": [kpi("Pump houses with energy meters", len(rows), None, None, "good" if rows else "warn"), kpi("Fleet kWh per m³", round(fleet, 3) if fleet else None),
+                     kpi("Most efficient", ranked[0]["station"] if ranked else None, None, f"{ranked[0]['kwh_m3']} kWh/m³" if ranked else None)],
+            "chart": chart("bar", "station", [("kwh_m3", "kWh per m³")], ranked, "kWh/m³", "Energy per m³ by pump house"),
+            "tables": [table("Pump house comparison", [col("rank", "Rank (1 = lowest kWh/m³)", None, True), col("station", "Pump house"), col("days", "Days with both", None, True),
+                                                       col("kwh", "Energy", "kWh", True), col("m3", "Water pumped", "m³", True), col("kwh_m3", "kWh per m³", None, True),
+                                                       col("vs", "Against fleet", "%", True), col("hours", "Pump hours", "h", True), col("kwh_h", "kWh per running hour", None, True)],
+                             sorted(rows, key=lambda r: r.get("rank", 99)), None if rows else "No pump house has energy readings in this period.")],
+            "notes": ["Only days with both an energy and a flow reading are used for kWh per m³. 'Against fleet' compares a station with the combined average of the stations shown; "
+                      "stations pump different heads, so a higher value is a reason to look, not proof of waste."]}
+
+
+@report(74, 9, "Monthly Electricity Cost Report", "Track electricity expenditure", status="needs_data",
+        needs="Electricity tariff and the utility bills for each service connection", period="monthly")
+def r_en_cost(d: Data, p: dict) -> dict:
+    assets = _energy_assets(d)
+    agg: dict = {}
+    for a in assets:
+        for day, v in a["energy"].items():
+            k = (day.strftime("%Y-%m"), a["name"])
+            x = agg.setdefault(k, {"month": day.strftime("%b %Y"), "asset": a["name"], "kwh": 0.0, "days": 0, "cost": NOT_RECORDED, "bill": NOT_RECORDED})
+            x["kwh"] += v
+            x["days"] += 1
+    rows = [{**v, "kwh": _r(v["kwh"], 0)} for _, v in sorted(agg.items())]
+    months: dict = {}
+    for r in rows:
+        months[r["month"]] = months.get(r["month"], 0) + r["kwh"]
+    return {"kpis": [kpi("Energy used", total(r["kwh"] for r in rows), "kWh", None, "good" if rows else "warn"), kpi("Electricity cost", NOT_RECORDED, None, "no tariff or bill is recorded", "warn"),
+                     kpi("Months with readings", len(months))],
+            "chart": chart("bar", "month", [("kwh", "Energy (kWh)")], [{"month": k, "kwh": _r(v, 0)} for k, v in months.items()], "kWh", "Monthly energy"),
+            "tables": [table("Monthly energy and cost", [col("month", "Month"), col("asset", "Asset"), col("days", "Days with readings", None, True), col("kwh", "Energy", "kWh", True),
+                                                         col("cost", "Cost"), col("bill", "Utility bill")], rows, None if rows else "No energy readings in this period.")],
+            "notes": ["Energy is real. Cost needs the tariff and the bills, which WaterGrid does not hold, so no rupee figure is calculated or assumed."]}
+
+
+@report(75, 9, "Energy Consumption per Kilolitre Report", "Calculate electricity consumed per unit of delivered water")
+def r_en_per_kl(d: Data, p: dict) -> dict:
+    limit = _rule_threshold(d, "ENERGY_PER_M3_HIGH", 0.6)
+    vol, daily, summ = _asset_volume(d), [], []
+    for a in _energy_assets(d):
+        v = vol.get(a["site"])
+        if not v:
+            continue
+        both = [day for day in d.days if a["energy"].get(day) is not None and (v.get(day) or 0) > 0]
+        for day in both:
+            x = a["energy"][day] / v[day]
+            daily.append({"day": _fmt_day(day), "asset": a["name"], "kwh": _r(a["energy"][day], 1), "kl": _r(v[day]), "kwh_kl": round(x, 3), "flag": "Above alert limit" if x > limit else "Within limit"})
+        if both:
+            k, m = sum(a["energy"][x] for x in both), sum(v[x] for x in both)
+            summ.append({"asset": a["name"], "days": len(both), "kwh": _r(k, 0), "kl": _r(m), "kwh_kl": round(k / m, 3), "above": sum(1 for r in daily if r["asset"] == a["name"] and r["flag"] != "Within limit")})
+    return {"kpis": [kpi("Assets with a value", len(summ), None, None, "good" if summ else "warn"), kpi("Lowest kWh per kL", min((r["kwh_kl"] for r in summ), default=None)),
+                     kpi("Highest kWh per kL", max((r["kwh_kl"] for r in summ), default=None)),
+                     kpi("Days above limit", sum(r["above"] for r in summ), None, f"limit {limit:g} kWh/kL", "bad" if any(r["above"] for r in summ) else "good")],
+            "chart": chart("bar", "asset", [("kwh_kl", "kWh per kL")], summ, "kWh/kL", "Energy per kilolitre"),
+            "tables": [table("By asset", [col("asset", "Asset"), col("days", "Days", None, True), col("kwh", "Energy", "kWh", True), col("kl", "Water", "kL", True), col("kwh_kl", "kWh per kL", None, True),
+                                          col("above", "Days above limit", None, True)], summ, None if summ else "No asset has both energy and water readings in this period."),
+                       table("Daily", [col("day", "Day"), col("asset", "Asset"), col("kwh", "Energy", "kWh", True), col("kl", "Water", "kL", True), col("kwh_kl", "kWh per kL", None, True),
+                                       col("flag", "Against alert limit")], daily)],
+            "notes": ["1 kilolitre = 1 m³. Water = the pump house flow counters, or the WTP clear water outlet for the treatment plant. Assets with energy but no flow meter "
+                      f"(such as intake) are not listed. The limit is the WaterGrid alert threshold ({limit:g} kWh/kL), not a design figure."]}
+
+
+@report(76, 9, "Voltage, Current & Power Factor Report", "Monitor electrical operating conditions", status="needs_data",
+        needs="Voltage, current and power factor readings from the energy meters")
+def r_en_electrical(d: Data, p: dict) -> dict:
+    ele = [t for t in d.tags() if t["quantity"] in ("voltage", "current", "power_factor", "power")]
+    daily = d.daily([t["num"] for t in ele], "avg") if ele else {}
+    found = [{"sensor": f"{t['site_name']}: {t['name']}", "day": _fmt_day(day), "avg": _r(float(r["mean"]), 2), "lo": _r(float(r["lo"]), 2), "hi": _r(float(r["hi"]), 2)}
+             for t in ele for day, r in sorted(daily.get(t["num"], {}).items())]
+    meters = [{"asset": a["name"], "meters": len(a["codes"]), "kwh": _r(sum(a["energy"].values()), 0)} for a in _energy_assets(d)]
+    return {"kpis": [kpi("Voltage, current and power-factor channels", len(ele), None, "none recorded" if not ele else None, "warn" if not ele else "good"), kpi("Energy meters (kWh only)", sum(m["meters"] for m in meters))],
+            "chart": None,
+            "tables": [_gap_table("Electrical parameters", ("Phase voltage (R, Y, B)", "Phase current (R, Y, B)", "Power factor", "Frequency", "Voltage imbalance")),
+                       table("Electrical readings found", [col("sensor", "Channel"), col("day", "Day"), col("lo", "Min", None, True), col("avg", "Average", None, True), col("hi", "Max", None, True)], found,
+                             None if found else "WaterGrid has no voltage, current or power-factor channel."),
+                       table("What the energy meters do record", [col("asset", "Asset"), col("meters", "Meters", None, True), col("kwh", "Energy (kWh counter)", "kWh", True)], meters)],
+            "notes": ["The energy meters send only kWh counters, so electrical operating conditions cannot be monitored and no limit check is made."]}
+
+
+@report(77, 9, "Power Failure & Interruption Report", "Track electricity failures and associated supply interruptions", status="needs_data",
+        needs="A mains-supply or voltage signal at each site, to detect power failures")
+def r_en_failures(d: Data, p: dict) -> dict:
+    alerts = _alerts(d, rules=("POWER_NO_FLOW",))
+    stops = _line_report(d, ("branch_line", "trunk_main"), "Pipeline meters")["tables"][1]
+    return {"kpis": [kpi("Power failures detected", NOT_RECORDED, None, "no mains or voltage signal", "warn"), kpi("'Power used, no flow' alerts", len(alerts), None, None, "bad" if alerts else "good"),
+                     kpi("Supply interruptions measured", len(stops["rows"]), None, "pipeline meters, cause unknown")],
+            "chart": None,
+            "tables": [table("Alerts: power used but no flow measured", ALERT_COLS, _alert_rows(alerts), None if alerts else "No 'power used, no flow' alert in this period."),
+                       table("Supply interruptions on pipeline meters (context only)", stops["columns"], stops["rows"], stops["note"]),
+                       _gap_table("Not recorded", ("Mains supply on/off", "Voltage dips and phase failure", "Failure start and restoration time", "Cause (utility or site)"))],
+            "notes": ["A power failure cannot be seen without a supply signal, so none is reported. The alert and the interruptions are real but do not prove an electricity failure."]}
+
+
+@report(78, 9, "Energy Optimisation & Verified Savings Report", "Identify efficiency opportunities and measured savings", status="needs_data",
+        needs="A baseline period, the measures carried out, and a verification method for savings")
+def r_en_savings(d: Data, p: dict) -> dict:
+    vol, rows = _asset_volume(d), []
+    for a in _energy_assets(d):
+        v = vol.get(a["site"]) or {}
+        both = [day for day in d.days if a["energy"].get(day) is not None and (v.get(day) or 0) > 0]
+        if both:
+            rows.append({"asset": a["name"], "kwh_kl": round(sum(a["energy"][x] for x in both) / sum(v[x] for x in both), 3), "days": len(both)})
+    best = min((r["kwh_kl"] for r in rows), default=None)
+    for r in rows:
+        r["times"] = round(r["kwh_kl"] / best, 2) if best else None
+        r["saving"] = NOT_RECORDED
+    rows.sort(key=lambda r: r["kwh_kl"])
+    return {"kpis": [kpi("Verified savings", NOT_RECORDED, None, "no baseline or measure recorded", "warn"), kpi("Assets compared", len(rows)),
+                     kpi("Best kWh per kL", best, None, rows[0]["asset"] if rows else None)],
+            "chart": chart("bar", "asset", [("kwh_kl", "kWh per kL")], rows, "kWh/kL", "Energy per kilolitre by asset") if rows else None,
+            "tables": [table("Where energy use per kL differs (not savings)", [col("asset", "Asset"), col("days", "Days", None, True), col("kwh_kl", "kWh per kL", None, True),
+                                                                              col("times", "× the lowest asset", None, True), col("saving", "Verified saving")], rows,
+                             None if rows else "No asset has both energy and water readings in this period."),
+                       _gap_table("Needed to verify a saving", ("Baseline energy and water for a reference period", "Measures carried out and their dates", "Measured energy after the change", "Verification method"))],
+            "notes": ["Differences between assets are shown as a starting point for review. They are not savings: assets pump different heads and volumes. "
+                      "A saving is reported only when a baseline and a verified after-measure exist, and neither is recorded."]}
+
+
+# ================================================================================================ 10. IoT Devices & Sensors
+
+def _state(last: datetime | None, end: datetime) -> str:
+    return "No readings" if last is None else "Active" if end - last <= timedelta(hours=ACTIVE_HOURS) else "Inactive"
+
+
+@report(79, 10, "Complete IoT Device Inventory Report", "List installed devices, models, locations and purposes")
+def r_io_inventory(d: Data, p: dict) -> dict:
+    devs = _devices(d)
+    rows = [{"code": x["code"], "name": x["name"], "site": x["site_name"], "stype": x["site_type"], "vendor": x["vendor"], "vid": x["vid"], "model": x["vtype"] or NOT_RECORDED,
+             "measures": x["measures"] or "-", "tags": x["tags"], "status": x["status"], "loc": f"{x['lat']:.5f}, {x['lon']:.5f}" if x["lat"] is not None else NOT_RECORDED,
+             "added": x["added_on"].isoformat() if x["added_on"] else NOT_RECORDED, "cal": x["lastcal"].isoformat() if x["lastcal"] else NOT_RECORDED} for x in devs]
+    st = Counter(x["status"] for x in devs)
+    return {"kpis": [kpi("Devices", len(devs), None, f"{len({x['site'] for x in devs})} sites"), kpi("Sensor channels", sum(x["tags"] for x in devs)),
+                     kpi("Registry status", " · ".join(f"{k} {v}" for k, v in sorted(st.items())) or None)],
+            "chart": chart("bar", "k", [("n", "Devices")], [{"k": k, "n": v} for k, v in Counter(x["site_type"] for x in devs).items()], None, "Devices by site type"),
+            "tables": [table("Devices", [col("code", "Device"), col("name", "Name"), col("site", "Site"), col("stype", "Site type"), col("vendor", "Vendor"), col("vid", "Vendor device ID"),
+                                         col("model", "Model / type"), col("measures", "Measures"), col("tags", "Channels", None, True), col("status", "Registry status"), col("loc", "Location (lat, lon)"),
+                                         col("added", "Installed on"), col("cal", "Last calibration")], rows, None if rows else "No device is registered.")],
+            "notes": ["Source: the WaterGrid device registry (imported from Mirrant). Installation date is not held for any device, and location is the site's location, not the device's own."]}
+
+
+@report(80, 10, "Active & Inactive Device Report", "Identify communicating and non-communicating devices")
+def r_io_active(d: Data, p: dict) -> dict:
+    end, last = _end(d), _dev_last(d)
+    rows = []
+    for x in _devices(d):
+        a = last.get(x["id"])
+        s = _state(a["last_ts"] if a else None, end)
+        rows.append({"code": x["code"], "name": x["name"], "site": x["site_name"], "state": s, "last": _ist(a["last_ts"]) if a else "Never", "ago": _r((end - a["last_ts"]).total_seconds() / 3600, 1) if a else None,
+                     "n": int(a["n"]) if a else 0, "status": x["status"]})
+    c = Counter(r["state"] for r in rows)
+    return {"kpis": [kpi("Active", c["Active"], f"of {len(rows)}", f"sent a reading in the last {ACTIVE_HOURS} h", "good" if rows and c["Active"] == len(rows) else "warn"),
+                     kpi("Inactive", c["Inactive"], None, "silent for over 24 h", "bad" if c["Inactive"] else "good"), kpi("No readings", c["No readings"], None, "never reported", "warn" if c["No readings"] else "good")],
+            "chart": chart("bar", "k", [("n", "Devices")], [{"k": k, "n": c[k]} for k in ("Active", "Inactive", "No readings")], None, "Devices by communication state"),
+            "tables": [table("Device communication", [col("code", "Device"), col("name", "Name"), col("site", "Site"), col("state", "State"), col("last", "Last good reading (IST)"),
+                                                      col("ago", "Hours before period end", "h", True), col("n", "Readings in period", None, True), col("status", "Registry status")], rows,
+                             None if rows else "No device is registered.")],
+            "notes": [f"Active = a good reading in the last {ACTIVE_HOURS} hours before the end of the period (or before the newest stored data, if earlier). "
+                      "'Registry status' is the device's configured status and can differ from what it is actually sending."]}
+
+
+@report(81, 10, "Device Communication Failure Report", "Track connectivity interruptions")
+def r_io_failures(d: Data, p: dict) -> dict:
+    devs, gaps, end = {x["id"]: x for x in _devices(d)}, _dev_gaps(d), _end(d)
+    eps, summ = [], []
+    for did, g in gaps.items():
+        x = devs.get(did)
+        if not x or not g["gaps"]:
+            continue
+        for s, e in sorted(g["gaps"]):
+            eps.append({"device": x["name"], "site": x["site_name"], "start": _ist(s), "end": _ist(e) if e < end else f"{_ist(e)} (still silent)", "hours": _r((e - s).total_seconds() / 3600, 2), "_s": s})
+        summ.append({"device": x["name"], "site": x["site_name"], "n": len(g["gaps"]), "hours": _r(g["down"] / 3600, 1), "longest": _r(max((e - s).total_seconds() for s, e in g["gaps"]) / 3600, 1),
+                     "never": "No readings in the period" if not g["readings"] else ""})
+    eps.sort(key=lambda r: r["_s"])
+    for r in eps:
+        r.pop("_s")
+    summ.sort(key=lambda r: -r["hours"])
+    return {"kpis": [kpi("Devices with a failure", len(summ), f"of {len(devs)}", None, "bad" if summ else "good"), kpi("Failures", len(eps)), kpi("Hours without communication", total(r["hours"] for r in summ), "h")],
+            "chart": chart("bar", "device", [("hours", "Hours silent")], summ[:10], "h", "Devices with the most silent hours"),
+            "tables": [table("By device", [col("device", "Device"), col("site", "Site"), col("n", "Failures", None, True), col("hours", "Hours silent", "h", True), col("longest", "Longest", "h", True),
+                                           col("never", "Note")], summ, None if summ else "Every device kept communicating."),
+                       table("Failures", [col("device", "Device"), col("site", "Site"), col("start", "From (IST)"), col("end", "To (IST)"), col("hours", "Duration", "h", True)], eps)],
+            "notes": [f"A failure is {COMM_GAP_MIN} minutes or more with no good reading from any sensor of the device. Devices send at least every 15 minutes, so a longer silence means the "
+                      "link or the device is down. Time after the newest stored reading is not counted."]}
+
+
+@report(82, 10, "Device Uptime & Downtime Report", "Calculate device availability")
+def r_io_uptime(d: Data, p: dict) -> dict:
+    devs, gaps, end = _devices(d), _dev_gaps(d), _end(d)
+    span = max((end - d.t0).total_seconds(), 0)
+    rows = []
+    for x in devs:
+        g = gaps.get(x["id"], {"gaps": [], "down": span})
+        rows.append({"code": x["code"], "name": x["name"], "site": x["site_name"], "up": _r(max(0.0, 100 - g["down"] / span * 100)) if span else None, "down": _r(g["down"] / 3600, 1),
+                     "n": len(g["gaps"]), "status": x["status"]})
+    ups = [r["up"] for r in rows if r["up"] is not None]
+    return {"kpis": [kpi("Average uptime", _r(sum(ups) / len(ups)) if ups else None, "%", None, "good" if ups and sum(ups) / len(ups) >= 95 else "warn"),
+                     kpi("Devices below 95%", sum(1 for u in ups if u < 95), f"of {len(rows)}", None, "bad" if any(u < 95 for u in ups) else "good"), kpi("Hours of downtime", total(r["down"] for r in rows), "h")],
+            "chart": chart("bar", "name", [("up", "Uptime (%)")], sorted([r for r in rows if r["up"] is not None], key=lambda r: r["up"])[:12], "%", "Lowest uptime"),
+            "tables": [table("Availability by device", [col("code", "Device"), col("name", "Name"), col("site", "Site"), col("up", "Uptime", "%", True), col("down", "Downtime", "h", True),
+                                                        col("n", "Failures", None, True), col("status", "Registry status")], rows, None if rows else "No device is registered.")],
+            "notes": ["Uptime = 100 % − downtime ÷ period. Downtime = the communication failures of R081 (silence of 60 minutes or more). A device with no readings counts as down for the whole period.",
+                      "Availability measures communication, not whether the sensors read correctly (see R083 and R084)."]}
+
+
+@report(83, 10, "Sensor-wise Performance Report", "Evaluate individual sensor channels")
+def r_io_sensors(d: Data, p: dict) -> dict:
+    tags = d.tags()
+    stats = {r["tag_num"]: r for r in d.conn.execute(
+        """select tag_num, count(*) filter (where quality & %s = 0) good, count(*) filter (where quality & %s <> 0) oor, count(*) filter (where quality & %s <> 0) spike,
+                  count(distinct (ts at time zone 'Asia/Kolkata')::date) filter (where quality & %s = 0) days, min(value) filter (where quality & %s = 0) lo,
+                  max(value) filter (where quality & %s = 0) hi, max(ts) filter (where quality & %s = 0) last
+           from wg.observation where ts >= %s and ts < %s group by 1""", (d.bad, FLAG_OUT_OF_RANGE, FLAG_SPIKE, d.bad, d.bad, d.bad, d.bad, d.t0, d.t1)).fetchall()}
+    rows = []
+    for t in tags:
+        s = stats.get(t["num"])
+        good = int(s["good"]) if s else 0
+        flat = bool(s) and good >= 20 and s["lo"] is not None and float(s["hi"]) - float(s["lo"]) == 0
+        rows.append({"sensor": f"{t['device_name']}: {t['code']}", "site": t["site_name"], "q": t["quantity"], "good": good, "oor": int(s["oor"]) if s else 0, "spike": int(s["spike"]) if s else 0,
+                     "avail": pct(int(s["days"]), len(d.days)) if s else 0.0, "last": _ist(s["last"]) if s and s["last"] else "No reading",
+                     "status": "No readings in this period" if not good else "Flat: value never changed" if flat else "Fault flags raised" if s["oor"] or s["spike"] else "Reading"})
+    by_q = defaultdict(lambda: {"n": 0, "ok": 0, "bad": 0, "flat": 0})
+    for r in rows:
+        b = by_q[r["q"]]
+        b["n"] += 1
+        b["ok"] += r["good"] > 0
+        b["bad"] += r["oor"] + r["spike"]
+        b["flat"] += r["status"].startswith("Flat")
+    summ = [{"q": k, "n": v["n"], "ok": v["ok"], "bad": v["bad"], "flat": v["flat"]} for k, v in sorted(by_q.items())]
+    ok = sum(r["good"] > 0 for r in rows)
+    return {"kpis": [kpi("Channels reporting", f"{ok} / {len(rows)}", None, None, "good" if rows and ok == len(rows) else "warn"), kpi("Fault-flagged readings", sum(r["oor"] + r["spike"] for r in rows), None, "out of range or spike"),
+                     kpi("Flat channels", sum(r["status"].startswith("Flat") for r in rows), None, "value never changed", "warn" if any(r["status"].startswith("Flat") for r in rows) else "good")],
+            "chart": chart("bar", "q", [("ok", "Channels reporting"), ("n", "Channels")], summ, None, "Channels by measurement type"),
+            "tables": [table("By measurement type", [col("q", "Measurement"), col("n", "Channels", None, True), col("ok", "Reporting", None, True), col("bad", "Fault-flagged readings", None, True),
+                                                     col("flat", "Flat", None, True)], summ),
+                       table("Every channel", [col("sensor", "Sensor"), col("site", "Site"), col("q", "Measures"), col("good", "Good readings", None, True), col("oor", "Out of range", None, True),
+                                               col("spike", "Spikes", None, True), col("avail", "Days with data", "%", True), col("last", "Last good reading (IST)"), col("status", "Status")], rows)],
+            "notes": ["Good readings exclude out-of-range and spike readings. A channel is flat when it has at least 20 good readings and they never changed; this can be a stuck sensor or a "
+                      "quantity that genuinely did not move (for example a closed valve)."]}
+
+
+@report(84, 10, "Zero Reading & Abnormal Reading Report", "Differentiate genuine zero measurements from anomalies", status="partial",
+        needs="The operating state of each sensed asset, to tell a genuine zero from a fault at every channel")
+def r_io_zero(d: Data, p: dict) -> dict:
+    tags = d.tags()
+    st = {r["tag_num"]: r for r in d.conn.execute(
+        """select tag_num, count(*) filter (where quality & %s = 0) good, count(*) filter (where quality & %s = 0 and value = 0) zero, count(*) filter (where quality & %s = 0 and value < 0) neg,
+                  count(*) filter (where quality & %s <> 0) oor, count(*) filter (where quality & %s <> 0) spike
+           from wg.observation where ts >= %s and ts < %s group by 1""", (d.bad, d.bad, d.bad, FLAG_OUT_OF_RANGE, FLAG_SPIKE, d.t0, d.t1)).fetchall()}
+    rows = []
+    for t in tags:
+        s = st.get(t["num"])
+        if s and (s["zero"] or s["neg"] or s["oor"] or s["spike"]):
+            rows.append({"sensor": f"{t['device_name']}: {t['code']}", "site": t["site_name"], "q": t["quantity"], "n": int(s["good"]), "zero": int(s["zero"]), "zshare": pct(int(s["zero"]), int(s["good"])),
+                         "neg": int(s["neg"]), "oor": int(s["oor"]), "spike": int(s["spike"]),
+                         "read": "Abnormal: negative or flagged readings" if s["neg"] or s["oor"] or s["spike"] else "Zero readings: genuine only if the asset was off"})
+    rows.sort(key=lambda r: -(r["neg"] + r["oor"] + r["spike"] + r["zero"]))
+    idle = r_ph_idle(d, p)["tables"][0]
+    return {"kpis": [kpi("Channels with zero readings", sum(1 for r in rows if r["zero"]), None, None, "neutral"), kpi("Channels with abnormal readings", sum(1 for r in rows if r["neg"] or r["oor"] or r["spike"]), None, "negative, out of range or spike", "bad" if any(r["neg"] or r["oor"] or r["spike"] for r in rows) else "good"),
+                     kpi("Suspect zero-flow days", len(idle["rows"]), None, "pumps ran but flow read zero or no flow", "bad" if idle["rows"] else "good")],
+            "chart": None,
+            "tables": [table("Channels with zero or abnormal readings", [col("sensor", "Sensor"), col("site", "Site"), col("q", "Measures"), col("n", "Good readings", None, True), col("zero", "Zero", None, True),
+                                                                          col("zshare", "Zero share", "%", True), col("neg", "Negative", None, True), col("oor", "Out of range", None, True),
+                                                                          col("spike", "Spikes", None, True), col("read", "Reading")], rows, None if rows else "No zero or abnormal readings in this period."),
+                       table("Zero flow while pumps ran (a zero that is not genuine)", idle["columns"], idle["rows"], idle["note"])],
+            "notes": ["A zero is genuine when the asset is off and an anomaly when it is running. WaterGrid can compare only where it has both: pump houses (pump hours against flow). "
+                      "Elsewhere a zero is listed but not judged."]}
+
+
+@report(85, 10, "Sensor Calibration Due Report", "Identify sensors requiring calibration", status="partial",
+        needs="Last calibration dates for the devices that have none")
+def r_io_calibration(d: Data, p: dict) -> dict:
+    asof = d.end
+    cert = {r["device_id"]: r for r in d.conn.execute("select distinct on (device_id) device_id, certificate_ref, valid_to, state from wg.calibration order by device_id, valid_to desc nulls last").fetchall()}
+    rows = []
+    for x in _devices(d):
+        due = x["lastcal"] + timedelta(days=x["intv"]) if x["lastcal"] and x["intv"] else None
+        c = cert.get(x["id"])
+        left = (due - asof).days if due else None
+        rows.append({"code": x["code"], "name": x["name"], "site": x["site_name"], "last": x["lastcal"].isoformat() if x["lastcal"] else NOT_RECORDED, "intv": x["intv"],
+                     "due": due.isoformat() if due else NOT_RECORDED, "left": left, "cert": f"{c['certificate_ref']} ({c['state']}, to {c['valid_to']})" if c else NOT_RECORDED,
+                     "status": "Calibration unknown: no date recorded" if not x["lastcal"] else "No interval recorded" if not x["intv"] else f"Overdue by {-left} days" if left < 0 else
+                     f"Due in {left} days" if left <= 30 else "Calibrated"})
+    rows.sort(key=lambda r: (r["left"] is None, r["left"] if r["left"] is not None else 0))
+    return {"kpis": [kpi("Overdue", sum(r["status"].startswith("Overdue") for r in rows), f"of {len(rows)}", None, "bad" if any(r["status"].startswith("Overdue") for r in rows) else "good"),
+                     kpi("Due in 30 days", sum(r["status"].startswith("Due") for r in rows)), kpi("Calibration unknown", sum(r["status"].startswith("Calibration unknown") for r in rows), None, None, "warn")],
+            "chart": chart("bar", "k", [("n", "Devices")], [{"k": k, "n": v} for k, v in Counter("Overdue" if r["status"].startswith("Overdue") else "Due in 30 days" if r["status"].startswith("Due") else "Calibrated" if r["status"] == "Calibrated" else "Unknown" for r in rows).items()], None, "Devices by calibration status"),
+            "tables": [table("Calibration status", [col("code", "Device"), col("name", "Name"), col("site", "Site"), col("last", "Last calibration"), col("intv", "Interval", "days", True), col("due", "Next due"),
+                                                    col("left", "Days left", "days", True), col("cert", "Certificate"), col("status", "Status")], rows, None if rows else "No device is registered.")],
+            "notes": [f"Next due = last calibration + the device's calibration interval. Days left are counted to {asof:%d %b %Y}, the end of the period.",
+                      "Certificates come from the calibration register (empty today). Devices with no recorded calibration date cannot be judged."]}
+
+
+@report(86, 10, "Gateway & Network Connectivity Report", "Monitor gateways, routers and communication infrastructure", status="needs_data",
+        needs="Gateways, routers and SIMs: their register, signal strength and link status")
+def r_io_gateways(d: Data, p: dict) -> dict:
+    end, last = _end(d), _dev_last(d)
+    sites: dict = {}
+    for x in _devices(d):
+        a = last.get(x["id"])
+        s = sites.setdefault(x["site"], {"site": x["site_name"], "type": x["site_type"], "devices": 0, "active": 0, "last": None, "gateway": NOT_RECORDED, "signal": NOT_RECORDED})
+        s["devices"] += 1
+        s["active"] += _state(a["last_ts"] if a else None, end) == "Active"
+        if a and (s["last"] is None or a["last_ts"] > s["last"]):
+            s["last"] = a["last_ts"]
+    rows = [{**s, "last": _ist(s["last"]) if s["last"] else "No reading"} for s in sites.values()]
+    return {"kpis": [kpi("Gateways recorded", 0, None, "no gateway or router is registered", "warn"), kpi("Sites communicating", f"{sum(1 for r in rows if r['active'])} / {len(rows)}", None, "at least one active device")],
+            "chart": None,
+            "tables": [table("Communication by site", [col("site", "Site"), col("type", "Type"), col("devices", "Devices", None, True), col("active", "Active devices", None, True),
+                                                       col("last", "Last reading (IST)"), col("gateway", "Gateway / router"), col("signal", "Signal strength")], rows),
+                       _gap_table("Not recorded", ("Gateway and router register", "SIM and network provider", "Signal strength and link quality", "Gateway uptime"))],
+            "notes": ["Devices report straight to Mirrant Cloud and WaterGrid sees only their readings, so network equipment cannot be monitored. Per-site communication is derived from the device readings."]}
+
+
+@report(87, 10, "IoT Hardware Lifecycle & Replacement Report", "Track equipment age, condition and replacement requirements", status="needs_data",
+        needs="Installation dates, warranty, condition assessments and replacement plans for each device")
+def r_io_lifecycle(d: Data, p: dict) -> dict:
+    iss = Counter(r["device_id"] for r in d.conn.execute(
+        "select t.device_id from wg.quality_issue i join wg.tag t on t.id = i.tag_id where i.status <> 'resolved' and i.started_at < %s", (d.t1,)).fetchall())
+    rows = [{"code": x["code"], "name": x["name"], "site": x["site_name"], "type": x["vtype"] or NOT_RECORDED, "status": x["status"], "issues": iss.get(x["id"], 0), "installed": NOT_RECORDED,
+             "age": NOT_RECORDED, "condition": NOT_RECORDED, "replace": NOT_RECORDED} for x in _devices(d)]
+    return {"kpis": [kpi("Devices with an age", 0, f"of {len(rows)}", "no installation date is recorded", "warn"), kpi("Devices with open data issues", sum(1 for r in rows if r["issues"]), None, None, "warn" if any(r["issues"] for r in rows) else "good"),
+                     kpi("Registry status not active", sum(r["status"] != "active" for r in rows))],
+            "chart": None,
+            "tables": [table("Device lifecycle", [col("code", "Device"), col("name", "Name"), col("site", "Site"), col("type", "Model"), col("installed", "Installed on"), col("age", "Age"),
+                                                  col("condition", "Condition"), col("replace", "Replacement due"), col("status", "Registry status"), col("issues", "Open data issues", None, True)], rows)],
+            "notes": ["Age, condition and replacement need installation and maintenance records that WaterGrid does not hold, so none is estimated. Registry status and open data-quality issues are real."]}
+
+
+@report(88, 10, "IoT Device Installation & Commissioning Report", "Track installation, testing and commissioning status", status="partial",
+        needs="Installation dates and test or commissioning sign-off records for each device")
+def r_io_commissioning(d: Data, p: dict) -> dict:
+    last = _dev_last(d)
+    rows = []
+    for x in _devices(d):
+        a = last.get(x["id"])
+        rows.append({"code": x["code"], "name": x["name"], "site": x["site_name"], "status": x["status"], "first": _ist(a["first_ts"]) if a else "No reading yet", "installed": NOT_RECORDED, "signoff": NOT_RECORDED,
+                     "stage": "Mapping pending: not commissioned" if x["status"] == "pending_mapping" else "Reporting data" if a else "Registered, no data yet"})
+    c = Counter(r["stage"] for r in rows)
+    return {"kpis": [kpi("Reporting data", c["Reporting data"], f"of {len(rows)}", None, "good"), kpi("Mapping pending", c["Mapping pending: not commissioned"], None, None, "warn" if c["Mapping pending: not commissioned"] else "good"),
+                     kpi("Registered, no data yet", c["Registered, no data yet"], None, None, "warn" if c["Registered, no data yet"] else "good")],
+            "chart": chart("bar", "k", [("n", "Devices")], [{"k": k, "n": v} for k, v in c.items()], None, "Devices by commissioning stage"),
+            "tables": [table("Commissioning status", [col("code", "Device"), col("name", "Name"), col("site", "Site"), col("status", "Registry status"), col("first", "First reading seen (IST)"),
+                                                      col("stage", "Stage"), col("installed", "Installed on"), col("signoff", "Commissioning sign-off")], rows)],
+            "notes": ["Stage comes from the registry status and whether the device has ever sent a reading. Installation dates and test or sign-off records are not stored, so they are not shown."]}
+
+
+# ================================================================================================ 11. Integration & Data Quality
+
+def _batches(d: Data) -> list[dict]:
+    """Import batches whose data overlaps the period."""
+    return d.conn.execute(
+        """select b.id, b.source, b.file_name, b.status, b.skipped_reason, b.error, b.rows_read, b.rows_loaded, b.rows_bad, b.first_ts, b.last_ts, b.started_at, b.finished_at,
+                  b.parser_version, b.schema_version, b.file_sha256, b.tag_id, t.num tag_num, t.code tag, dv.name device,
+                  (select count(*) from wg.rejected_row r where r.batch_id = b.id) rejected,
+                  exists (select 1 from wg.observation o where o.tag_num = t.num and o.ts = b.first_ts) first_stored
+           from wg.import_batch b left join wg.tag t on t.id = b.tag_id left join wg.device dv on dv.id = t.device_id
+           where (b.first_ts is null or b.first_ts < %s) and (b.last_ts is null or b.last_ts >= %s) order by b.started_at, b.file_name""", (d.t1, d.t0)).fetchall()
+
+
+@report(89, 11, "Mirrant Integration Status Report", "Monitor integration of existing Mirrant devices")
+def r_in_mirrant(d: Data, p: dict) -> dict:
+    end, last = _end(d), _dev_last(d)
+    devs = [x for x in _devices(d) if x["vendor"] == "mirrant"]
+    rows = []
+    for x in devs:
+        a = last.get(x["id"])
+        rows.append({"code": x["code"], "vid": x["vid"], "site": x["site_name"], "status": x["status"], "tags": x["tags"], "state": _state(a["last_ts"] if a else None, end),
+                     "last": _ist(a["last_ts"]) if a else "Never"})
+    bs = _batches(d)
+    st = Counter(b["status"] for b in bs)
+    lineage = [{"status": k, "files": v, "read": sum(b["rows_read"] or 0 for b in bs if b["status"] == k), "loaded": sum(b["rows_loaded"] or 0 for b in bs if b["status"] == k),
+                "bad": sum(b["rows_bad"] or 0 for b in bs if b["status"] == k)} for k, v in sorted(st.items())]
+    live = sum(r["state"] == "Active" for r in rows)
+    return {"kpis": [kpi("Mirrant devices integrated", len(rows), None, f"{live} sending data", "good" if rows and live == len(rows) else "warn"), kpi("Data mode", "Export snapshot" if getattr(d, "mode", "export") == "export" else "Live", None, f"data up to {_ist(d.data_end)} IST"),
+                     kpi("Import files", len(bs), None, ", ".join(f"{v} {k}" for k, v in sorted(st.items())) or "none in this period")],
+            "chart": chart("bar", "k", [("n", "Devices")], [{"k": k, "n": v} for k, v in Counter(r["state"] for r in rows).items()], None, "Mirrant devices by state"),
+            "tables": [table("Mirrant devices", [col("code", "Device"), col("vid", "Mirrant device ID"), col("site", "Site"), col("status", "Registry status"), col("tags", "Channels mapped", None, True),
+                                                 col("state", "Communication"), col("last", "Last good reading (IST)")], rows, None if rows else "No Mirrant device is registered."),
+                       table("History import status", [col("status", "Batch status"), col("files", "Files", None, True), col("read", "Rows read", None, True), col("loaded", "Rows loaded", None, True),
+                                                       col("bad", "Rows rejected", None, True)], lineage, None if lineage else "No history file overlaps this period.")],
+            "notes": ["Source: the device registry and the import lineage (wg.import_batch). 'Communication' follows the Active rule of R080. In export mode data is a snapshot loaded from Mirrant files, not a live feed."]}
+
+
+@report(90, 11, "External Vendor Integration Status Report", "Monitor additional vendor equipment connectivity", status="needs_data",
+        needs="Equipment from vendors other than Mirrant, and a connector for each")
+def r_in_vendors(d: Data, p: dict) -> dict:
+    end, last = _end(d), _dev_last(d)
+    v: dict = {}
+    for x in _devices(d):
+        a = last.get(x["id"])
+        r = v.setdefault(x["vendor"], {"vendor": x["vendor"], "devices": 0, "active": 0, "last": None, "connector": "Mirrant Cloud (IOsense) API / export files" if x["vendor"] == "mirrant" else NOT_RECORDED})
+        r["devices"] += 1
+        r["active"] += _state(a["last_ts"] if a else None, end) == "Active"
+        if a and (r["last"] is None or a["last_ts"] > r["last"]):
+            r["last"] = a["last_ts"]
+    rows = [{**r, "last": _ist(r["last"]) if r["last"] else "No reading"} for r in v.values()]
+    ext = [r for r in rows if r["vendor"] != "mirrant"]
+    return {"kpis": [kpi("External vendors", len(ext), None, "no non-Mirrant equipment is registered" if not ext else None, "warn" if not ext else "good"), kpi("Vendors registered", len(rows)),
+                     kpi("Devices from external vendors", sum(r["devices"] for r in ext))],
+            "chart": None,
+            "tables": [table("Vendors", [col("vendor", "Vendor"), col("devices", "Devices", None, True), col("active", "Active", None, True), col("last", "Last reading (IST)"), col("connector", "Connector")], rows),
+                       _gap_table("Needed to monitor an external vendor", ("Vendor equipment register", "Connector or API for each vendor", "Mapping to WaterGrid parameters"))],
+            "notes": ["Every registered device is a Mirrant device. When other vendors are added they will appear in the vendor table with their own connectivity."]}
+
+
+@report(91, 11, "Device & Sensor Parameter Mapping Report", "Verify source-to-WaterGrid parameter mapping")
+def r_in_mapping(d: Data, p: dict) -> dict:
+    tags = d.conn.execute(
+        """select t.code, t.name, t.quantity, t.unit, t.range_min, t.range_max, t.vendor_label, dv.name device, dv.status dev, s.name site
+           from wg.tag t join wg.device dv on dv.id = t.device_id join wg.site s on s.id = dv.site_id
+           where dv.merged_into is null and s.merged_into is null order by s.name, dv.name, t.code""").fetchall()
+    rows = [{"device": t["device"], "site": t["site"], "source": t["vendor_label"] or NOT_RECORDED, "code": t["code"], "name": t["name"], "q": t["quantity"], "unit": t["unit"] or "-",
+             "range": f"{t['range_min']:g} to {t['range_max']:g}" if t["range_min"] is not None and t["range_max"] is not None else NOT_RECORDED,
+             "map": "Mapped" if t["vendor_label"] else "Source label not recorded", "dev": t["dev"]} for t in tags]
+    summ = defaultdict(lambda: {"n": 0, "mapped": 0})
+    for r in rows:
+        summ[r["q"]]["n"] += 1
+        summ[r["q"]]["mapped"] += r["map"] == "Mapped"
+    ok = sum(r["map"] == "Mapped" for r in rows)
+    pend = sum(1 for r in rows if r["dev"] == "pending_mapping")
+    return {"kpis": [kpi("Channels with a source label", f"{ok} / {len(rows)}", None, None, "good" if rows and ok == len(rows) else "warn"), kpi("Devices pending mapping", len({r["device"] for r in rows if r["dev"] == "pending_mapping"}), None, f"{pend} channels", "warn" if pend else "good"),
+                     kpi("Measurement types", len(summ))],
+            "chart": chart("bar", "q", [("n", "Channels"), ("mapped", "With source label")], [{"q": k, **v} for k, v in sorted(summ.items())], None, "Channels by measurement type"),
+            "tables": [table("By measurement type", [col("q", "Measurement"), col("n", "Channels", None, True), col("mapped", "With source label", None, True)], [{"q": k, **v} for k, v in sorted(summ.items())]),
+                       table("Channel mapping", [col("device", "Device"), col("site", "Site"), col("source", "Source label (Mirrant)"), col("code", "WaterGrid code"), col("name", "WaterGrid name"),
+                                                 col("q", "Measures"), col("unit", "Unit"), col("range", "Expected range"), col("map", "Mapping"), col("dev", "Device status")], rows)],
+            "notes": ["Each row links the vendor's parameter label to the WaterGrid code, unit and expected range. 'Source label not recorded' means the channel was registered without the vendor's label, "
+                      "so its mapping cannot be checked against the source. Devices with status pending_mapping are not yet mapped."]}
+
+
+@report(92, 11, "Live Data Synchronisation Report", "Monitor data refresh and synchronisation status")
+def r_in_sync(d: Data, p: dict) -> dict:
+    mode, last, now = getattr(d, "mode", "export"), _dev_last(d), datetime.now(IST)
+    site_last: dict = {}
+    for x in _devices(d):
+        a = last.get(x["id"])
+        if a and (x["site"] not in site_last or a["last_ts"] > site_last[x["site"]]):
+            site_last[x["site"]] = a["last_ts"]
+    rows = []
+    for s in d.sites():
+        t = site_last.get(s["code"])
+        behind = max(0.0, (d.data_end - t).total_seconds() / 3600) if t else None
+        rows.append({"site": s["name"], "type": s["site_type"], "last": _ist(t) if t else "No reading", "behind": _r(behind, 1), "wall": _r((now - t).total_seconds() / 3600, 1) if t else None,
+                     "state": "No readings" if not t else "Current" if behind <= 1 else "Behind the newest data"})
+    c = Counter(r["state"] for r in rows)
+    lag = (now - d.data_end).total_seconds() / 3600
+    return {"kpis": [kpi("Data mode", "Export snapshot" if mode == "export" else "Live", None, "loaded from Mirrant files; refreshed by import" if mode == "export" else "refreshed from the live feed", "warn" if mode == "export" else "good"),
+                     kpi("Newest data", _ist(d.data_end), None, f"{_r(lag, 1)} h before now"), kpi("Sites current", f"{c['Current']} / {len(rows)}", None, "within 1 h of the newest data", "good" if rows and c["Current"] == len(rows) else "warn")],
+            "chart": chart("bar", "k", [("n", "Sites")], [{"k": k, "n": v} for k, v in c.items()], None, "Sites by synchronisation state"),
+            "tables": [table("Data freshness by site", [col("site", "Site"), col("type", "Type"), col("last", "Last good reading (IST)"), col("behind", "Behind newest data", "h", True),
+                                                         col("wall", "Age at report time", "h", True), col("state", "State")], rows, None if rows else "No site is registered.")],
+            "notes": ["In export mode WaterGrid shows a snapshot, so 'age at report time' is large by design and is not a fault. 'Behind the newest data' compares each site with the newest reading in the whole system.",
+                      "Current = last good reading within 1 hour of the newest stored reading."]}
+
+
+@report(93, 11, "Historical Data Migration Report", "Track migrated, pending and rejected historical records")
+def r_in_migration(d: Data, p: dict) -> dict:
+    bs = _batches(d)
+    rows = [{"file": b["file_name"], "device": b["device"] or "-", "tag": b["tag"] or "-", "status": b["status"], "read": b["rows_read"], "loaded": b["rows_loaded"], "bad": b["rows_bad"],
+             "from": _ist(b["first_ts"]) if b["first_ts"] else None, "to": _ist(b["last_ts"]) if b["last_ts"] else None, "at": _ist(b["finished_at"]) if b["finished_at"] else "Not finished",
+             "parser": b["parser_version"] or "-", "note": _clean_error(b["error"] or b["skipped_reason"])} for b in bs]
+    rej = d.conn.execute("select r.status, count(*) n from wg.rejected_row r join wg.import_batch b on b.id = r.batch_id where b.id = any(%s) group by 1", ([b["id"] for b in bs],)).fetchall() if bs else []
+    rs = {r["status"]: int(r["n"]) for r in rej}
+    done = [b for b in bs if b["status"] == "done"]
+    return {"kpis": [kpi("Files migrated", len(done), f"of {len(bs)}", None, "good" if bs and len(done) == len(bs) else "warn"), kpi("Rows loaded", sum(b["rows_loaded"] or 0 for b in done)),
+                     kpi("Batches not complete", sum(b["status"] in ("failed", "running") for b in bs), None, "failed or still running", "bad" if any(b["status"] in ("failed", "running") for b in bs) else "good"),
+                     kpi("Rejected rows awaiting review", rs.get("open", 0), None, f"{rs.get('corrected', 0)} corrected, {rs.get('ignored', 0)} ignored", "warn" if rs.get("open") else "good")],
+            "chart": chart("bar", "k", [("n", "Files")], [{"k": k, "n": v} for k, v in Counter(b["status"] for b in bs).items()], None, "Files by status") if bs else None,
+            "tables": [table("History files", [col("file", "File"), col("device", "Device"), col("tag", "Channel"), col("status", "Status"), col("read", "Rows read", None, True), col("loaded", "Loaded", None, True),
+                                               col("bad", "Rejected", None, True), col("from", "Data from (IST)"), col("to", "Data to (IST)"), col("at", "Finished (IST)"), col("parser", "Parser"), col("note", "Note")], rows,
+                             None if rows else "No history file overlaps this period.")],
+            "notes": ["Files are listed when their data overlaps the chosen period. 'Not complete' = failed or still running. 'Pending' files that have not been tried yet are not known to WaterGrid, "
+                      "so only attempted imports appear. Error text has connection details removed."]}
+
+
+@report(94, 11, "Missing, Stale & Invalid Data Report", "Identify unreliable or unavailable measurements")
+def r_in_invalid(d: Data, p: dict) -> dict:
+    iss = d.conn.execute(
+        """select i.rule_code, r.name rule, i.severity, i.status, i.started_at, i.ended_at, s.name site, dv.name device, t.code tag
+           from wg.quality_issue i join wg.quality_rule r on r.code = i.rule_code left join wg.tag t on t.id = i.tag_id left join wg.device dv on dv.id = coalesce(t.device_id, i.device_id)
+           left join wg.site s on s.id = dv.site_id where i.started_at < %s and coalesce(i.ended_at, 'infinity'::timestamptz) >= %s order by i.started_at limit 2000""", (d.t1, d.t0)).fetchall()
+    by_rule = defaultdict(lambda: {"open": 0, "resolved": 0, "ack": 0})
+    for i in iss:
+        by_rule[i["rule"]]["open" if i["status"] == "open" else "resolved" if i["status"] == "resolved" else "ack"] += 1
+    summ = [{"rule": k, "open": v["open"], "ack": v["ack"], "resolved": v["resolved"], "all": sum(v.values())} for k, v in sorted(by_rule.items(), key=lambda kv: -sum(kv[1].values()))]
+    flags = d.conn.execute(
+        """select count(*) filter (where quality & %s <> 0) oor, count(*) filter (where quality & %s <> 0) spike, count(*) total from wg.observation where ts >= %s and ts < %s""",
+        (FLAG_OUT_OF_RANGE, FLAG_SPIKE, d.t0, d.t1)).fetchone()
+    rows = [{"rule": i["rule"], "sev": i["severity"], "status": i["status"], "site": i["site"] or "-", "device": i["device"] or "-", "tag": i["tag"] or "-", "from": _ist(i["started_at"]),
+             "to": _ist(i["ended_at"]) if i["ended_at"] else "Still open"} for i in iss]
+    return {"kpis": [kpi("Data quality issues", len(iss), None, f"{sum(r['open'] for r in summ)} open", "bad" if any(r["open"] for r in summ) else "good"), kpi("Out-of-range readings", int(flags["oor"]), None, "left out of reports"),
+                     kpi("Spike readings", int(flags["spike"]), None, "left out of reports"), kpi("Readings checked", int(flags["total"]))],
+            "chart": chart("bar", "rule", [("all", "Issues")], summ, None, "Issues by rule") if summ else None,
+            "tables": [table("Issues by rule", [col("rule", "Rule"), col("open", "Open", None, True), col("ack", "Acknowledged", None, True), col("resolved", "Resolved", None, True), col("all", "Total", None, True)], summ,
+                             None if summ else "No data quality issue was active in this period."),
+                       table("Issues", [col("rule", "Rule"), col("sev", "Severity"), col("status", "Status"), col("site", "Site"), col("device", "Device"), col("tag", "Channel"), col("from", "From (IST)"),
+                                        col("to", "To (IST)")], rows)],
+            "notes": ["Issues come from the WaterGrid data quality rules: missing data, communication loss, flat-line, out-of-range, rate spike, counter reset, invalid payload, null value and calibration. "
+                      "At most 2,000 issues are listed."]}
+
+
+@report(95, 11, "Duplicate Data & Rejected Records Report", "Track duplicate observations and rejected records")
+def r_in_rejected(d: Data, p: dict) -> dict:
+    bs = _batches(d)
+    dups = [{"file": b["file_name"], "status": b["status"], "sha": (b["file_sha256"] or "")[:12], "reason": _clean_error(b["skipped_reason"]) or "-", "at": _ist(b["started_at"])} for b in bs if b["status"] == "skipped"]
+    rej = d.conn.execute(
+        """select r.reason_code, r.status, b.file_name, r.row_no, left(r.raw, 80) raw from wg.rejected_row r join wg.import_batch b on b.id = r.batch_id where b.id = any(%s) order by b.file_name, r.row_no limit 1000""",
+        ([b["id"] for b in bs],)).fetchall() if bs else []
+    by = defaultdict(lambda: {"open": 0, "corrected": 0, "ignored": 0})
+    for r in rej:
+        by[r["reason_code"]][r["status"]] += 1
+    summ = [{"reason": k, **v, "all": sum(v.values())} for k, v in sorted(by.items())]
+    return {"kpis": [kpi("Duplicate files skipped", len(dups), None, "same file already loaded", "neutral"), kpi("Rejected rows", len(rej), None, None, "warn" if rej else "good"),
+                     kpi("Awaiting review", sum(r["status"] == "open" for r in rej), None, None, "bad" if any(r["status"] == "open" for r in rej) else "good")],
+            "chart": chart("bar", "reason", [("all", "Rows")], summ, None, "Rejected rows by reason") if summ else None,
+            "tables": [table("Duplicate files skipped", [col("file", "File"), col("status", "Status"), col("sha", "SHA-256 (start)"), col("reason", "Reason"), col("at", "Tried at (IST)")], dups,
+                             None if dups else "No duplicate file was skipped."),
+                       table("Rejected rows by reason", [col("reason", "Reason"), col("open", "Open", None, True), col("corrected", "Corrected", None, True), col("ignored", "Ignored", None, True), col("all", "Total", None, True)], summ,
+                             None if summ else "No row was rejected."),
+                       table("Rejected rows", [col("file", "File"), col("row_no", "Row", None, True), col("reason_code", "Reason"), col("status", "Status"), col("raw", "Raw row (start)")], rej)],
+            "notes": ["Duplicate observations cannot be stored (each channel and time is unique), so duplicates appear as files skipped because their SHA-256 matched an earlier import. "
+                      "Rejected rows are source rows that failed validation and are kept for review. At most 1,000 are listed."]}
+
+
+@report(96, 11, "Source vs WaterGrid Data Reconciliation Report", "Validate consistency between source systems and WaterGrid 360")
+def r_in_reconcile(d: Data, p: dict) -> dict:
+    rows = []
+    for b in _batches(d):
+        if b["status"] != "done":
+            continue
+        unacc = (b["rows_read"] or 0) - (b["rows_loaded"] or 0) - (b["rows_bad"] or 0)
+        rows.append({"file": b["file_name"], "tag": b["tag"] or "-", "read": b["rows_read"], "loaded": b["rows_loaded"], "bad": b["rows_bad"], "unacc": unacc,
+                     "counts": "Counts reconcile" if unacc == 0 else f"Mismatch: {abs(unacc)} row(s) {'unaccounted' if unacc > 0 else 'extra'}",
+                     "rej": b["rejected"], "rejok": "Matches" if b["rejected"] == (b["rows_bad"] or 0) else f"Differs: {b['rejected']} kept, {b['rows_bad']} counted",
+                     "first": "First reading stored" if b["first_stored"] else "First reading not found" if b["first_ts"] else "No first reading", "hash": "Recorded" if b["file_sha256"] else "Missing"})
+    bad = [r for r in rows if r["counts"] != "Counts reconcile" or r["rejok"] != "Matches" or r["first"] == "First reading not found"]
+    return {"kpis": [kpi("Files reconciled", f"{len(rows) - len(bad)} / {len(rows)}", None, None, "good" if rows and not bad else "warn" if bad else "neutral"), kpi("Rows read from source", sum(r["read"] or 0 for r in rows)),
+                     kpi("Rows unaccounted", sum(max(r["unacc"], 0) for r in rows), None, "read, but neither loaded nor rejected", "bad" if any(r["unacc"] > 0 for r in rows) else "good")],
+            "chart": None,
+            "tables": [table("Reconciliation by file", [col("file", "File"), col("tag", "Channel"), col("read", "Rows read", None, True), col("loaded", "Loaded", None, True), col("bad", "Rejected", None, True),
+                                                       col("counts", "Row counts"), col("rejok", "Rejected rows kept"), col("first", "Start of data"), col("hash", "File checksum")], rows,
+                             None if rows else "No completed import overlaps this period.")],
+            "notes": ["Checks: rows read = loaded + rejected; every rejected row is kept for review; the first reading of the file is stored; the file's SHA-256 is recorded.",
+                      "A value-by-value comparison with the original files needs those files on the server: run `python -m app.cli reconcile`. This report uses only what the database holds."]}
+
+
 # ================================================================================================ run
 
 def default_period(conn, mode: str, kind: str) -> tuple[date, date]:
@@ -1515,6 +3776,7 @@ def run(conn, report_id: str, start: date | None, end: date | None, site: str | 
         raise ReportError(f"Choose at most {limit} days for this report")
     load_from = start - timedelta(days=1) if rd.period == "day" else start   # day reports compare with the day before
     d = Data(conn, load_from, end, include_sample, data_end(conn, mode))
+    d.mode = mode
     body = rd.build(d, {"site": site or None})
     scheme = _scheme(d)
     site_name = d.site_names().get(site) if site else None

@@ -7,13 +7,14 @@ from app.services.report_writers import file_name, fmt, to_csv, to_pdf, to_xlsx
 IST = lib.IST
 
 
-def test_catalogue_has_the_first_three_categories():
+def test_catalogue_has_the_first_eleven_categories():
     meta = lib.library()
     counts = {c["no"]: len(c["reports"]) for c in meta["categories"]}
-    assert meta["total"] == 120 and meta["implemented"] == 24
-    assert counts[1] == 6 and counts[2] == 12 and counts[3] == 6
+    assert meta["total"] == 120 and meta["implemented"] == 96
+    assert counts[1] == 6 and counts[2] == 12 and counts[3] == 6 and counts[4] == 8
+    assert [counts[n] for n in (5, 6, 7, 8)] == [10, 10, 8, 10] and [counts[n] for n in (9, 10, 11)] == [8, 10, 8]
     assert [r["id"] for r in meta["categories"][0]["reports"]] == ["R001", "R002", "R003", "R004", "R005", "R006"]
-    assert all(c["status"] == "planned" for c in meta["categories"][3:])
+    assert all(c["status"] == "available" for c in meta["categories"][:11]) and all(c["status"] == "planned" for c in meta["categories"][11:])
 
 
 def _ts(h, m=0):

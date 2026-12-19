@@ -2,6 +2,8 @@ import { ArrowLeft, ChevronDown, Info, MapPin, Plus } from 'lucide-react'
 import { useEffect, useMemo, useState, type ReactNode } from 'react'
 import { Link, useParams, useSearchParams } from 'react-router-dom'
 import { api, qa, type DeviceListRow, type TagRow } from '../api'
+import { MeterCertificate } from '../components/MeterCertificate'
+import { LiveNtuChart } from '../components/LiveNtuChart'
 import { MAX_SERIES, MultiTrend } from '../components/MultiTrend'
 import { FreshDot, Loading, Notice, SampleChip } from '../components/ui'
 import { CounterTile, FlowPipe, Gauge, Lamp, PumpWidget, TankWidget } from '../components/widgets'
@@ -72,7 +74,7 @@ function InfoView({ d, tags, onTrend }: { d: DeviceListRow; tags: TagRow[]; onTr
     ['Status', d.status],
     ['Last reading', d.last_data_at ? `${formatIST(d.last_data_at)} (${timeAgo(d.last_data_at)})` : 'never'],
     ['Tags with data', `${d.tags_with_data} of ${d.tag_count}`],
-    ['Last calibration', d.last_calibration_on ?? 'no certificate on record'],
+    ['Last calibration', d.last_calibration_on ?? 'not recorded'],
     ['Open issues', d.open_issues],
     ['Data', d.all_sample ? 'Sample data (prototype)' : d.has_sample ? 'Mirrant readings + sample data for empty tags' : 'Mirrant readings'],
   ]
@@ -261,6 +263,10 @@ export function DeviceDetail() {
           )}
         </>
       )}
+
+      {tags.data?.some((t) => t.quantity === 'turbidity') && <LiveNtuChart key={d.code} deviceCode={d.code} tagCode={tags.data.find((t) => t.quantity === 'turbidity')!.code} />}
+
+      <MeterCertificate key={d.code} code={d.code} />
 
       {tags.data && (
         <details className="group mt-6 animate-fade-up rounded-lg border border-slate-200 bg-white" open={d.tags_with_data === 0}>

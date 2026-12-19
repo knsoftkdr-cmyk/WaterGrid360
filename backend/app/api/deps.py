@@ -93,3 +93,10 @@ def get_alert_repo():
 
     with _conn() as conn:
         yield AlertRepo(conn)
+
+
+def get_certificate_repo():
+    from ..services.certificate_repo import CertificateRepo
+
+    with _conn() as conn:
+        yield CertificateRepo(conn)

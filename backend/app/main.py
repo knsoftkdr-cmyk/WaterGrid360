@@ -8,10 +8,14 @@ from fastapi import Depends, FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
 from . import __version__
-from .api import activity, agents, alerts, analytics, auth, dashboard, health, incidents, quality, registry, reports, telemetry
+from .api import (
+    activity, agents, alerts, analytics, auth, certificates, dashboard, health,
+    incidents, monitoring, quality, registry, reports, telemetry,
+)
 from .api.deps import active_user
 from .config import get_settings
 from .db import close_pool, get_pool
+from .services.monitoring import record_run
 
 
 @asynccontextmanager
@@ -46,8 +50,10 @@ async def _alert_loop(every: float, mode: str) -> None:
     while True:
         try:
             log.info("alerts checked: %s", await asyncio.to_thread(_check_alerts, mode))
-        except Exception:  # keep checking even if one run fails
+            record_run("alerts", True)
+        except Exception as exc:  # keep checking even if one run fails
             log.exception("alert check failed")
+            record_run("alerts", False, f"{type(exc).__name__}: {exc}")
         await asyncio.sleep(every)
 
 
@@ -99,7 +105,7 @@ def create_app() -> FastAPI:
     app.include_router(auth.router)
     # Every data endpoint needs a signed-in user; write endpoints check the role's permissions as well.
     signed_in = [Depends(active_user)]
-    for module in (activity, registry, telemetry, quality, incidents, analytics, alerts, agents, reports, dashboard):
+    for module in (activity, registry, telemetry, quality, incidents, analytics, alerts, agents, reports, dashboard, certificates, monitoring):
         app.include_router(module.router, dependencies=signed_in)
     return app
 
