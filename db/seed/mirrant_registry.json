@@ -64,7 +64,7 @@
     { "vendor_id": "MA251FM_AH1",  "site": "BL-VANGANUR",     "name": "Vanganoor Branch Line Flowmeter", "vendor_type": "flowmeter_093", "profile": "flowmeter" },
     { "vendor_id": "MA251FM_M1",   "site": "MUN-NANDALAPADU", "name": "Municipality Nandalapadu Tapping","vendor_type": "flowmeter_093", "profile": "flowmeter", "calibrated_on": "2026-11-17" },
     { "vendor_id": "MA254FM_AH1",  "site": "IND-ARJAS",       "name": "Arjas Steel Plant Flowmeter",     "vendor_type": "flowmeter_093", "profile": "flowmeter", "calibrated_on": "2025-10-04" },
-    { "vendor_id": null,           "site": "IND-SUGUNA",      "name": "Suguna Sponge Steel Flowmeter",   "vendor_type": "flowmeter_093", "profile": "flowmeter", "code": "DEV-IND-SUGUNA-FM", "status": "pending_mapping", "notes": "Mirrant device ID not yet captured" },
+    { "vendor_id": "MA262FM_AP1",  "site": "IND-SUGUNA",      "name": "Suguna Sponge Steel Flowmeter",   "vendor_type": "flowmeter_093", "profile": "flowmeter", "code": "DEV-IND-SUGUNA-FM" },
     { "vendor_id": "MA2512FM_BM1", "site": "HSG-TIDCO",       "name": "TIDCO Houses Flowmeter",          "vendor_type": "flowmeter_093", "profile": "flowmeter" },
     { "vendor_id": "MA253FM_S1",   "site": "OFF-GANNEVARIPALLI","name": "RWS Office Gannevaripalli Flowmeter","vendor_type": "flowmeter_093", "profile": "flowmeter", "calibrated_on": "2025-12-01" }
   ]

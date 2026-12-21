@@ -31,7 +31,7 @@ PURPOSE = {71: "Daily energy consumption across assets", 77: "Track electricity 
 
 def test_all_26_reports_use_the_official_names_and_honest_statuses():
     cats = {c["no"]: c for c in lib.library()["categories"]}
-    assert [len(cats[n]["reports"]) for n in (9, 10, 11)] == [8, 10, 8] and all(cats[n]["status"] == "available" for n in range(1, 12)) and cats[12]["status"] == "planned"
+    assert [len(cats[n]["reports"]) for n in (9, 10, 11)] == [8, 10, 8] and all(cats[n]["status"] == "available" for n in range(1, 12))
     got = {int(r["id"][1:]): r for n in (9, 10, 11) for r in cats[n]["reports"]}
     assert {k: v["name"] for k, v in got.items()} == OFFICIAL
     assert all(got[k]["purpose"] == v for k, v in PURPOSE.items())
@@ -40,7 +40,7 @@ def test_all_26_reports_use_the_official_names_and_honest_statuses():
     assert [f"R{k:03d}" for k, s in status.items() if s == "partial"] == ["R072", "R084", "R085", "R088"]
     assert sum(s == "ready" for s in status.values()) == 15
     assert all(v["needs"] for v in got.values() if v["status"] != "ready"), "every report that is not ready must say what data is missing"
-    assert lib.library()["implemented"] == 96
+    assert lib.library()["implemented"] == 120
 
 
 def tag_id(conn, site, code):

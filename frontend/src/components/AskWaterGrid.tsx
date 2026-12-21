@@ -43,9 +43,9 @@ export function AskWaterGrid() {
     setBusy(true)
     try {
       const r = await agents.ask(question, history, getLang())
-      setMsgs((m) => [...m, { role: 'assistant', text: r.answer, tools: r.tools }])
+      setMsgs((m) => [...m, { role: 'assistant', text: r?.answer || tr('No answer came back. Please ask again.'), tools: r?.tools ?? [] }])
     } catch (e) {
-      setMsgs((m) => [...m, { role: 'assistant', text: (e as Error).message, error: true }])
+      setMsgs((m) => [...m, { role: 'assistant', text: (e as Error)?.message || String(e), error: true }])
     } finally {
       setBusy(false)
     }
@@ -91,7 +91,7 @@ export function AskWaterGrid() {
                   m.role === 'user' ? 'rounded-br-sm bg-navy text-white'
                   : m.error ? 'rounded-bl-sm bg-red-50 text-red-700 ring-1 ring-red-200'
                   : 'rounded-bl-sm bg-white text-ink shadow-sm ring-1 ring-slate-200'}`}>
-                  {m.text.replace(/\*\*(.+?)\*\*/g, '$1')}
+                  {String(m.text ?? '').replace(/\*\*(.+?)\*\*/g, '$1')}
                   {m.tools && m.tools.length > 0 && <Sources tools={m.tools} />}
                 </div>
               </div>
@@ -117,6 +117,11 @@ export function AskWaterGrid() {
   )
 }
 
+function argText(args: ToolCall['args'] | null | undefined): string {
+  const vals = Object.values(args ?? {}).map((v) => (v !== null && typeof v === 'object' ? JSON.stringify(v) : String(v)))
+  return vals.length ? ` · ${vals.join(', ')}` : ''
+}
+
 function Sources({ tools }: { tools: ToolCall[] }) {
   const [open, setOpen] = useState(false)
   return (
@@ -127,7 +132,7 @@ function Sources({ tools }: { tools: ToolCall[] }) {
       {open && (
         <ul className="mt-1 space-y-0.5 text-[11px] text-slate-500">
           {tools.map((t, i) => (
-            <li key={i}>{t.ok ? '✓' : '✗'} {TOOL_LABEL[t.tool] ?? t.tool}{Object.keys(t.args).length > 0 && ` · ${Object.values(t.args).join(', ')}`}</li>
+            <li key={i}>{t.ok ? '✓' : '✗'} {TOOL_LABEL[t.tool] ?? t.tool}{argText(t.args)}</li>
           ))}
         </ul>
       )}

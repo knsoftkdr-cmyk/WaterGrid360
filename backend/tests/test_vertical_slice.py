@@ -87,8 +87,10 @@ def test_report_workbook_has_all_sheets():
             {"day": "2026-12-08", "energy_kwh": fig(100), "volume_m3": fig(400), "kwh_per_m3": fig(0.25),
              "pumping_hours": 8, "pumps": [{"pump": "P1", "hours": 8, "starts": 1}]}]}],
         "bulk": [{"site_name": "Arjas", "days": [{"day": "2026-12-08", "m3": 1500}]}],
-        "balance": {"caveat": "c", "days": [{"day": "2026-12-08", "inflow_m3": 0, "outflow_m3": 1500,
-                                             "unaccounted_m3": None, "verdict": "insufficient", "note": "inlet meter"}]},
+        "balance": {"rules": ["r"], "boundaries": [{"name": "Raw water main", "from": "Intake", "to": "WTP",
+                    "summary": {"days": 1, "days_measured": 0, "difference_m3": None, "difference_pct": None},
+                    "days": [{"day": "2026-12-08", "inflow_m3": 0, "outflow_m3": 1500, "difference_m3": None,
+                              "difference_pct": None, "verdict": "meter_anomaly", "reason": "inlet meter"}]}]},
         "reservoirs": [{"site_name": "GLSR", "note": None, "days": [
             {"day": "2026-12-08", "min": 1, "avg": 2, "max": 3, "readings": 10}]}],
         "rules": {"excluded_quality_bits": "x", "min_coverage": 0.8},
@@ -96,4 +98,4 @@ def test_report_workbook_has_all_sheets():
     wb = load_workbook(BytesIO(operations_workbook(ops, "Test", "now")))
     assert wb.sheetnames == ["Summary", "Water balance", "Pump stations", "Pump runtime", "Bulk supply", "Reservoir levels"]
     assert wb["Summary"]["B8"].value == 0.25
-    assert wb["Water balance"]["F2"].value == "insufficient"
+    assert wb["Water balance"]["G2"].value == "meter_anomaly"

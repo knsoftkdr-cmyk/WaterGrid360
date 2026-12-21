@@ -81,7 +81,9 @@ class RegistryRepo:
         return site
 
     def list_tags(self, device_code: str) -> list[dict]:
-        return self.conn.execute(
+        from .telemetry_repo import TelemetryRepo
+        shown = {r["tag_code"]: r for r in TelemetryRepo(self.conn).latest() if r["device_code"] == device_code}
+        rows = self.conn.execute(
             """
             select t.code, t.name, t.quantity, t.unit, t.kind, t.range_min, t.range_max,
                    tl.ts as last_ts, tl.value as last_value, tl.quality as last_quality
@@ -93,6 +95,10 @@ class RegistryRepo:
             """,
             (device_code,),
         ).fetchall()
+        for r in rows:  # same values as the dashboards: day and month totals, pump state from D45-D48
+            if x := shown.get(r["code"]):
+                r.update(last_ts=x["ts"], last_value=x["value"], last_quality=x["quality"])
+        return rows
 
     def summary(self) -> dict:
         return self.conn.execute(

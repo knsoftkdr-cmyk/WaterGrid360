@@ -29,7 +29,7 @@ def reconcile(conn, root: Path) -> dict:
         where b.source = 'mirrant_csv'
         """
     ).fetchall()
-    files = {p.name: p for p in root.glob("*/*.csv")}
+    files = {p.name: p for p in root.glob("**/*.csv")}
     series_cache: dict[int, tuple[list, list]] = {}
     problems: list[dict] = []
     rows_checked = 0

@@ -238,8 +238,11 @@ class AuthRepo:
                 raise AuthError(f"Unknown role '{role}'")
             row = self.conn.execute(
                 "insert into wg.app_user(username, full_name, email, phone, role, password_hash, "
-                "must_change_password, created_by) values (lower(%s), %s, %s, %s, %s, %s, %s, %s) returning id::text",
-                (username, full_name, email, phone, role, hash_password(password), must_change, actor)).fetchone()
+                "must_change_password, created_by, tenant_id) values (lower(%s), %s, %s, %s, %s, %s, %s, %s, "
+                # the creator's tenant; a state-level creator or the CLI falls back to the only tenant, if there is one
+                "coalesce((select tenant_id from wg.app_user where lower(username) = lower(%s)), "
+                "(select min(id::text)::uuid from wg.tenant having count(*) = 1))) returning id::text",
+                (username, full_name, email, phone, role, hash_password(password), must_change, actor, actor)).fetchone()
             self.audit(actor, "user_create", row["id"], {"username": username.lower(), "role": role})
         return next(u for u in self.list_users() if u["id"] == row["id"])
 

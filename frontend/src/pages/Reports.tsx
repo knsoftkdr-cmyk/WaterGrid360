@@ -1,6 +1,6 @@
 import {
   ArrowLeft, BarChart3, CalendarDays, ChevronLeft, ChevronRight, Download, FileSpreadsheet, FileText, Landmark, Lock,
-  Printer, Search, Sheet, Waves, Droplets, Info, FlaskConical,
+  Printer, Search, Sheet, Waves, Droplets, Info, Wrench, Map as MapIcon, BrainCircuit, ShieldCheck,
 } from 'lucide-react'
 import { useMemo, useState, type ReactNode } from 'react'
 import { useSearchParams } from 'react-router-dom'
@@ -18,7 +18,10 @@ import { tr, useT } from '../i18n'
 // ================================================================================================ helpers
 
 const PALETTE = ['#2563eb', '#0d9488', '#ea580c', '#9333ea', '#db2777', '#65a30d', '#0e7490', '#ca8a04', '#4f46e5', '#dc2626']
-const CATEGORY_ICON: Record<number, ReactNode> = { 1: <Landmark size={18} />, 2: <Droplets size={18} />, 3: <Waves size={18} /> }
+const CATEGORY_ICON: Record<number, ReactNode> = {
+  1: <Landmark size={18} />, 2: <Droplets size={18} />, 3: <Waves size={18} />,
+  12: <Wrench size={18} />, 13: <MapIcon size={18} />, 14: <BrainCircuit size={18} />, 15: <ShieldCheck size={18} />,
+}
 const PERIOD_LABEL: Record<LibraryReport['period'], string> = { range: 'Date range', day: 'One day', hourly: 'Hourly', monthly: 'Monthly' }
 const MAX_DAYS: Record<LibraryReport['period'], number> = { range: 92, day: 1, hourly: 7, monthly: 366 }
 const STATUS: Record<LibraryReport['status'], { label: string; cls: string }> = {
@@ -37,6 +40,7 @@ function fmt(v: ReportCell | undefined): string {
 }
 
 const iso = (d: Date) => d.toISOString().slice(0, 10)
+const todayIst = () => iso(new Date(Date.now() + 330 * 60_000))
 const parse = (s: string) => new Date(`${s}T00:00:00Z`)
 const addDays = (s: string, n: number) => { const d = parse(s); d.setUTCDate(d.getUTCDate() + n); return iso(d) }
 const daysBetween = (a: string, b: string) => Math.round((parse(b).getTime() - parse(a).getTime()) / 86_400_000) + 1
@@ -47,9 +51,9 @@ const nice = (s: string) => parse(s).toLocaleDateString('en-GB', { day: '2-digit
 
 function toneFor(text: string): string {
   const t = text.toLowerCase()
-  if (/(non-functional|fault|not met|short|loss|escalate|overdue|below)/.test(t)) return 'text-red-600'
-  if (/(partial|not recorded|not set|check|missing|pending|no )/.test(t)) return 'text-amber-600'
-  if (/(functional|met|within|verified|sufficient|on schedule|meets|in hand)/.test(t)) return 'text-emerald-600'
+  if (/(non-functional|fault|not met|short|loss|escalate|overdue|below|unverified|critical|suspected|no data|stale)/.test(t)) return 'text-red-600'
+  if (/(partial|not recorded|not set|check|missing|pending|no |demonstration|measured zero|high|provisional|zero recorded)/.test(t)) return 'text-amber-600'
+  if (/(functional|met|within|verified|sufficient|on schedule|meets|in hand|valid readings|complete)/.test(t)) return 'text-emerald-600'
   return ''
 }
 
@@ -193,19 +197,19 @@ function ReportGrid({ reports, onOpen }: { reports: LibraryReport[]; onOpen: (r:
 // ================================================================================================ one report
 
 function ReportView({ lib, report, onBack }: { lib: ReportLibrary; report: LibraryReport; onBack: () => void }) {
-  const [lastDay] = useState(() => lib.range.last_day ?? iso(new Date()))
+  // work records (alerts, incidents, audit) run up to today; telemetry reports up to the last reading
+  const [lastDay] = useState(() => (report.clock === 'now' ? todayIst() : lib.range.last_day ?? todayIst()))
   const firstDay = lib.range.first_day ?? addDays(lastDay, -365)
   const [period, setPeriod] = useState(() => defaultPeriod(report, lastDay))
   const [site, setSite] = useState('')
-  const [sample, setSample] = useState(false)
   const [busy, setBusy] = useState<string | null>(null)
   const [failed, setFailed] = useState<string | null>(null)
 
   const span = daysBetween(period.start, period.end)
   const invalid = period.end < period.start ? 'The end date is before the start date.'
     : span > MAX_DAYS[report.period] ? `Choose at most ${MAX_DAYS[report.period]} days for this report.` : null
-  const query: ReportQuery = useMemo(() => ({ start: period.start, end: period.end, site: site || undefined, include_sample: sample }),
-    [period, site, sample])
+  const query: ReportQuery = useMemo(() => ({ start: period.start, end: period.end, site: site || undefined }),
+    [period, site])
   const result = useLoad(() => (invalid ? Promise.reject(new Error(invalid)) : reportLibrary.preview(report.id, query)),
     JSON.stringify([report.id, query, invalid]))
 
@@ -247,7 +251,7 @@ function ReportView({ lib, report, onBack }: { lib: ReportLibrary; report: Libra
       </div>
 
       <Filters report={report} lib={lib} period={period} setPeriod={setPeriod} lastDay={lastDay} firstDay={firstDay}
-        site={site} setSite={setSite} sample={sample} setSample={setSample} />
+        site={site} setSite={setSite} />
 
       {failed && <Notice kind="error">{failed}</Notice>}
       {invalid && <Notice kind="warn">{tr(invalid)}</Notice>}
@@ -275,9 +279,9 @@ function ExportButton({ icon, label, onClick, busy, disabled, primary = false }:
 
 type Period = { start: string; end: string }
 
-function Filters({ report, lib, period, setPeriod, lastDay, firstDay, site, setSite, sample, setSample }: {
+function Filters({ report, lib, period, setPeriod, lastDay, firstDay, site, setSite }: {
   report: LibraryReport; lib: ReportLibrary; period: Period; setPeriod: (p: Period) => void; lastDay: string; firstDay: string
-  site: string; setSite: (s: string) => void; sample: boolean; setSample: (b: boolean) => void
+  site: string; setSite: (s: string) => void
 }) {
   const presets: { label: string; p: Period }[] =
     report.period === 'day' ? [
@@ -355,12 +359,6 @@ function Filters({ report, lib, period, setPeriod, lastDay, firstDay, site, setS
           </select>
         </div>
       )}
-
-      <label className="ml-auto flex cursor-pointer items-center gap-2.5 self-center rounded-lg bg-violet-50/60 px-3 py-2 text-sm text-slate-700 ring-1 ring-violet-100">
-        <input type="checkbox" checked={sample} onChange={(e) => setSample(e.target.checked)} className="h-4 w-4 accent-violet-600" />
-        <FlaskConical size={15} className="text-violet-500" />
-        <span>{tr('Include sample data')}<span className="block text-[11px] text-slate-500">{tr('for sites without real readings yet')}</span></span>
-      </label>
     </div>
   )
 }
@@ -393,9 +391,16 @@ function Preview({ r }: { r: ReportResult }) {
         <span className="flex items-center gap-1.5"><CalendarDays size={13} /> {r.period.label} (IST)</span>
         {r.site_name && <span>{tr('Site')}: <b className="font-semibold text-slate-700">{r.site_name}</b></span>}
         <span>{r.scheme}</span>
+        {r.version && <span>{tr('Report version')} {r.version}</span>}
       </div>
       {r.sample && (
-        <Notice kind="warn"><b>{tr('Contains sample (demonstration) readings.')}</b> {tr('Do not use these figures for operational or government decisions.')}</Notice>
+        <Notice kind="warn"><b>{tr('DEMONSTRATION DATA - NOT FOR OFFICIAL USE.')}</b> {tr('This report includes sample readings; do not use these figures for operational or government decisions.')}</Notice>
+      )}
+      {r.banner && (
+        <div className="flex gap-3 rounded-xl border border-sky-200 bg-sky-50 px-4 py-3 text-sm font-medium text-sky-900">
+          <Info size={18} className="mt-0.5 shrink-0 text-sky-600" />
+          <div>{r.banner}</div>
+        </div>
       )}
       {r.status !== 'ready' && r.needs && (
         <div className="flex gap-3 rounded-xl border border-slate-200 bg-slate-50 px-4 py-3 text-sm text-slate-700">
@@ -524,7 +529,7 @@ function TableCard({ t }: { t: ReportTable }) {
                     <tr key={j} className={`border-b border-slate-100 ${total ? 'bg-water-50 font-semibold' : 'odd:bg-white even:bg-slate-50/60 hover:bg-water-50/50'}`}>
                       {t.columns.map((c, i) => {
                         const v = r[c.key]
-                        const tone = !c.num && typeof v === 'string' && ['status', 'verdict', 'action'].includes(c.key) ? toneFor(v) : ''
+                        const tone = !c.num && typeof v === 'string' && ['status', 'verdict', 'action', 'priority'].includes(c.key) ? toneFor(v) : ''
                         return (
                           <td key={c.key} className={`px-3 py-2 ${c.num ? 'text-right tabular-nums' : ''} ${v === null ? 'text-slate-300' : 'text-slate-700'} ${tone && `font-medium ${tone}`} ${i === 0 ? `sticky left-0 font-medium ${total ? 'bg-water-50' : 'bg-inherit'}` : ''}`}>
                             {fmt(v)}

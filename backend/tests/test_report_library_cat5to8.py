@@ -37,7 +37,7 @@ PURPOSE = {  # a sample of purposes, checked against the PDF wording
 def test_all_38_reports_use_the_official_names_and_honest_statuses():
     cats = {c["no"]: c for c in lib.library()["categories"]}
     assert [len(cats[n]["reports"]) for n in (5, 6, 7, 8)] == [10, 10, 8, 10]
-    assert all(cats[n]["status"] == "available" for n in range(1, 12)) and cats[12]["status"] == "planned"
+    assert all(cats[n]["status"] == "available" for n in range(1, 12))
     got = {int(r["id"][1:]): r for n in (5, 6, 7, 8) for r in cats[n]["reports"]}
     assert {k: v["name"] for k, v in got.items()} == OFFICIAL
     assert all(got[k]["purpose"] == v for k, v in PURPOSE.items())
@@ -46,7 +46,7 @@ def test_all_38_reports_use_the_official_names_and_honest_statuses():
     assert [f"R{k:03d}" for k, s in status.items() if s == "partial"] == ["R040", "R042", "R046", "R048", "R052", "R057", "R065", "R066", "R067"]
     assert sum(s == "ready" for s in status.values()) == 16
     assert all(v["needs"] for v in got.values() if v["status"] != "ready"), "every report that is not ready must say what data is missing"
-    assert lib.library()["implemented"] == 96
+    assert lib.library()["implemented"] == 120
 
 
 def puts(conn, site, tag, day, hh, value, mm=0, q=0):

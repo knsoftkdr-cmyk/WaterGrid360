@@ -1,4 +1,4 @@
-"""Command line: python -m app.cli [migrate|seed|setup|import [DIR]|quality|retention|reconcile|sample [--clear]|alerts
+"""Command line: python -m app.cli [migrate|seed|setup|import [DIR]|import-live DIR [--dry-run]|quality|retention|reconcile|sample [--clear]|alerts
                                   |adduser USERNAME --name "Full Name" --role admin|passwd USERNAME]"""
 
 import argparse
@@ -20,9 +20,10 @@ from .services.sample_data import clear_sample, load_sample
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="python -m app.cli")
-    parser.add_argument("command", choices=["migrate", "seed", "setup", "import", "quality", "retention", "reconcile", "sample", "adduser", "passwd", "alerts", "backup", "verify-restore", "monitor", "connections"])
+    parser.add_argument("command", choices=["migrate", "seed", "setup", "import", "import-live", "quality", "retention", "reconcile", "sample", "adduser", "passwd", "alerts", "backup", "verify-restore", "monitor", "connections"])
     parser.add_argument("path", nargs="?", help="export folder for 'import' (default: MIRRANT_EXPORT_DIR)")
     parser.add_argument("--replace-staging", action="store_true", help="verify-restore: overwrite the STAGING database")
+    parser.add_argument("--dry-run", action="store_true", help="import-live: check every file, change nothing")
     parser.add_argument("--clear", action="store_true", help="sample: remove all sample data")
     parser.add_argument("--name", help="adduser: full name")
     parser.add_argument("--role", default="admin", help="adduser: viewer, operator, engineer or admin")
@@ -56,6 +57,19 @@ def main(argv: list[str] | None = None) -> int:
             f"skipped: {sum(r['status'].startswith('skipped') for r in results)}  "
             f"rows read: {sum(r['rows_read'] for r in done):,}  rows stored: {sum(r['rows_loaded'] for r in done):,}"
         )
+    if args.command == "import-live":
+        from .services.live_import import import_manifest
+
+        if not args.path:
+            print("Give the export folder that holds manifest.json")
+            return 2
+        with psycopg.connect(settings.database_url, row_factory=dict_row, prepare_threshold=None, autocommit=True) as conn:
+            res = import_manifest(conn, Path(args.path), args.dry_run, log=lambda r: print(
+                f"{r['status']:18} {r['device']:14} {r['tag']:22} read {r['read']:>6} stored {r['stored']:>6} "
+                f"flagged {r['flagged']:>6}{'  REPLACES OLD READINGS' if r['replaced_all'] else ''}", flush=True))
+        failed = [r for r in res if r["status"].startswith("failed")]
+        print(f"\nFiles: {len(res)}  stored: {sum(r['stored'] for r in res):,}  flagged: {sum(r['flagged'] for r in res):,}  failed: {len(failed)}")
+        return 1 if failed else 0
     if args.command == "quality":
         with psycopg.connect(
             settings.database_url, row_factory=dict_row, prepare_threshold=None, autocommit=True

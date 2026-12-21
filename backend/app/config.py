@@ -34,6 +34,8 @@ class Settings(BaseSettings):
     app_url: str = "http://localhost:5173"   # where the reset link points
     # Connections each API process keeps to Postgres. The Supabase session pooler allows 15 in total.
     db_pool_max: int = 6
+    # Each signed-in request sees only its user's tenant (row-level security, migration 0023). Off only for local test databases.
+    tenant_isolation: bool = True
 
     # ---- monitoring and recovery (item 186). Every threshold can be changed in .env.
     backup_dir: str = "../backups"                # where `app.cli backup` writes dumps and manifests

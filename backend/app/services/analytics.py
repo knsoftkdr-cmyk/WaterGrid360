@@ -59,6 +59,29 @@ def hourly_sum(points: list[Point]) -> DayValue:
     return DayValue(sum(v for _, v in points), "sum of hourly report values", len(hours) / 24)
 
 
+def registers(code: str) -> list[str]:
+    """The meter registers that record the same quantity as `code`, best first. Mirrant's daily registers restart at
+    midnight and lose that hour, and some are dead, so the running register is preferred for hourly amounts."""
+    for daily, others in (("_DAILY_KWH", ("_TOTAL_KWH", "_MONTHLY_KWH")), ("_TODAY_RUN_HOURS", ("_RUN_HOURS",)),
+                          ("_TODAY_VOLUME", ("_TOTALIZER",))):
+        if code.endswith(daily):
+            return [code[: -len(daily)] + o for o in others] + [code]
+    return [code]
+
+
+def is_hourly(points: list[Point]) -> bool:
+    """Hourly report buckets: every reading is stamped exactly on an IST hour."""
+    return bool(points) and all((t := p[0].astimezone(IST)).minute == 0 and t.second == 0 for p in points)
+
+
+def best_hourly(candidates: list[tuple[str, list[Point]]]) -> tuple[str, list[Point]] | None:
+    """The register with the most hours that day; a register that moved beats one that stayed at zero."""
+    usable = [(tag, pts) for tag, pts in candidates if pts]
+    if not usable:
+        return None
+    return max(usable, key=lambda c: (sum(v for _, v in c[1]) > 0, len(c[1])))
+
+
 def counter_increase(points: list[Point], max_step: float = COUNTER_MAX_STEP) -> DayValue:
     """Sum of increases of a running total; resets and implausible jumps are skipped and counted."""
     total, skipped = 0.0, 0
@@ -175,7 +198,7 @@ class AnalyticsRepo:
                        "data_end": end_ts.isoformat()},
             "stations": stations,
             "bulk": bulk,
-            "balance": self._balance(bulk, day_list),
+            "balance": self._water_balance(first_day, last_day, end_ts),
             "reservoirs": reservoirs,
             "rules": {"excluded_quality_bits": "out of range, spike, sample", "min_coverage": MIN_COVERAGE,
                       "pumping_hour_kwh": PUMPING_KWH_PER_HOUR},
@@ -189,12 +212,18 @@ class AnalyticsRepo:
         def by_day(pts: list[Point]) -> dict[date, list[Point]]:
             return split[next(t for t, p in tags.items() if p is pts)]
 
-        energy_tags = ["STATION_DAILY_KWH"] if "STATION_DAILY_KWH" in tags else \
-            sorted(t for t in tags if t.startswith("EM") and t.endswith("_DAILY_KWH"))
+        def hourly(tag: str, day: date) -> tuple[str, list[Point]] | None:
+            return best_hourly([(r, split[r][day]) for r in registers(tag) if r in buckets])
+
+        buckets = {t for t, pts in tags.items() if is_hourly(pts) and not _is_running_total(pts)}
+        # a meter or pump counts when any of its registers has readings
+        tags_seen = set(tags) | {t for t in (_daily_name(x) for x in buckets) if t}
+        energy_tags = ["STATION_DAILY_KWH"] if "STATION_DAILY_KWH" in tags_seen else \
+            sorted(t for t in tags_seen if t.startswith("EM") and t.endswith("_DAILY_KWH"))
         counter_energy = "EM1_TOTAL_KWH" in tags and _is_running_total(tags.get("EM1_TOTAL_KWH", []))
-        volume_tags = sorted(t for t in tags if t.startswith("FM") and t.endswith("_TODAY_VOLUME"))
+        volume_tags = sorted(t for t in tags_seen if t.startswith("FM") and t.endswith("_TODAY_VOLUME"))
         rate_tags = sorted(t for t in tags if t.startswith("FM") and t.endswith("_FLOW_RATE"))
-        pumps = sorted({t.split("_")[0] for t in tags if t.endswith("_TODAY_RUN_HOURS")})
+        pumps = sorted({t.split("_")[0] for t in tags_seen if t.endswith("_TODAY_RUN_HOURS")})
 
         days = []
         for d in day_list:
@@ -202,41 +231,42 @@ class AnalyticsRepo:
             if counter_energy:
                 energy = counter_increase(by_day(tags["EM1_TOTAL_KWH"])[d])
                 energy_src = "EM1_TOTAL_KWH"
-            elif energy_tags and any(by_day(tags[t])[d] for t in energy_tags):
-                parts = [hourly_sum(by_day(tags[t])[d]) for t in energy_tags if by_day(tags[t])[d]]
+            elif used := [x for t in energy_tags if (x := hourly(t, d) or _as_is(t, split, d))]:
+                parts = [hourly_sum(pts) for _, pts in used]
                 energy = DayValue(sum(p.value for p in parts), parts[0].method, min(p.coverage for p in parts))
-                energy_src = " + ".join(energy_tags)
+                energy_src = " + ".join(t for t, _ in used)
             else:
                 energy, energy_src = None, None
             # volume: hourly buckets when they carry flow, otherwise the flow rate
             volume, volume_src = None, None
-            buckets = [hourly_sum(by_day(tags[t])[d]) for t in volume_tags if by_day(tags[t])[d]]
-            if buckets and sum(b.value for b in buckets) > 0:
-                volume = DayValue(sum(b.value for b in buckets), buckets[0].method, min(b.coverage for b in buckets))
-                volume_src = " + ".join(volume_tags)
+            used_v = [x for t in volume_tags if (x := hourly(t, d) or _as_is(t, split, d))]
+            hours_v = [hourly_sum(pts) for _, pts in used_v]
+            if hours_v and sum(b.value for b in hours_v) > 0:
+                volume = DayValue(sum(b.value for b in hours_v), hours_v[0].method, min(b.coverage for b in hours_v))
+                volume_src = " + ".join(t for t, _ in used_v)
             else:
                 rates = [(t, integrate_rate(by_day(tags[t])[d], d)) for t in rate_tags if by_day(tags[t])[d]]
                 if rates:
                     volume = DayValue(sum(r.value for _, r in rates), rates[0][1].method,
                                       max(r.coverage for _, r in rates))
                     volume_src = " + ".join(t for t, _ in rates)
-                elif buckets:
-                    volume = DayValue(0.0, buckets[0].method, min(b.coverage for b in buckets))
+                elif hours_v:
+                    volume = DayValue(0.0, hours_v[0].method, min(b.coverage for b in hours_v))
                     volume_src = " + ".join(volume_tags)
             # pumping hours from the hourly energy, runtime per pump from run-hour buckets
             pumping = None
             if energy_tags and not counter_energy:
-                hourly = defaultdict(float)
+                per_hour = defaultdict(float)
                 for t in energy_tags:
-                    for ts, v in by_day(tags[t])[d]:
-                        hourly[ts.astimezone(IST).hour] += v
-                if hourly:
-                    pumping = sum(1 for v in hourly.values() if v > PUMPING_KWH_PER_HOUR)
+                    for ts, v in (hourly(t, d) or _as_is(t, split, d) or (t, []))[1]:
+                        per_hour[ts.astimezone(IST).hour] += v
+                if per_hour:
+                    pumping = sum(1 for v in per_hour.values() if v > PUMPING_KWH_PER_HOUR)
             pump_rows = []
             for p in pumps:
-                pts = by_day(tags[f"{p}_TODAY_RUN_HOURS"])[d]
-                if pts:
-                    hrs = [v for _, v in pts]
+                run = hourly(f"{p}_TODAY_RUN_HOURS", d) or _as_is(f"{p}_TODAY_RUN_HOURS", split, d)
+                if run:
+                    hrs = [v for _, v in run[1]]
                     pump_rows.append({"pump": p, "hours": round(sum(hrs), 2), "starts": starts_from_hours(hrs)})
             days.append({
                 "day": d.isoformat(),
@@ -268,35 +298,11 @@ class AnalyticsRepo:
                         "days": [{"day": d.isoformat(), "m3": daily.get(d)} for d in day_list]})
         return out
 
-    def _balance(self, bulk: list[dict], day_list: list[date]) -> dict:
-        inflow = [b for b in bulk if b["site_type"] == "wtp"]
-        outflow = [b for b in bulk if b["site_type"] != "wtp"]
-        days = []
-        for i, d in enumerate(day_list):
-            inn = [b["days"][i]["m3"] for b in inflow if b["days"][i]["m3"] is not None]
-            out = [b["days"][i]["m3"] for b in outflow if b["days"][i]["m3"] is not None]
-            total_in = sum(inn) if inn else None
-            total_out = sum(out) if out else None
-            if total_in is None or total_out is None:
-                verdict, gap = "insufficient", None
-                note = "inflow or outflow meters sent no daily total"
-            elif total_in <= 0 < total_out:
-                verdict, gap = "insufficient", None
-                note = "WTP inlet meters read zero while downstream meters recorded supply: inlet meter fault"
-            else:
-                gap = total_in - total_out
-                verdict = "measured"
-                note = None
-            days.append({"day": d.isoformat(), "inflow_m3": total_in, "outflow_m3": total_out,
-                         "unaccounted_m3": gap, "verdict": verdict, "note": note,
-                         "meters_in": len(inn), "meters_out": len(out)})
-        return {
-            "inflow_meters": [b["site_name"] for b in inflow],
-            "outflow_meters": [b["site_name"] for b in outflow],
-            "caveat": "Scheme topology is not yet confirmed by engineering drawings; meters are grouped as WTP inlet "
-                      "versus every downstream bulk meter with a daily total.",
-            "days": days,
-        }
+    def _water_balance(self, first: date, last: date, end_ts: datetime) -> dict:
+        """Blueprint task 10: the water balance engine, one place for every page, report and AI tool."""
+        from .report_library import Data
+        from .water_balance import compute
+        return compute(Data(self.conn, first, last, False, end_ts))
 
     def _reservoirs(self, series: dict, names: dict, day_list: list[date]) -> list[dict]:
         out = []
@@ -319,6 +325,21 @@ class AnalyticsRepo:
                 note = None
             out.append({"site_code": site, "site_name": names.get(site, site), "days": rows, "note": note})
         return out
+
+
+def _daily_name(code: str) -> str | None:
+    """EM1_TOTAL_KWH -> EM1_DAILY_KWH and so on: the name a meter is listed under."""
+    for other, daily in (("_TOTAL_KWH", "_DAILY_KWH"), ("_MONTHLY_KWH", "_DAILY_KWH"), ("_TOTALIZER", "_TODAY_VOLUME")):
+        if code.endswith(other):
+            return code[: -len(other)] + daily
+    if code.endswith("_RUN_HOURS") and not code.endswith("_TODAY_RUN_HOURS"):
+        return code[: -len("_RUN_HOURS")] + "_TODAY_RUN_HOURS"
+    return None
+
+
+def _as_is(tag: str, split: dict, day: date) -> tuple[str, list[Point]] | None:
+    pts = split.get(tag, {}).get(day)
+    return (tag, pts) if pts else None
 
 
 def _split(points: list[Point], day_list: list[date]) -> dict[date, list[Point]]:

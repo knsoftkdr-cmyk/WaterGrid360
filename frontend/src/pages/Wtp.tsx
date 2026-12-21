@@ -83,7 +83,7 @@ export function Wtp() {
           <text x={340} y={190} textAnchor="middle" className="fill-slate-400 text-[10px]">raw water rising main</text>
 
           {/* ---- inlet meters and raw analyser ---- */}
-          <Pipe d="M454 160 H505" flowing={rawOn} />
+          <Pipe d="M454 160 H484 V96 H505" flowing={rawOn} />
           <MeterSym x={440} y={160} onClick={go(INLET[0])} />
           <Readout x={440} y={190} label="Inlet meters" value={inletFlow} unit="m3/h" w={112} onClick={go(INLET[0])} />
           <Readout x={440} y={236} label="Raw turbidity" value={rawTurb} unit="NTU" w={112} onClick={go(RAW_ANALYSER)} />

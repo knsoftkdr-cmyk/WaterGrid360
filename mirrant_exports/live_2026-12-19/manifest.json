@@ -1,0 +1,1356 @@
+{
+"exported": "2026-12-19",
+"folder": "raw",
+"files": [
+{
+"file": "0006_120216__MA263FM_G2_INTAKE SUMP LT- Phase.csv",
+"device": "MA263FM_G2",
+"tag": "INTAKE_SUMP_LEVEL"
+},
+{
+"file": "0007_120229__MA263FM_G2_Pump 1 PT- Phase.csv",
+"device": "MA263FM_G2",
+"tag": "P1_PRESSURE"
+},
+{
+"file": "0008_120244__MA263FM_G2_Pump 2 PT- Phase.csv",
+"device": "MA263FM_G2",
+"tag": "P2_PRESSURE"
+},
+{
+"file": "0009_120330__MA263FM_G2_Pump 3 PT- Phase.csv",
+"device": "MA263FM_G2",
+"tag": "P3_PRESSURE"
+},
+{
+"file": "0010_120354__MA263FM_G2_Flowrate- Phase.csv",
+"device": "MA263FM_G2",
+"tag": "FM2_FLOW_RATE"
+},
+{
+"file": "0011_120509__MA263FM_G2_Totaliser - Hourly.csv",
+"device": "MA263FM_G2",
+"tag": "FM2_TOTALIZER"
+},
+{
+"file": "0012_120527__MA263FM_G2_Today Totaliser - Hourly.csv",
+"device": "MA263FM_G2",
+"tag": "FM2_TODAY_VOLUME"
+},
+{
+"file": "0013_120541__MA263FM_G2_Flowrate- Phase.csv",
+"device": "MA263FM_G2",
+"tag": "FM1_FLOW_RATE"
+},
+{
+"file": "0014_120559__MA263FM_G2_Totaliser - Hourly.csv",
+"device": "MA263FM_G2",
+"tag": "FM1_TOTALIZER"
+},
+{
+"file": "0015_120620__MA263FM_G2_Today Totaliser - Hourly.csv",
+"device": "MA263FM_G2",
+"tag": "FM1_TODAY_VOLUME"
+},
+{
+"file": "0016_120639__MA263FM_G2_Pump 1 Run Hours - Hourly.csv",
+"device": "MA263FM_G2",
+"tag": "P1_RUN_HOURS"
+},
+{
+"file": "0017_120701__MA263FM_G2_Pump 1 Today Run Hours - Hourly.csv",
+"device": "MA263FM_G2",
+"tag": "P1_TODAY_RUN_HOURS"
+},
+{
+"file": "0018_120728__MA263FM_G2_Pump 2 Run Hours - Hourly.csv",
+"device": "MA263FM_G2",
+"tag": "P2_RUN_HOURS"
+},
+{
+"file": "0019_120849__MA263FM_G2_Pump 2 Today Run Hours - Hourly.csv",
+"device": "MA263FM_G2",
+"tag": "P2_TODAY_RUN_HOURS"
+},
+{
+"file": "0020_121041__MA263FM_G2_Pump 3 Run Hours - Hourly.csv",
+"device": "MA263FM_G2",
+"tag": "P3_RUN_HOURS"
+},
+{
+"file": "0021_121057__MA263FM_G2_Pump 3 Today Run Hours - Hourly.csv",
+"device": "MA263FM_G2",
+"tag": "P3_TODAY_RUN_HOURS"
+},
+{
+"file": "0022_121115__MA263FM_G2_TOTAL KWH - Hourly.csv",
+"device": "MA263FM_G2",
+"tag": "EM1_TOTAL_KWH"
+},
+{
+"file": "0023_121135__MA263FM_G2_DAILY KWH - Hourly.csv",
+"device": "MA263FM_G2",
+"tag": "EM1_DAILY_KWH"
+},
+{
+"file": "0024_121154__MA263FM_G2_MONTHLY KWH - Hourly.csv",
+"device": "MA263FM_G2",
+"tag": "EM1_MONTHLY_KWH"
+},
+{
+"file": "0047_121959__MA263FM_G2_TOTAL KWH - Hourly.csv",
+"device": "MA263FM_G2",
+"tag": "EM2_TOTAL_KWH"
+},
+{
+"file": "0048_122016__MA263FM_G2_DAILY KWH - Hourly.csv",
+"device": "MA263FM_G2",
+"tag": "EM2_DAILY_KWH"
+},
+{
+"file": "0049_122033__MA263FM_G2_MONTHLY KWH - Hourly.csv",
+"device": "MA263FM_G2",
+"tag": "EM2_MONTHLY_KWH"
+},
+{
+"file": "0050_122043__MA263FM_G2_TOTAL KWH - Hourly.csv",
+"device": "MA263FM_G2",
+"tag": "EM3_TOTAL_KWH"
+},
+{
+"file": "0051_122100__MA263FM_G2_DAILY KWH - Hourly.csv",
+"device": "MA263FM_G2",
+"tag": "EM3_DAILY_KWH"
+},
+{
+"file": "0052_122117__MA263FM_G2_MONTHLY KWH - Hourly.csv",
+"device": "MA263FM_G2",
+"tag": "EM3_MONTHLY_KWH"
+},
+{
+"file": "0053_122210__MA262FM_AP1_Totalizer Hourly.csv",
+"device": "MA262FM_AP1",
+"tag": "HOURLY_VOLUME"
+},
+{
+"file": "0054_122219__MA262FM_AP1_Totalizer Daily.csv",
+"device": "MA262FM_AP1",
+"tag": "DAILY_VOLUME"
+},
+{
+"file": "0055_122236__MA263FM_C2_CWPH SUMP LT- Phase.csv",
+"device": "MA263FM_C2",
+"tag": "CWPH_SUMP_LEVEL"
+},
+{
+"file": "0056_122247__MA263FM_C2_BACKWASH LT- Phase.csv",
+"device": "MA263FM_C2",
+"tag": "BACKWASH_LEVEL"
+},
+{
+"file": "0057_122300__MA263FM_C2_CWPH PRESSURE TRANSMETER- Phase.csv",
+"device": "MA263FM_C2",
+"tag": "CWPH_PRESSURE"
+},
+{
+"file": "0059_122311__MA263FM_C2_Flowrate- Phase.csv",
+"device": "MA263FM_C2",
+"tag": "FM1_FLOW_RATE"
+},
+{
+"file": "0060_122327__MA263FM_C2_Totaliser - Hourly.csv",
+"device": "MA263FM_C2",
+"tag": "FM1_TOTALIZER"
+},
+{
+"file": "0061_122343__MA263FM_C2_Today Totaliser - Hourly.csv",
+"device": "MA263FM_C2",
+"tag": "FM1_TODAY_VOLUME"
+},
+{
+"file": "0062_122355__MA263FM_C2_Pump 1 Run Hours - Hourly.csv",
+"device": "MA263FM_C2",
+"tag": "P1_RUN_HOURS"
+},
+{
+"file": "0063_122409__MA263FM_C2_Pump 1 Today Run Hours - Hourly.csv",
+"device": "MA263FM_C2",
+"tag": "P1_TODAY_RUN_HOURS"
+},
+{
+"file": "0064_122425__MA263FM_C2_Pump 2 Run Hours - Hourly.csv",
+"device": "MA263FM_C2",
+"tag": "P2_RUN_HOURS"
+},
+{
+"file": "0065_122441__MA263FM_C2_Pump 2 Today Run Hours - Hourly.csv",
+"device": "MA263FM_C2",
+"tag": "P2_TODAY_RUN_HOURS"
+},
+{
+"file": "0066_122525__MA263FM_C2_Pump 3 Run Hours - Hourly.csv",
+"device": "MA263FM_C2",
+"tag": "P3_RUN_HOURS"
+},
+{
+"file": "0067_122540__MA263FM_C2_Pump 3 Today Run Hours - Hourly.csv",
+"device": "MA263FM_C2",
+"tag": "P3_TODAY_RUN_HOURS"
+},
+{
+"file": "0068_122554__MA263FM_C2_Pump 4 Run Hours - Hourly.csv",
+"device": "MA263FM_C2",
+"tag": "P4_RUN_HOURS"
+},
+{
+"file": "0069_122610__MA263FM_C2_Pump 4 Today Run Hours - Hourly.csv",
+"device": "MA263FM_C2",
+"tag": "P4_TODAY_RUN_HOURS"
+},
+{
+"file": "0070_122622__MA263FM_C2_Pump 5 Run Hours - Hourly.csv",
+"device": "MA263FM_C2",
+"tag": "P5_RUN_HOURS"
+},
+{
+"file": "0071_122637__MA263FM_C2_Pump 5 Today Run Hours - Hourly.csv",
+"device": "MA263FM_C2",
+"tag": "P5_TODAY_RUN_HOURS"
+},
+{
+"file": "0072_122650__MA263FM_C2_TOTAL KWH - Hourly.csv",
+"device": "MA263FM_C2",
+"tag": "EM1_TOTAL_KWH"
+},
+{
+"file": "0074_122724__MA263FM_C2_MONTHLY KWH - Hourly.csv",
+"device": "MA263FM_C2",
+"tag": "EM1_MONTHLY_KWH"
+},
+{
+"file": "0075_122809__MA263FM_C2_TOTAL KWH - Hourly.csv",
+"device": "MA263FM_C2",
+"tag": "EM2_TOTAL_KWH"
+},
+{
+"file": "0076_122824__MA263FM_C2_DAILY KWH - Hourly.csv",
+"device": "MA263FM_C2",
+"tag": "EM2_DAILY_KWH"
+},
+{
+"file": "0077_122838__MA263FM_C2_MONTHLY KWH - Hourly.csv",
+"device": "MA263FM_C2",
+"tag": "EM2_MONTHLY_KWH"
+},
+{
+"file": "0078_122850__MA263FM_C2_TOTAL KWH - Hourly.csv",
+"device": "MA263FM_C2",
+"tag": "EM3_TOTAL_KWH"
+},
+{
+"file": "0079_122906__MA263FM_C2_DAILY KWH - Hourly.csv",
+"device": "MA263FM_C2",
+"tag": "EM3_DAILY_KWH"
+},
+{
+"file": "0080_122921__MA263FM_C2_MONTHLY KWH - Hourly.csv",
+"device": "MA263FM_C2",
+"tag": "EM3_MONTHLY_KWH"
+},
+{
+"file": "0081_122930__MA263FM_C2_TOTAL KWH - Hourly.csv",
+"device": "MA263FM_C2",
+"tag": "EM4_TOTAL_KWH"
+},
+{
+"file": "0082_122945__MA263FM_C2_DAILY KWH - Hourly.csv",
+"device": "MA263FM_C2",
+"tag": "EM4_DAILY_KWH"
+},
+{
+"file": "0083_123001__MA263FM_C2_MONTHLY KWH - Hourly.csv",
+"device": "MA263FM_C2",
+"tag": "EM4_MONTHLY_KWH"
+},
+{
+"file": "0085_123030__MA263FM_C2_DAILY KWH - Hourly.csv",
+"device": "MA263FM_C2",
+"tag": "EM5_DAILY_KWH"
+},
+{
+"file": "0086_123046__MA263FM_C2_MONTHLY KWH - Hourly.csv",
+"device": "MA263FM_C2",
+"tag": "EM5_MONTHLY_KWH"
+},
+{
+"file": "0087_123056__MA263FM_C2_Pump 1 Run Status Line Chart- Phase.csv",
+"device": "MA263FM_C2",
+"tag": "P1_STATUS"
+},
+{
+"file": "0088_123107__MA263FM_C2_Pump 2 Run Status Line Chart- Phase.csv",
+"device": "MA263FM_C2",
+"tag": "P2_STATUS"
+},
+{
+"file": "0089_123120__MA263FM_C2_Pump 3 Run Status Line Chart- Phase.csv",
+"device": "MA263FM_C2",
+"tag": "P3_STATUS"
+},
+{
+"file": "0090_123131__MA263FM_C2_Pump 4 Run Status Line Chart- Phase.csv",
+"device": "MA263FM_C2",
+"tag": "P4_STATUS"
+},
+{
+"file": "0091_123142__MA263FM_C2_Pump 5 Run Status Line Chart- Phase.csv",
+"device": "MA263FM_C2",
+"tag": "P5_STATUS"
+},
+{
+"file": "0092_124106__MA251FM_AD1_Flow Rate.csv",
+"device": "MA251FM_AD1",
+"tag": "FLOW_RATE"
+},
+{
+"file": "0093_124119__MA251FM_AD1_Totalizer Hourly.csv",
+"device": "MA251FM_AD1",
+"tag": "HOURLY_VOLUME"
+},
+{
+"file": "0094_124131__MA251FM_AD1_Totalizer Daily.csv",
+"device": "MA251FM_AD1",
+"tag": "DAILY_VOLUME"
+},
+{
+"file": "0095_124147__MA254FM_AH1_Flow Rate.csv",
+"device": "MA254FM_AH1",
+"tag": "FLOW_RATE"
+},
+{
+"file": "0096_124159__MA254FM_AH1_Totalizer Hourly.csv",
+"device": "MA254FM_AH1",
+"tag": "HOURLY_VOLUME"
+},
+{
+"file": "0097_124207__MA254FM_AH1_Totalizer Daily.csv",
+"device": "MA254FM_AH1",
+"tag": "DAILY_VOLUME"
+},
+{
+"file": "0098_124221__MA262FM_K1_Flow Rate.csv",
+"device": "MA262FM_K1",
+"tag": "FLOW_RATE"
+},
+{
+"file": "0099_124233__MA262FM_K1_Totalizer Hourly.csv",
+"device": "MA262FM_K1",
+"tag": "HOURLY_VOLUME"
+},
+{
+"file": "0100_124241__MA262FM_K1_Totalizer Daily.csv",
+"device": "MA262FM_K1",
+"tag": "DAILY_VOLUME"
+},
+{
+"file": "0101_124326__MA251FM_M1_Totalizer Hourly.csv",
+"device": "MA251FM_M1",
+"tag": "HOURLY_VOLUME"
+},
+{
+"file": "0102_124334__MA251FM_M1_Totalizer Daily.csv",
+"device": "MA251FM_M1",
+"tag": "DAILY_VOLUME"
+},
+{
+"file": "0103_124416__MA247FM_AB1_Totalizer Hourly.csv",
+"device": "MA247FM_AB1",
+"tag": "HOURLY_VOLUME"
+},
+{
+"file": "0104_124425__MA247FM_AB1_Totalizer Daily.csv",
+"device": "MA247FM_AB1",
+"tag": "DAILY_VOLUME"
+},
+{
+"file": "0105_124507__MA262FM_AM2_Totalizer Hourly.csv",
+"device": "MA262FM_AM2",
+"tag": "HOURLY_VOLUME"
+},
+{
+"file": "0106_124516__MA262FM_AM2_Totalizer Daily.csv",
+"device": "MA262FM_AM2",
+"tag": "DAILY_VOLUME"
+},
+{
+"file": "0107_124600__MA262FM_AM3_Totalizer Hourly.csv",
+"device": "MA262FM_AM3",
+"tag": "HOURLY_VOLUME"
+},
+{
+"file": "0108_124608__MA262FM_AM3_Totalizer Daily.csv",
+"device": "MA262FM_AM3",
+"tag": "DAILY_VOLUME"
+},
+{
+"file": "0109_124622__MA253FM_S1_Flow Rate.csv",
+"device": "MA253FM_S1",
+"tag": "FLOW_RATE"
+},
+{
+"file": "0110_124634__MA253FM_S1_Totalizer Hourly.csv",
+"device": "MA253FM_S1",
+"tag": "HOURLY_VOLUME"
+},
+{
+"file": "0111_124642__MA253FM_S1_Totalizer Daily.csv",
+"device": "MA253FM_S1",
+"tag": "DAILY_VOLUME"
+},
+{
+"file": "0112_124727__MA264FM_NG1_Totalizer Hourly.csv",
+"device": "MA264FM_NG1",
+"tag": "HOURLY_VOLUME"
+},
+{
+"file": "0113_124735__MA264FM_NG1_Totalizer Daily.csv",
+"device": "MA264FM_NG1",
+"tag": "DAILY_VOLUME"
+},
+{
+"file": "0114_124818__MA2512FM_BM1_Totalizer Hourly.csv",
+"device": "MA2512FM_BM1",
+"tag": "HOURLY_VOLUME"
+},
+{
+"file": "0115_124827__MA2512FM_BM1_Totalizer Daily.csv",
+"device": "MA2512FM_BM1",
+"tag": "DAILY_VOLUME"
+},
+{
+"file": "0116_124841__MA251FM_AH1_Flow Rate.csv",
+"device": "MA251FM_AH1",
+"tag": "FLOW_RATE"
+},
+{
+"file": "0117_124853__MA251FM_AH1_Totalizer Hourly.csv",
+"device": "MA251FM_AH1",
+"tag": "HOURLY_VOLUME"
+},
+{
+"file": "0118_124901__MA251FM_AH1_Totalizer Daily.csv",
+"device": "MA251FM_AH1",
+"tag": "DAILY_VOLUME"
+},
+{
+"file": "0119_124914__MA263FM_AR1_Level.csv",
+"device": "MA263FM_AR1",
+"tag": "LEVEL"
+},
+{
+"file": "0120_124928__MA263FM_S1_Level.csv",
+"device": "MA263FM_S1",
+"tag": "LEVEL"
+},
+{
+"file": "0121_124940__MA263FM_BE1_Level.csv",
+"device": "MA263FM_BE1",
+"tag": "LEVEL"
+},
+{
+"file": "0122_124952__MA263FM_AF1_Level.csv",
+"device": "MA263FM_AF1",
+"tag": "LEVEL"
+},
+{
+"file": "0123_125005__MA263FM_BV1_Level.csv",
+"device": "MA263FM_BV1",
+"tag": "LEVEL"
+},
+{
+"file": "0125_125038__MA263FM_N1_Level.csv",
+"device": "MA263FM_N1",
+"tag": "LEVEL"
+},
+{
+"file": "0126_125052__MA262FM_D1_PH- Phase.csv",
+"device": "MA262FM_D1",
+"tag": "PH"
+},
+{
+"file": "0127_125103__MA262FM_D1_NTU- Phase.csv",
+"device": "MA262FM_D1",
+"tag": "TURBIDITY"
+},
+{
+"file": "0128_125119__MA262FM_D1_CHLORINE- Phase.csv",
+"device": "MA262FM_D1",
+"tag": "CHLORINE"
+},
+{
+"file": "0129_125131__MA262FM_AM1_PH- Phase.csv",
+"device": "MA262FM_AM1",
+"tag": "PH"
+},
+{
+"file": "0130_125140__MA262FM_AM1_NTU- Phase.csv",
+"device": "MA262FM_AM1",
+"tag": "TURBIDITY"
+},
+{
+"file": "0131_125220__MA264FM_VB_N2_SUMP LT- Phase.csv",
+"device": "MA264FM_VB_N2",
+"tag": "SUMP_LEVEL"
+},
+{
+"file": "0132_125232__MA264FM_VB_N2_PRESSURE TRANSMETER-1- Phase.csv",
+"device": "MA264FM_VB_N2",
+"tag": "PT1"
+},
+{
+"file": "0133_125242__MA264FM_VB_N2_Pump Run Hours - Hourly.csv",
+"device": "MA264FM_VB_N2",
+"tag": "P1_RUN_HOURS"
+},
+{
+"file": "0134_125257__MA264FM_VB_N2_Today Run Hours - Hourly.csv",
+"device": "MA264FM_VB_N2",
+"tag": "P1_TODAY_RUN_HOURS"
+},
+{
+"file": "0135_125316__MA264FM_VB_N2_Pump Run Hours - Hourly.csv",
+"device": "MA264FM_VB_N2",
+"tag": "P2_RUN_HOURS"
+},
+{
+"file": "0136_125332__MA264FM_VB_N2_Today Run Hours - Hourly.csv",
+"device": "MA264FM_VB_N2",
+"tag": "P2_TODAY_RUN_HOURS"
+},
+{
+"file": "0137_125341__MA264FM_VB_N2_Pump Run Hours - Hourly.csv",
+"device": "MA264FM_VB_N2",
+"tag": "P3_RUN_HOURS"
+},
+{
+"file": "0138_125357__MA264FM_VB_N2_Today Run Hours - Hourly.csv",
+"device": "MA264FM_VB_N2",
+"tag": "P3_TODAY_RUN_HOURS"
+},
+{
+"file": "0139_125408__MA264FM_VB_N2_FLOWRATE- Phase.csv",
+"device": "MA264FM_VB_N2",
+"tag": "FM1_FLOW_RATE"
+},
+{
+"file": "0140_125424__MA264FM_VB_N2_TOTALIZER - Hourly.csv",
+"device": "MA264FM_VB_N2",
+"tag": "FM1_TOTALIZER"
+},
+{
+"file": "0141_125441__MA264FM_VB_N2_TODAY TOTALIZER - Hourly.csv",
+"device": "MA264FM_VB_N2",
+"tag": "FM1_TODAY_VOLUME"
+},
+{
+"file": "0142_125452__MA264FM_VB_N2_FLOWRATE- Phase.csv",
+"device": "MA264FM_VB_N2",
+"tag": "FM2_FLOW_RATE"
+},
+{
+"file": "0143_125509__MA264FM_VB_N2_TOTALIZER - Hourly.csv",
+"device": "MA264FM_VB_N2",
+"tag": "FM2_TOTALIZER"
+},
+{
+"file": "0144_125526__MA264FM_VB_N2_TODAY TOTALIZER - Hourly.csv",
+"device": "MA264FM_VB_N2",
+"tag": "FM2_TODAY_VOLUME"
+},
+{
+"file": "0145_125539__MA264FM_VB_N2_Pump- 1 Status- Phase.csv",
+"device": "MA264FM_VB_N2",
+"tag": "P1_STATUS"
+},
+{
+"file": "0146_125550__MA264FM_VB_N2_Pump- 2 Status- Phase.csv",
+"device": "MA264FM_VB_N2",
+"tag": "P2_STATUS"
+},
+{
+"file": "0147_125600__MA264FM_VB_N2_Pump- 3 Status- Phase.csv",
+"device": "MA264FM_VB_N2",
+"tag": "P3_STATUS"
+},
+{
+"file": "0148_125610__MA264FM_VB_N2_Total Kwh - Hourly.csv",
+"device": "MA264FM_VB_N2",
+"tag": "EM1_TOTAL_KWH"
+},
+{
+"file": "0149_125625__MA264FM_VB_N2_Daily Kwh - Hourly.csv",
+"device": "MA264FM_VB_N2",
+"tag": "EM1_DAILY_KWH"
+},
+{
+"file": "0150_125643__MA264FM_VB_N2_Monthly kwh - Hourly.csv",
+"device": "MA264FM_VB_N2",
+"tag": "EM1_MONTHLY_KWH"
+},
+{
+"file": "0151_125656__MA264FM_VB_N2_Total Kwh - Hourly.csv",
+"device": "MA264FM_VB_N2",
+"tag": "EM2_TOTAL_KWH"
+},
+{
+"file": "0152_125717__MA264FM_VB_N2_Daily Kwh - Hourly.csv",
+"device": "MA264FM_VB_N2",
+"tag": "EM2_DAILY_KWH"
+},
+{
+"file": "0153_125734__MA264FM_VB_N2_Monthly kwh - Hourly.csv",
+"device": "MA264FM_VB_N2",
+"tag": "EM2_MONTHLY_KWH"
+},
+{
+"file": "0154_125751__MA264FM_VB_N2_Total Kwh - Hourly.csv",
+"device": "MA264FM_VB_N2",
+"tag": "EM3_TOTAL_KWH"
+},
+{
+"file": "0155_125806__MA264FM_VB_N2_Daily Kwh - Hourly.csv",
+"device": "MA264FM_VB_N2",
+"tag": "EM3_DAILY_KWH"
+},
+{
+"file": "0156_125821__MA264FM_VB_N2_Monthly kwh - Hourly.csv",
+"device": "MA264FM_VB_N2",
+"tag": "EM3_MONTHLY_KWH"
+},
+{
+"file": "0157_125904__MA264FM_VB_N2_TOTAL KWH - Hourly.csv",
+"device": "MA264FM_VB_N2",
+"tag": "STATION_TOTAL_KWH"
+},
+{
+"file": "0158_125926__MA264FM_VB_N2_DAILY KWH - Hourly.csv",
+"device": "MA264FM_VB_N2",
+"tag": "STATION_DAILY_KWH"
+},
+{
+"file": "0159_125941__MA264FM_VB_N2_MONTHLY KWH - Hourly.csv",
+"device": "MA264FM_VB_N2",
+"tag": "STATION_MONTHLY_KWH"
+},
+{
+"file": "0160_125955__MA264FM_VB_N2_D45- Phase.csv",
+"device": "MA264FM_VB_N2",
+"tag": "D45"
+},
+{
+"file": "0161_130015__MA264FM_VB_N2_D46- Phase.csv",
+"device": "MA264FM_VB_N2",
+"tag": "D46"
+},
+{
+"file": "0162_130027__MA264FM_VB_N2_D47- Phase.csv",
+"device": "MA264FM_VB_N2",
+"tag": "D47"
+},
+{
+"file": "0172_130605__MA262FM_AP1_Flow Rate_CAPTURED.csv",
+"device": "MA262FM_AP1",
+"tag": "FLOW_RATE"
+},
+{
+"file": "0173_130638__MA251FM_M1_Flow Rate_CAPTURED.csv",
+"device": "MA251FM_M1",
+"tag": "FLOW_RATE"
+},
+{
+"file": "0174_130710__MA247FM_AB1_Flow Rate_CAPTURED.csv",
+"device": "MA247FM_AB1",
+"tag": "FLOW_RATE"
+},
+{
+"file": "0175_130744__MA262FM_AM2_Flow Rate_CAPTURED.csv",
+"device": "MA262FM_AM2",
+"tag": "FLOW_RATE"
+},
+{
+"file": "0176_130817__MA262FM_AM3_Flow Rate_CAPTURED.csv",
+"device": "MA262FM_AM3",
+"tag": "FLOW_RATE"
+},
+{
+"file": "0177_130851__MA264FM_NG1_Flow Rate_CAPTURED.csv",
+"device": "MA264FM_NG1",
+"tag": "FLOW_RATE"
+},
+{
+"file": "0178_130924__MA2512FM_BM1_Flow Rate_CAPTURED.csv",
+"device": "MA2512FM_BM1",
+"tag": "FLOW_RATE"
+},
+{
+"file": "0179_131010__MA264FM_VC_N2_SUMP LT- Phase.csv",
+"device": "MA264FM_VC_N2",
+"tag": "SUMP_LEVEL"
+},
+{
+"file": "0180_131020__MA264FM_VC_N2_PRESSURE TRANSMETER-1- Phase.csv",
+"device": "MA264FM_VC_N2",
+"tag": "PT1"
+},
+{
+"file": "0181_131031__MA264FM_VC_N2_Pump Run Hours - Hourly.csv",
+"device": "MA264FM_VC_N2",
+"tag": "P1_RUN_HOURS"
+},
+{
+"file": "0182_131048__MA264FM_VC_N2_Today Run Hours - Hourly.csv",
+"device": "MA264FM_VC_N2",
+"tag": "P1_TODAY_RUN_HOURS"
+},
+{
+"file": "0183_131103__MA264FM_VC_N2_Pump Run Hours - Hourly.csv",
+"device": "MA264FM_VC_N2",
+"tag": "P2_RUN_HOURS"
+},
+{
+"file": "0184_131122__MA264FM_VC_N2_Today Run Hours - Hourly.csv",
+"device": "MA264FM_VC_N2",
+"tag": "P2_TODAY_RUN_HOURS"
+},
+{
+"file": "0185_131134__MA264FM_VC_N2_Pump Run Hours - Hourly.csv",
+"device": "MA264FM_VC_N2",
+"tag": "P3_RUN_HOURS"
+},
+{
+"file": "0186_131149__MA264FM_VC_N2_Today Run Hours - Hourly.csv",
+"device": "MA264FM_VC_N2",
+"tag": "P3_TODAY_RUN_HOURS"
+},
+{
+"file": "0187_131159__MA264FM_VC_N2_FLOWRATE- Phase.csv",
+"device": "MA264FM_VC_N2",
+"tag": "FM1_FLOW_RATE"
+},
+{
+"file": "0188_131214__MA264FM_VC_N2_TOTALIZER - Hourly.csv",
+"device": "MA264FM_VC_N2",
+"tag": "FM1_TOTALIZER"
+},
+{
+"file": "0189_131230__MA264FM_VC_N2_TODAY TOTALIZER - Hourly.csv",
+"device": "MA264FM_VC_N2",
+"tag": "FM1_TODAY_VOLUME"
+},
+{
+"file": "0190_131240__MA264FM_VC_N2_FLOWRATE- Phase.csv",
+"device": "MA264FM_VC_N2",
+"tag": "FM2_FLOW_RATE"
+},
+{
+"file": "0191_131256__MA264FM_VC_N2_TOTALIZER - Hourly.csv",
+"device": "MA264FM_VC_N2",
+"tag": "FM2_TOTALIZER"
+},
+{
+"file": "0192_131317__MA264FM_VC_N2_TODAY TOTALIZER - Hourly.csv",
+"device": "MA264FM_VC_N2",
+"tag": "FM2_TODAY_VOLUME"
+},
+{
+"file": "0193_131329__MA264FM_VC_N2_Pump- 1 Status- Phase.csv",
+"device": "MA264FM_VC_N2",
+"tag": "P1_STATUS"
+},
+{
+"file": "0194_131339__MA264FM_VC_N2_Pump- 2 Status- Phase.csv",
+"device": "MA264FM_VC_N2",
+"tag": "P2_STATUS"
+},
+{
+"file": "0195_131349__MA264FM_VC_N2_Pump- 3 Status- Phase.csv",
+"device": "MA264FM_VC_N2",
+"tag": "P3_STATUS"
+},
+{
+"file": "0196_131359__MA264FM_VC_N2_Total Kwh - Hourly.csv",
+"device": "MA264FM_VC_N2",
+"tag": "EM1_TOTAL_KWH"
+},
+{
+"file": "0197_131414__MA264FM_VC_N2_Daily Kwh - Hourly.csv",
+"device": "MA264FM_VC_N2",
+"tag": "EM1_DAILY_KWH"
+},
+{
+"file": "0198_131430__MA264FM_VC_N2_Monthly kwh - Hourly.csv",
+"device": "MA264FM_VC_N2",
+"tag": "EM1_MONTHLY_KWH"
+},
+{
+"file": "0199_131442__MA264FM_VC_N2_Total Kwh - Hourly.csv",
+"device": "MA264FM_VC_N2",
+"tag": "EM2_TOTAL_KWH"
+},
+{
+"file": "0200_131459__MA264FM_VC_N2_Daily Kwh - Hourly.csv",
+"device": "MA264FM_VC_N2",
+"tag": "EM2_DAILY_KWH"
+},
+{
+"file": "0201_131519__MA264FM_VC_N2_Monthly kwh - Hourly.csv",
+"device": "MA264FM_VC_N2",
+"tag": "EM2_MONTHLY_KWH"
+},
+{
+"file": "0202_131534__MA264FM_VC_N2_Total Kwh - Hourly.csv",
+"device": "MA264FM_VC_N2",
+"tag": "EM3_TOTAL_KWH"
+},
+{
+"file": "0203_131550__MA264FM_VC_N2_Daily Kwh - Hourly.csv",
+"device": "MA264FM_VC_N2",
+"tag": "EM3_DAILY_KWH"
+},
+{
+"file": "0204_131606__MA264FM_VC_N2_Monthly kwh - Hourly.csv",
+"device": "MA264FM_VC_N2",
+"tag": "EM3_MONTHLY_KWH"
+},
+{
+"file": "0205_131618__MA264FM_VC_N2_TODAY TOTAL KWH - Hourly.csv",
+"device": "MA264FM_VC_N2",
+"tag": "STATION_DAILY_KWH"
+},
+{
+"file": "0206_131634__MA264FM_VC_N2_MONTHLY TOTAL KWH - Hourly.csv",
+"device": "MA264FM_VC_N2",
+"tag": "STATION_MONTHLY_KWH"
+},
+{
+"file": "0207_131648__MA264FM_VC_N2_ALL TOTAL KWH - Hourly.csv",
+"device": "MA264FM_VC_N2",
+"tag": "STATION_TOTAL_KWH"
+},
+{
+"file": "0208_131658__MA264FM_VC_N2_D45- Phase.csv",
+"device": "MA264FM_VC_N2",
+"tag": "D45"
+},
+{
+"file": "0209_131713__MA264FM_VC_N2_D46- Phase.csv",
+"device": "MA264FM_VC_N2",
+"tag": "D46"
+},
+{
+"file": "0210_131725__MA264FM_VC_N2_D47- Phase.csv",
+"device": "MA264FM_VC_N2",
+"tag": "D47"
+},
+{
+"file": "0211_131739__MA263FM_K2_SUMP LT- Phase.csv",
+"device": "MA263FM_K2",
+"tag": "SUMP_LEVEL"
+},
+{
+"file": "0212_131753__MA263FM_K2_PRESSURE TRANSMETER-1- Phase.csv",
+"device": "MA263FM_K2",
+"tag": "PT1"
+},
+{
+"file": "0213_131805__MA263FM_K2_PRESSURE TRANSMETER-2- Phase.csv",
+"device": "MA263FM_K2",
+"tag": "PT2"
+},
+{
+"file": "0214_131818__MA263FM_K2_Pump Run Hours - Hourly.csv",
+"device": "MA263FM_K2",
+"tag": "P1_RUN_HOURS"
+},
+{
+"file": "0215_131833__MA263FM_K2_Today Run Hours - Hourly.csv",
+"device": "MA263FM_K2",
+"tag": "P1_TODAY_RUN_HOURS"
+},
+{
+"file": "0216_131849__MA263FM_K2_Pump Run Hours - Hourly.csv",
+"device": "MA263FM_K2",
+"tag": "P2_RUN_HOURS"
+},
+{
+"file": "0217_131905__MA263FM_K2_Today Run Hours - Hourly.csv",
+"device": "MA263FM_K2",
+"tag": "P2_TODAY_RUN_HOURS"
+},
+{
+"file": "0218_131924__MA263FM_K2_Pump Run Hours - Hourly.csv",
+"device": "MA263FM_K2",
+"tag": "P3_RUN_HOURS"
+},
+{
+"file": "0219_131940__MA263FM_K2_Today Run Hours - Hourly.csv",
+"device": "MA263FM_K2",
+"tag": "P3_TODAY_RUN_HOURS"
+},
+{
+"file": "0220_131957__MA263FM_K2_Pump Run Hours - Hourly.csv",
+"device": "MA263FM_K2",
+"tag": "P4_RUN_HOURS"
+},
+{
+"file": "0221_132013__MA263FM_K2_Today Run Hours - Hourly.csv",
+"device": "MA263FM_K2",
+"tag": "P4_TODAY_RUN_HOURS"
+},
+{
+"file": "0222_132027__MA263FM_K2_FLOWRATE- Phase.csv",
+"device": "MA263FM_K2",
+"tag": "FM1_FLOW_RATE"
+},
+{
+"file": "0223_132044__MA263FM_K2_TOTALIZER - Hourly.csv",
+"device": "MA263FM_K2",
+"tag": "FM1_TOTALIZER"
+},
+{
+"file": "0224_132059__MA263FM_K2_TODAY TOTALIZER - Hourly.csv",
+"device": "MA263FM_K2",
+"tag": "FM1_TODAY_VOLUME"
+},
+{
+"file": "0225_132113__MA263FM_K2_FLOWRATE- Phase.csv",
+"device": "MA263FM_K2",
+"tag": "FM2_FLOW_RATE"
+},
+{
+"file": "0226_132130__MA263FM_K2_TOTALIZER - Hourly.csv",
+"device": "MA263FM_K2",
+"tag": "FM2_TOTALIZER"
+},
+{
+"file": "0227_132146__MA263FM_K2_TODAY TOTALIZER - Hourly.csv",
+"device": "MA263FM_K2",
+"tag": "FM2_TODAY_VOLUME"
+},
+{
+"file": "0228_132201__MA263FM_K2_Pump- 1 Status- Phase.csv",
+"device": "MA263FM_K2",
+"tag": "P1_STATUS"
+},
+{
+"file": "0229_132215__MA263FM_K2_Pump- 2 Status- Phase.csv",
+"device": "MA263FM_K2",
+"tag": "P2_STATUS"
+},
+{
+"file": "0230_132226__MA263FM_K2_Pump- 3 Status- Phase.csv",
+"device": "MA263FM_K2",
+"tag": "P3_STATUS"
+},
+{
+"file": "0231_132238__MA263FM_K2_Pump- 4 Status- Phase.csv",
+"device": "MA263FM_K2",
+"tag": "P4_STATUS"
+},
+{
+"file": "0232_132251__MA263FM_K2_Total Kwh - Hourly.csv",
+"device": "MA263FM_K2",
+"tag": "EM1_TOTAL_KWH"
+},
+{
+"file": "0233_132306__MA263FM_K2_Daily Kwh - Hourly.csv",
+"device": "MA263FM_K2",
+"tag": "EM1_DAILY_KWH"
+},
+{
+"file": "0234_132323__MA263FM_K2_Monthly kwh - Hourly.csv",
+"device": "MA263FM_K2",
+"tag": "EM1_MONTHLY_KWH"
+},
+{
+"file": "0235_132339__MA263FM_K2_Total Kwh - Hourly.csv",
+"device": "MA263FM_K2",
+"tag": "EM2_TOTAL_KWH"
+},
+{
+"file": "0236_132353__MA263FM_K2_Daily Kwh - Hourly.csv",
+"device": "MA263FM_K2",
+"tag": "EM2_DAILY_KWH"
+},
+{
+"file": "0237_132409__MA263FM_K2_Monthly kwh - Hourly.csv",
+"device": "MA263FM_K2",
+"tag": "EM2_MONTHLY_KWH"
+},
+{
+"file": "0238_132421__MA263FM_K2_Total Kwh - Hourly.csv",
+"device": "MA263FM_K2",
+"tag": "EM3_TOTAL_KWH"
+},
+{
+"file": "0239_132433__MA263FM_K2_Daily Kwh - Hourly.csv",
+"device": "MA263FM_K2",
+"tag": "EM3_DAILY_KWH"
+},
+{
+"file": "0240_132448__MA263FM_K2_Monthly kwh - Hourly.csv",
+"device": "MA263FM_K2",
+"tag": "EM3_MONTHLY_KWH"
+},
+{
+"file": "0241_132501__MA263FM_K2_Total Kwh - Hourly.csv",
+"device": "MA263FM_K2",
+"tag": "EM4_TOTAL_KWH"
+},
+{
+"file": "0242_132518__MA263FM_K2_Daily Kwh - Hourly.csv",
+"device": "MA263FM_K2",
+"tag": "EM4_DAILY_KWH"
+},
+{
+"file": "0243_132534__MA263FM_K2_Monthly kwh - Hourly.csv",
+"device": "MA263FM_K2",
+"tag": "EM4_MONTHLY_KWH"
+},
+{
+"file": "0244_132551__MA263FM_K2_D45- Phase.csv",
+"device": "MA263FM_K2",
+"tag": "D45"
+},
+{
+"file": "0245_132602__MA263FM_K2_D46- Phase.csv",
+"device": "MA263FM_K2",
+"tag": "D46"
+},
+{
+"file": "0246_132615__MA263FM_K2_D47- Phase.csv",
+"device": "MA263FM_K2",
+"tag": "D47"
+},
+{
+"file": "0247_132630__MA263FM_K2_D48- Phase.csv",
+"device": "MA263FM_K2",
+"tag": "D48"
+},
+{
+"file": "0248_132646__MA264FM_VM_N2_SUMP LT- Phase.csv",
+"device": "MA264FM_VM_N2",
+"tag": "SUMP_LEVEL"
+},
+{
+"file": "0249_132657__MA264FM_VM_N2_PRESSURE TRANSMETER- Phase.csv",
+"device": "MA264FM_VM_N2",
+"tag": "PT1"
+},
+{
+"file": "0250_132708__MA264FM_VM_N2_Pump Run Hours - Hourly.csv",
+"device": "MA264FM_VM_N2",
+"tag": "P1_RUN_HOURS"
+},
+{
+"file": "0251_132729__MA264FM_VM_N2_Today Run Hours - Hourly.csv",
+"device": "MA264FM_VM_N2",
+"tag": "P1_TODAY_RUN_HOURS"
+},
+{
+"file": "0252_132745__MA264FM_VM_N2_Pump Run Hours - Hourly.csv",
+"device": "MA264FM_VM_N2",
+"tag": "P2_RUN_HOURS"
+},
+{
+"file": "0253_132800__MA264FM_VM_N2_Today Run Hours - Hourly.csv",
+"device": "MA264FM_VM_N2",
+"tag": "P2_TODAY_RUN_HOURS"
+},
+{
+"file": "0254_132814__MA264FM_VM_N2_FLOWRATE- Phase.csv",
+"device": "MA264FM_VM_N2",
+"tag": "FM1_FLOW_RATE"
+},
+{
+"file": "0255_132834__MA264FM_VM_N2_TOTALIZER - Hourly.csv",
+"device": "MA264FM_VM_N2",
+"tag": "FM1_TOTALIZER"
+},
+{
+"file": "0256_132850__MA264FM_VM_N2_TODAY TOTALIZER - Hourly.csv",
+"device": "MA264FM_VM_N2",
+"tag": "FM1_TODAY_VOLUME"
+},
+{
+"file": "0257_132902__MA264FM_VM_N2_FLOWRATE- Phase.csv",
+"device": "MA264FM_VM_N2",
+"tag": "FM2_FLOW_RATE"
+},
+{
+"file": "0258_132921__MA264FM_VM_N2_TOTALIZER - Hourly.csv",
+"device": "MA264FM_VM_N2",
+"tag": "FM2_TOTALIZER"
+},
+{
+"file": "0259_132937__MA264FM_VM_N2_TODAY TOTALIZER - Hourly.csv",
+"device": "MA264FM_VM_N2",
+"tag": "FM2_TODAY_VOLUME"
+},
+{
+"file": "0260_132951__MA264FM_VM_N2_PUMP 1 Status- Phase.csv",
+"device": "MA264FM_VM_N2",
+"tag": "P1_STATUS"
+},
+{
+"file": "0261_133002__MA264FM_VM_N2_PUMP 2 Status- Phase.csv",
+"device": "MA264FM_VM_N2",
+"tag": "P2_STATUS"
+},
+{
+"file": "0262_133015__MA264FM_VM_N2_Total Kwh - Hourly.csv",
+"device": "MA264FM_VM_N2",
+"tag": "EM1_TOTAL_KWH"
+},
+{
+"file": "0263_133033__MA264FM_VM_N2_Daily Kwh - Hourly.csv",
+"device": "MA264FM_VM_N2",
+"tag": "EM1_DAILY_KWH"
+},
+{
+"file": "0264_133050__MA264FM_VM_N2_Monthly kwh - Hourly.csv",
+"device": "MA264FM_VM_N2",
+"tag": "EM1_MONTHLY_KWH"
+},
+{
+"file": "0265_133102__MA264FM_VM_N2_Total Kwh - Hourly.csv",
+"device": "MA264FM_VM_N2",
+"tag": "EM2_TOTAL_KWH"
+},
+{
+"file": "0266_133130__MA264FM_VM_N2_Daily Kwh - Hourly.csv",
+"device": "MA264FM_VM_N2",
+"tag": "EM2_DAILY_KWH"
+},
+{
+"file": "0267_133146__MA264FM_VM_N2_Monthly kwh - Hourly.csv",
+"device": "MA264FM_VM_N2",
+"tag": "EM2_MONTHLY_KWH"
+},
+{
+"file": "0268_133247__MA263FM_H2_SUMP LT- Phase.csv",
+"device": "MA263FM_H2",
+"tag": "SUMP_LEVEL"
+},
+{
+"file": "0269_133300__MA263FM_H2_PRESSURE TRANSMETER- Phase.csv",
+"device": "MA263FM_H2",
+"tag": "PT1"
+},
+{
+"file": "0270_133311__MA263FM_H2_Pump Run Hours - Hourly.csv",
+"device": "MA263FM_H2",
+"tag": "P1_RUN_HOURS"
+},
+{
+"file": "0271_133331__MA263FM_H2_Today Run Hours - Hourly.csv",
+"device": "MA263FM_H2",
+"tag": "P1_TODAY_RUN_HOURS"
+},
+{
+"file": "0272_133347__MA263FM_H2_Pump Run Hours - Hourly.csv",
+"device": "MA263FM_H2",
+"tag": "P2_RUN_HOURS"
+},
+{
+"file": "0273_133405__MA263FM_H2_Today Run Hours - Hourly.csv",
+"device": "MA263FM_H2",
+"tag": "P2_TODAY_RUN_HOURS"
+},
+{
+"file": "0274_133420__MA263FM_H2_FLOWRATE- Phase.csv",
+"device": "MA263FM_H2",
+"tag": "FM1_FLOW_RATE"
+},
+{
+"file": "0275_133435__MA263FM_H2_TOTALIZER - Hourly.csv",
+"device": "MA263FM_H2",
+"tag": "FM1_TOTALIZER"
+},
+{
+"file": "0276_133451__MA263FM_H2_TODAY TOTALIZER - Hourly.csv",
+"device": "MA263FM_H2",
+"tag": "FM1_TODAY_VOLUME"
+},
+{
+"file": "0277_133505__MA263FM_H2_FLOWRATE- Phase.csv",
+"device": "MA263FM_H2",
+"tag": "FM2_FLOW_RATE"
+},
+{
+"file": "0278_133525__MA263FM_H2_TOTALIZER - Hourly.csv",
+"device": "MA263FM_H2",
+"tag": "FM2_TOTALIZER"
+},
+{
+"file": "0279_133540__MA263FM_H2_TODAY TOTALIZER - Hourly.csv",
+"device": "MA263FM_H2",
+"tag": "FM2_TODAY_VOLUME"
+},
+{
+"file": "0280_133557__MA263FM_H2_PUMP 1 Status- Phase.csv",
+"device": "MA263FM_H2",
+"tag": "P1_STATUS"
+},
+{
+"file": "0281_133609__MA263FM_H2_PUMP 2 Status- Phase.csv",
+"device": "MA263FM_H2",
+"tag": "P2_STATUS"
+},
+{
+"file": "0282_133625__MA263FM_H2_Total Kwh- Phase.csv",
+"device": "MA263FM_H2",
+"tag": "EM1_TOTAL_KWH"
+},
+{
+"file": "0283_133637__MA263FM_H2_Daily Kwh- Phase.csv",
+"device": "MA263FM_H2",
+"tag": "EM1_DAILY_KWH"
+},
+{
+"file": "0284_133649__MA263FM_H2_Monthly kwh- Phase.csv",
+"device": "MA263FM_H2",
+"tag": "EM1_MONTHLY_KWH"
+},
+{
+"file": "0285_133706__MA263FM_H2_D45- Phase.csv",
+"device": "MA263FM_H2",
+"tag": "D45"
+},
+{
+"file": "0286_133731__MA263FM_H2_D46- Phase.csv",
+"device": "MA263FM_H2",
+"tag": "D46"
+},
+{
+"file": "0287_133746__MA264FM_VE2_SUMP LT- Phase.csv",
+"device": "MA264FM_VE2",
+"tag": "SUMP_LEVEL"
+},
+{
+"file": "0288_133758__MA264FM_VE2_PRESSURE TRANSMETER- Phase.csv",
+"device": "MA264FM_VE2",
+"tag": "PT1"
+},
+{
+"file": "0289_133809__MA264FM_VE2_Pump Run Hours - Hourly.csv",
+"device": "MA264FM_VE2",
+"tag": "P1_RUN_HOURS"
+},
+{
+"file": "0290_133824__MA264FM_VE2_Today Run Hours - Hourly.csv",
+"device": "MA264FM_VE2",
+"tag": "P1_TODAY_RUN_HOURS"
+},
+{
+"file": "0291_133839__MA264FM_VE2_Pump Run Hours - Hourly.csv",
+"device": "MA264FM_VE2",
+"tag": "P2_RUN_HOURS"
+},
+{
+"file": "0292_133856__MA264FM_VE2_Today Run Hours - Hourly.csv",
+"device": "MA264FM_VE2",
+"tag": "P2_TODAY_RUN_HOURS"
+},
+{
+"file": "0293_133909__MA264FM_VE2_FLOWRATE- Phase.csv",
+"device": "MA264FM_VE2",
+"tag": "FM1_FLOW_RATE"
+},
+{
+"file": "0294_133922__MA264FM_VE2_TOTALIZER- Phase.csv",
+"device": "MA264FM_VE2",
+"tag": "FM1_TOTALIZER"
+},
+{
+"file": "0295_133937__MA264FM_VE2_TODAY TOTALIZER- Phase.csv",
+"device": "MA264FM_VE2",
+"tag": "FM1_TODAY_VOLUME"
+},
+{
+"file": "0296_133950__MA264FM_VE2_FLOWRATE- Phase.csv",
+"device": "MA264FM_VE2",
+"tag": "FM2_FLOW_RATE"
+},
+{
+"file": "0297_134001__MA264FM_VE2_TOTALIZER- Phase.csv",
+"device": "MA264FM_VE2",
+"tag": "FM2_TOTALIZER"
+},
+{
+"file": "0298_134013__MA264FM_VE2_TODAY TOTALIZER- Phase.csv",
+"device": "MA264FM_VE2",
+"tag": "FM2_TODAY_VOLUME"
+},
+{
+"file": "0299_134049__MA264FM_VE2_Total Kwh- Phase.csv",
+"device": "MA264FM_VE2",
+"tag": "EM1_TOTAL_KWH"
+},
+{
+"file": "0300_134108__MA264FM_VE2_Daily Kwh- Phase.csv",
+"device": "MA264FM_VE2",
+"tag": "EM1_DAILY_KWH"
+},
+{
+"file": "0301_134130__MA264FM_VE2_Monthly kwh- Phase.csv",
+"device": "MA264FM_VE2",
+"tag": "EM1_MONTHLY_KWH"
+},
+{
+"file": "0302_134140__MA264FM_VE2_Total Kwh- Phase.csv",
+"device": "MA264FM_VE2",
+"tag": "EM2_TOTAL_KWH"
+},
+{
+"file": "0303_134151__MA264FM_VE2_Daily Kwh- Phase.csv",
+"device": "MA264FM_VE2",
+"tag": "EM2_DAILY_KWH"
+},
+{
+"file": "0304_134204__MA264FM_VE2_Monthly kwh- Phase.csv",
+"device": "MA264FM_VE2",
+"tag": "EM2_MONTHLY_KWH"
+},
+{
+"file": "0305_134214__MA264FM_VE2_D45- Phase.csv",
+"device": "MA264FM_VE2",
+"tag": "D45"
+},
+{
+"file": "0306_134231__MA264FM_VE2_D46- Phase.csv",
+"device": "MA264FM_VE2",
+"tag": "D46"
+}
+],
+"skipped": [
+{
+"file": "0084_123015__MA263FM_C2_TOTAL KWH - Hourly.csv",
+"device": "MA263FM_C2",
+"tag": "EM5_TOTAL_KWH",
+"reason": "Mirrant shows Pump 1 energy under Pump 5 TOTAL KWH (sensor D64)"
+},
+{
+"file": "0073_122709__MA263FM_C2_DAILY KWH - Hourly.csv",
+"device": "MA263FM_C2",
+"tag": "EM1_DAILY_KWH",
+"reason": "sensor has sent nothing since 31 May 2026; the zeros are filler"
+},
+{
+"file": "0124_125026__MA263FM_AP1_TOTAL.csv",
+"device": "MA263FM_AP1",
+"tag": "LEVEL",
+"reason": "series is named TOTAL and is an unscaled raw count, not metres"
+}
+]
+}

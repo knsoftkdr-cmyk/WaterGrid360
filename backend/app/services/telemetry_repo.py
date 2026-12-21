@@ -3,6 +3,9 @@
 import math
 from datetime import datetime, timedelta, timezone
 
+from .analytics import BAD_BITS, IST, registers
+from .pump_signals import DEAD_STATUS, apply_pump_signals, signal_code
+
 MAX_RAW_POINTS = 4000
 TARGET_BUCKETS = 500
 NTU_MAX = 1000.0  # same ceiling as the registry's expected range for TURBIDITY
@@ -62,6 +65,16 @@ def daily_points(rows: list[dict], until: datetime, kind: str) -> list[dict]:
     """One point per IST day, built from the hourly points. Readings get the day's average and counters
     the last value. A counter that restarts every day gets the highest value recorded that day."""
     ist = timezone(timedelta(hours=5, minutes=30))
+    if kind == "hourly_total":  # amounts per hour: the day is their sum
+        sums: dict = {}
+        for row in rows:
+            if row["v"] is None:
+                continue
+            day = row["t"].astimezone(ist).replace(hour=0, minute=0, second=0, microsecond=0)
+            s = sums.setdefault(day, [0.0, 0])
+            s[0] += 0.0 if (row.get("q") or 0) & 8 else row["v"]
+            s[1] |= row.get("q") or 0
+        return [{"t": day, "v": round(v, 2), **({"q": q} if q else {})} for day, (v, q) in sorted(sums.items())]
     days: dict = {}
     flags: dict = {}
     for p in hourly_points(rows, until, kind):
@@ -82,16 +95,43 @@ def daily_points(rows: list[dict], until: datetime, kind: str) -> list[dict]:
             for day, v in sorted(days.items())]
 
 
+def with_period_totals(rows: list[dict], sums: dict[int, dict]) -> list[dict]:
+    """Dashboard values for tags that store amounts per hour (kind hourly_total).
+    'Today' registers show the total of the day so far and monthly registers the total of the month so far, from the
+    register of that meter with the most hours. Lifetime registers show nothing: Mirrant's export has no meter reading.
+    """
+    by_code = {(r["device_code"], r["tag_code"]): r for r in rows}
+    for r in rows:
+        code = r["tag_code"]
+        dead = r["value"] is None  # a register without readings can still be covered by another one of the same meter
+        if (r["kind"] != "hourly_total" and not dead) or code == "HOURLY_VOLUME":
+            continue
+        day = code.endswith(("_DAILY_KWH", "_TODAY_RUN_HOURS", "_TODAY_VOLUME"))
+        month = code.endswith("_MONTHLY_KWH")
+        r["value"], r["period"] = None, "day" if day else "month" if month else None
+        if not (day or month):
+            continue
+        family = registers(code if day else code.replace("_MONTHLY_KWH", "_DAILY_KWH"))
+        found = [s for f in family if (x := by_code.get((r["device_code"], f))) and x["kind"] == "hourly_total"
+                 and (s := sums.get(x["num"])) and s["n_day" if day else "n_month"]]
+        if found:
+            v, n = ("v_day", "n_day") if day else ("v_month", "n_month")
+            best = max(found, key=lambda s: (s[v] > 0, s[n]))
+            r["value"], r["quality"] = round(best[v], 2), 0
+            r["ts"] = r.get("ts") or best.get("last")
+    return rows
+
+
 class TelemetryRepo:
     def __init__(self, conn):
         self.conn = conn
 
     def at(self, when) -> list[dict]:
         """Value of every tag as it stood at a past moment (the last reading at or before it, within 2 days)."""
-        return self.conn.execute(
+        return self._totals(when, self.conn.execute(
             """
             select s.code as site_code, s.site_type, d.code as device_code, d.vendor_device_id,
-                   t.code as tag_code, t.name, t.quantity, t.unit, t.kind, t.range_min, t.range_max,
+                   t.num, t.code as tag_code, t.name, t.quantity, t.unit, t.kind, t.range_min, t.range_max,
                    o.ts, o.value, o.quality
             from wg.tag t
             join wg.device d on d.id = t.device_id
@@ -100,14 +140,14 @@ class TelemetryRepo:
                                where tag_num = t.num and ts <= %s and ts > %s - interval '2 days'
                                order by ts desc limit 1) o on true
             order by s.code, d.code, t.code
-            """, (when, when)).fetchall()
+            """, (when, when)).fetchall())
 
     def latest(self) -> list[dict]:
         """Latest value of every tag, with its site and device, for dashboards."""
-        return self.conn.execute(
+        return self._totals(None, self.conn.execute(
             """
             select s.code as site_code, s.site_type, d.code as device_code, d.vendor_device_id,
-                   t.code as tag_code, t.name, t.quantity, t.unit, t.kind, t.range_min, t.range_max,
+                   t.num, t.code as tag_code, t.name, t.quantity, t.unit, t.kind, t.range_min, t.range_max,
                    tl.ts, tl.value, tl.quality
             from wg.tag t
             join wg.device d on d.id = t.device_id
@@ -115,7 +155,23 @@ class TelemetryRepo:
             left join wg.tag_latest tl on tl.tag_id = t.id
             order by s.code, d.code, t.code
             """
-        ).fetchall()
+        ).fetchall())
+
+    def _totals(self, when, rows: list[dict]) -> list[dict]:
+        nums = [r["num"] for r in rows if r["kind"] == "hourly_total" and r["tag_code"] != "HOURLY_VOLUME"]
+        if nums:
+            end = when or self.data_end("export")
+            day = end.astimezone(IST).replace(hour=0, minute=0, second=0, microsecond=0)
+            sums = {s["tag_num"]: s for s in self.conn.execute(
+                """select tag_num, sum(value) v_month, count(*) n_month, coalesce(sum(value) filter (where ts >= %s), 0) v_day,
+                          count(*) filter (where ts >= %s) n_day, max(ts) last
+                   from wg.observation where tag_num = any(%s) and ts >= %s and ts <= %s and quality & %s = 0
+                   group by tag_num""", (day, day, nums, day.replace(day=1), end, BAD_BITS)).fetchall()}
+            with_period_totals(rows, sums)
+        apply_pump_signals(rows)
+        for r in rows:
+            r.pop("num", None)
+        return rows
 
     def data_end(self, mode: str) -> datetime:
         """End of the data window: the last stored reading in export mode, the wall clock in live mode."""
@@ -137,6 +193,14 @@ class TelemetryRepo:
         if tag is None:
             return None
         num = tag.pop("num")
+        if want := signal_code(tag_code):
+            digital = self.conn.execute(
+                "select t.num, tl.ts as last_ts from wg.tag t join wg.device d on d.id = t.device_id "
+                "left join wg.tag_latest tl on tl.tag_id = t.id where d.code = %s and t.code = %s", (device_code, want)).fetchone()
+            if digital:
+                num, tag["last_ts"] = digital["num"], digital["last_ts"]
+            elif device_code in DEAD_STATUS:
+                num, tag["last_ts"] = -1, None  # no signal: an empty chart, not a flat "stopped"
         end = end or datetime.now(timezone.utc)
         start = end - timedelta(hours=hours)
 

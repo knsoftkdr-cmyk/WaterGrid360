@@ -1,7 +1,7 @@
 import { AlertTriangle, BarChart3, Download, Droplets, Gauge, Info, Zap } from 'lucide-react'
 import { useState, type ReactNode } from 'react'
 import { Bar, BarChart, CartesianGrid, Legend, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts'
-import { analytics, type Figure, type Operations, type StationAnalytics } from '../api'
+import { analytics, type BalanceVerdict, type Figure, type Operations, type StationAnalytics } from '../api'
 import { Card, Kpi, Loading, Notice, PageHeader } from '../components/ui'
 import { useLoad } from '../hooks'
 
@@ -87,7 +87,10 @@ function Body({ d }: { d: Operations }) {
     const noEnergy = s.days.filter((x) => x.kwh_per_m3.note?.includes('energy meter did not move')).length
     if (noEnergy) findings.push(<><b>{s.site_name}</b>: water flowed on {noEnergy} day(s) while the energy meter did not move.</>)
   }
-  if (d.balance.days.some((x) => x.note?.includes('inlet meter'))) findings.push(<><b>Water balance</b>: WTP inlet meters read zero while downstream meters recorded supply, so losses cannot be measured yet.</>)
+  for (const b of d.balance.boundaries) {
+    const bad = b.days.filter((x) => x.verdict === 'meter_anomaly').length
+    if (bad) findings.push(<><b>Water balance, {b.name}</b>: a meter read zero on {bad} day(s) while the other side moved water, so the difference cannot be measured on those days.</>)
+  }
   for (const r of d.reservoirs) if (r.note) findings.push(<><b>{r.site_name}</b> level: {r.note.toLowerCase()}.</>)
   if (left.length) findings.push(<>No real energy data for <b>{left.map((s) => s.site_name).join(', ')}</b> (only sample readings); left out of totals.</>)
 
@@ -224,29 +227,52 @@ function Runtime({ stations }: { stations: StationAnalytics[] }) {
   )
 }
 
+const VERDICT: Record<BalanceVerdict, { label: string; cls: string }> = {
+  balanced: { label: 'Balanced', cls: 'bg-emerald-50 text-emerald-700' },
+  difference: { label: 'Difference', cls: 'bg-amber-50 text-amber-700' },
+  gain: { label: 'Gain', cls: 'bg-violet-50 text-violet-700' },
+  meter_anomaly: { label: 'Meter fault', cls: 'bg-red-50 text-red-700' },
+  not_measurable: { label: 'No reading', cls: 'bg-slate-100 text-slate-500' },
+  no_flow: { label: 'No flow', cls: 'bg-slate-100 text-slate-500' },
+  incomplete_boundary: { label: 'Not all metered', cls: 'bg-sky-50 text-sky-700' },
+}
+
+/** Water balance engine (blueprint task 10): one table per boundary, from source to consumer. */
 function Balance({ d }: { d: Operations }) {
   const b = d.balance
   return (
-    <div className="text-[12.5px]">
-      <table className="w-full">
-        <thead className="text-[11px] uppercase tracking-wide text-slate-500"><tr><th className="py-1.5 text-left">Day</th><th className="text-right">WTP inlet</th><th className="text-right">Delivered</th><th className="text-right">Unaccounted</th></tr></thead>
-        <tbody>
-          {b.days.map((x) => (
-            <tr key={x.day} className="border-t border-slate-100">
-              <td className="py-1.5">{dayLabel(x.day)}</td>
-              <td className="text-right tabular-nums">{x.inflow_m3 === null ? '—' : n0(x.inflow_m3)}</td>
-              <td className="text-right tabular-nums">{x.outflow_m3 === null ? '—' : n0(x.outflow_m3)}</td>
-              <td className="text-right">
-                {x.verdict === 'measured' && x.unaccounted_m3 !== null
-                  ? <span className="tabular-nums">{n0(x.unaccounted_m3)}</span>
-                  : <span title={x.note ?? ''} className="inline-flex cursor-help items-center gap-1 text-amber-600"><AlertTriangle size={12} />not measurable</span>}
-              </td>
-            </tr>
-          ))}
-        </tbody>
-      </table>
-      <p className="mt-3 text-[11px] text-slate-500"><b>Inflow:</b> {b.inflow_meters.join(', ') || 'none'} · <b>Delivered:</b> {b.outflow_meters.length} bulk meters.</p>
-      <p className="mt-1 text-[11px] text-slate-400">{b.caveat}</p>
+    <div className="space-y-5 text-[12.5px]">
+      {b.boundaries.map((x) => (
+        <div key={x.code}>
+          <div className="flex flex-wrap items-baseline justify-between gap-2">
+            <p className="font-semibold text-ink">{x.name} <span className="font-normal text-slate-500">· {x.from} → {x.to}</span></p>
+            <p className="text-[11px] text-slate-500">
+              {x.summary.difference_m3 === null ? 'not measurable in this period' : <>difference <b className="tabular-nums text-ink">{n0(x.summary.difference_m3)} m³</b> ({x.summary.difference_pct} %) over {x.summary.days_measured} of {x.summary.days} days</>}
+            </p>
+          </div>
+          <div className="mt-1 overflow-x-auto">
+            <table className="w-full">
+              <thead className="text-[10.5px] uppercase tracking-wide text-slate-500">
+                <tr><th className="py-1 text-left">Day</th><th className="text-right">In m³</th><th className="text-right">Out m³</th><th className="text-right">Difference</th><th className="pl-3 text-left">Result</th></tr>
+              </thead>
+              <tbody>
+                {x.days.map((y) => (
+                  <tr key={y.day} className="border-t border-slate-100">
+                    <td className="py-1">{dayLabel(y.day)}</td>
+                    <td className="text-right tabular-nums">{y.inflow_m3 === null ? '—' : n0(y.inflow_m3)}</td>
+                    <td className="text-right tabular-nums">{y.outflow_m3 === null ? '—' : n0(y.outflow_m3)}</td>
+                    <td className="text-right tabular-nums">{y.difference_m3 === null ? '—' : `${n0(y.difference_m3)} (${y.difference_pct} %)`}</td>
+                    <td className="pl-3"><span title={y.reason} className={`cursor-help rounded px-1.5 py-0.5 text-[11px] font-medium ${VERDICT[y.verdict].cls}`}>{VERDICT[y.verdict].label}</span></td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+          <p className="mt-1 text-[11px] text-slate-500"><b>In:</b> {x.inflow} · <b>Out:</b> {x.outflow} · <b>Storage:</b> {x.storage}</p>
+          {x.note && <p className="text-[11px] text-slate-400">{x.note}</p>}
+        </div>
+      ))}
+      <p className="flex items-start gap-1 text-[11px] text-amber-700"><AlertTriangle size={12} className="mt-0.5 shrink-0" />{b.boundaries[0]?.verified_note} The {b.tolerance_pct} % meter tolerance is provisional. A difference is unexplained water, not a measured loss. Hover a result for the reason.</p>
     </div>
   )
 }

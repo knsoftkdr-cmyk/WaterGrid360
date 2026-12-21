@@ -1,14 +1,17 @@
 from collections.abc import Iterator
+from contextlib import contextmanager
 
 from fastapi import Depends, HTTPException, Request
 
+from ..config import get_settings
 from ..db import DatabaseNotConfigured, get_pool
-from ..services.auth import AuthRepo, User
+from ..services.auth import AuthRepo, User, token_hash
 from ..services.registry_repo import RegistryRepo
 from ..services.telemetry_repo import TelemetryRepo
 
 
 def _conn():
+    """A connection with full access: only for sign-in and system pages. Data pages use tenant_conn."""
     try:
         pool = get_pool()
     except DatabaseNotConfigured as exc:
@@ -16,27 +19,52 @@ def _conn():
     return pool.connection()
 
 
-def get_registry_repo() -> Iterator[RegistryRepo]:
+# Task 86, multi-tenant isolation. The user's tenant comes straight from their sign-in token, so it does not depend on
+# which FastAPI dependency runs first. '*' = state-level user (every tenant); 'none' = no valid sign-in (sees nothing).
+# The role switch is committed so a later rollback in the request cannot undo it; db.reset_session undoes it on return.
+_SCOPE_SQL = (
+    "select set_config('wg.tenant_id', coalesce((select coalesce(u.tenant_id::text, '*') from wg.app_session s "
+    "join wg.app_user u on u.id = s.user_id where s.token_hash = %s and s.revoked_at is null "
+    "and s.expires_at > now() and u.active), 'none'), false), set_config('role', 'wg_tenant_app', false)")
+
+
+def _token(request: Request) -> str:
+    header = request.headers.get("authorization", "")
+    return header[7:].strip() if header.lower().startswith("bearer ") else ""
+
+
+@contextmanager
+def tenant_conn(request: Request):
+    """A connection that sees only the signed-in user's tenant (row-level security, migration 0023)."""
     with _conn() as conn:
+        if get_settings().tenant_isolation:
+            token = _token(request)
+            conn.execute(_SCOPE_SQL, (token_hash(token) if token else "",))
+            conn.commit()
+        yield conn
+
+
+def get_registry_repo(request: Request) -> Iterator[RegistryRepo]:
+    with tenant_conn(request) as conn:
         yield RegistryRepo(conn)
 
 
-def get_telemetry_repo() -> Iterator[TelemetryRepo]:
-    with _conn() as conn:
+def get_telemetry_repo(request: Request) -> Iterator[TelemetryRepo]:
+    with tenant_conn(request) as conn:
         yield TelemetryRepo(conn)
 
 
-def get_quality_repo():
+def get_quality_repo(request: Request):
     from ..services.quality_repo import QualityRepo
 
-    with _conn() as conn:
+    with tenant_conn(request) as conn:
         yield QualityRepo(conn)
 
 
-def get_incident_repo():
+def get_incident_repo(request: Request):
     from ..services.incident_repo import IncidentRepo
 
-    with _conn() as conn:
+    with tenant_conn(request) as conn:
         yield IncidentRepo(conn)
 
 
@@ -81,22 +109,22 @@ def require(permission: str):
     return check
 
 
-def get_analytics_repo():
+def get_analytics_repo(request: Request):
     from ..services.analytics import AnalyticsRepo
 
-    with _conn() as conn:
+    with tenant_conn(request) as conn:
         yield AnalyticsRepo(conn)
 
 
-def get_alert_repo():
+def get_alert_repo(request: Request):
     from ..services.alerts import AlertRepo
 
-    with _conn() as conn:
+    with tenant_conn(request) as conn:
         yield AlertRepo(conn)
 
 
-def get_certificate_repo():
+def get_certificate_repo(request: Request):
     from ..services.certificate_repo import CertificateRepo
 
-    with _conn() as conn:
+    with tenant_conn(request) as conn:
         yield CertificateRepo(conn)

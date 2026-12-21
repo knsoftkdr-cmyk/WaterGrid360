@@ -442,16 +442,39 @@ export type StationAnalytics = {
   note: string | null
   days: StationDay[]
 }
+export type BalanceVerdict = 'balanced' | 'difference' | 'gain' | 'meter_anomaly' | 'not_measurable' | 'no_flow' | 'incomplete_boundary'
+export type BalanceDay = {
+  day: string
+  inflow_m3: number | null
+  outflow_m3: number | null
+  difference_m3: number | null
+  difference_pct: number | null
+  verdict: BalanceVerdict
+  reason: string
+  meters_reporting?: number
+  meters?: number
+  storage: { tanks: number; tanks_read: number; level_change_m: { site: string; change_m: number }[]; m3: number | null } | null
+}
+export type BalanceBoundary = {
+  code: string
+  name: string
+  from: string
+  to: string
+  inflow: string
+  outflow: string
+  storage: string
+  note?: string
+  verified: boolean
+  verified_note: string
+  summary: { days: number; days_measured: number; inflow_m3: number | null; difference_m3: number | null; difference_pct: number | null; verdicts: Record<string, number> }
+  days: BalanceDay[]
+}
+export type WaterBalance = { tolerance_pct: number; rules: string[]; boundaries: BalanceBoundary[] }
 export type Operations = {
   window: { first_day: string; last_day: string; days: number; data_end: string }
   stations: StationAnalytics[]
   bulk: { site_code: string; site_name: string; site_type: string; method: string; days: { day: string; m3: number | null }[] }[]
-  balance: {
-    inflow_meters: string[]
-    outflow_meters: string[]
-    caveat: string
-    days: { day: string; inflow_m3: number | null; outflow_m3: number | null; unaccounted_m3: number | null; verdict: string; note: string | null; meters_in: number; meters_out: number }[]
-  }
+  balance: WaterBalance
   reservoirs: { site_code: string; site_name: string; note: string | null; days: { day: string; min: number | null; avg: number | null; max: number | null; readings: number }[] }[]
   rules: { excluded_quality_bits: string; min_coverage: number; pumping_hour_kwh: number }
 }
@@ -617,6 +640,7 @@ export const reports = {
 export type LibraryReport = {
   id: string; no: number; category: number; name: string; purpose: string
   period: 'range' | 'day' | 'hourly' | 'monthly'; site_filter: boolean; status: 'ready' | 'partial' | 'needs_data'; needs: string | null
+  clock: 'data' | 'now'
 }
 export type LibraryCategory = { no: number; name: string; count: number; status: 'available' | 'planned'; reports: LibraryReport[] }
 export type ReportLibrary = {
@@ -635,6 +659,7 @@ export type ReportChart = {
 export type ReportResult = LibraryReport & {
   category_name: string; title: string; scheme: string; period: { start: string; end: string; label: string }
   site: string | null; site_name: string | null; generated_by: string; generated_at: string
+  version?: string; banner?: string | null
   sample: boolean; include_sample: boolean; kpis: ReportKpi[]; chart: ReportChart | null; tables: ReportTable[]
   notes: string[]; sources: string[]
 }

@@ -50,9 +50,11 @@ def operations_workbook(ops: dict, generated_by: str, generated_at: str) -> byte
         ["Water pumped on those days (m³)", round(v) if v else "not measurable"],
         ["Energy on those days (kWh)", round(e) if v else "not measurable"],
         [],
-        ["Water balance", "measured on "
-         f"{sum(1 for d in ops['balance']['days'] if d['verdict'] == 'measured')} of {len(ops['balance']['days'])} days"],
-        ["Balance caveat", ops["balance"]["caveat"]],
+        *[[f"Water balance: {b['name']} ({b['from']} → {b['to']})",
+           f"{b['summary']['days_measured']} of {b['summary']['days']} days measured; difference "
+           + (f"{b['summary']['difference_m3']:,.0f} m³ ({b['summary']['difference_pct']} %)"
+              if b['summary']['difference_m3'] is not None else "not measurable")] for b in ops["balance"]["boundaries"]],
+        ["Balance rules", "; ".join(ops["balance"]["rules"]) + ". No boundary is confirmed by engineering drawings yet."],
         [],
         ["Rules", f"Readings left out: {ops['rules']['excluded_quality_bits']}. A day needs "
                   f"{round(ops['rules']['min_coverage'] * 100)}% coverage. Nothing is estimated or filled in."],
@@ -69,10 +71,9 @@ def operations_workbook(ops: dict, generated_by: str, generated_at: str) -> byte
 
     # ---- water balance
     sheet(wb.create_sheet("Water balance"),
-          ["Day", "WTP inlet (m³)", "Delivered (m³)", "Unaccounted (m³)", "Unaccounted %", "Result", "Why"],
-          [[d["day"], d["inflow_m3"], d["outflow_m3"], d["unaccounted_m3"],
-            round(100 * d["unaccounted_m3"] / d["inflow_m3"], 1) if d["unaccounted_m3"] is not None and d["inflow_m3"] else None,
-            d["verdict"], d["note"]] for d in ops["balance"]["days"]], {7: 70})
+          ["Boundary", "Day", "Inflow (m³)", "Outflow (m³)", "Difference (m³)", "Difference %", "Result", "Why"],
+          [[b["name"], d["day"], d["inflow_m3"], d["outflow_m3"], d["difference_m3"], d["difference_pct"],
+            d["verdict"], d["reason"]] for b in ops["balance"]["boundaries"] for d in b["days"]], {1: 18, 8: 80})
 
     # ---- stations
     rows = []

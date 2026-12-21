@@ -11,6 +11,7 @@ import { alerts as alertApi, api, qa } from '../api'
 import { useAuth, useMe } from '../auth'
 import { ChangePassword } from '../pages/Login'
 import { AskWaterGrid } from './AskWaterGrid'
+import { ErrorBoundary } from './ErrorBoundary'
 import { LanguageMenu } from './LanguageMenu'
 import { tr } from '../i18n'
 import { formatIST, freshness, setDataNow, useLoad, useLoadingCount } from '../hooks'
@@ -23,7 +24,6 @@ const GROUPS: { title: string; items: Item[] }[] = [
     items: [
       { to: '/', label: 'Overview', icon: <LayoutDashboard size={18} />, end: true },
       { to: '/twin', label: 'Digital twin', icon: <Network size={18} /> },
-      { to: '/dashboard', label: 'My dashboard', icon: <LayoutDashboard size={18} /> },
       { to: '/wtp', label: 'WTP', icon: <Factory size={18} /> },
       { to: '/ips', label: 'IPS', icon: <Waves size={18} /> },
       { to: '/network', label: 'Network', icon: <Waves size={18} /> },
@@ -335,10 +335,10 @@ export function Layout() {
               </form>
             </div>
             <div key={`${pathname}|${asOf ?? ''}`} className="animate-fade-up px-5 py-6 lg:px-7">
-              <Outlet />
+              <ErrorBoundary label="Page" resetKey={pathname}><Outlet /></ErrorBoundary>
             </div>
-            <AskWaterGrid />
-            <AlertToasts />
+            <ErrorBoundary label="Ask WaterGrid" compact><AskWaterGrid /></ErrorBoundary>
+            <ErrorBoundary label="Alert pop-ups" compact><AlertToasts /></ErrorBoundary>
           </div>
         </main>
       </div>

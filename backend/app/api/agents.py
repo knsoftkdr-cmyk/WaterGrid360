@@ -1,4 +1,4 @@
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, Field
 
 from ..config import get_settings
@@ -6,7 +6,7 @@ from ..services.agents import Agent, AgentError, SuggestionRepo, gemini_caller, 
 from ..services.auth import User
 from ..services.incident_flow import WorkflowError
 from ..services.incident_repo import IncidentRepo
-from .deps import _conn, active_user, require
+from .deps import active_user, require, tenant_conn
 
 router = APIRouter(prefix="/api/v1", tags=["agents"])
 
@@ -36,8 +36,8 @@ def get_llm():
     return gemini_caller(s.gemini_api_key.strip(), s.gemini_model), s.gemini_model
 
 
-def get_conn():
-    with _conn() as conn:
+def get_conn(request: Request):
+    with tenant_conn(request) as conn:
         yield conn
 
 

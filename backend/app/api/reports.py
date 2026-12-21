@@ -1,6 +1,6 @@
 from datetime import date, datetime
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.responses import Response
 from pydantic import BaseModel, Field
 
@@ -9,7 +9,7 @@ from ..services.auth import User
 from ..services import report_library as lib
 from ..services.report_writers import write as write_report
 from ..services.reports import ReportError, ReportRepo, device_export
-from .deps import _conn, active_user
+from .deps import active_user, tenant_conn
 
 router = APIRouter(prefix="/api/v1", tags=["reports"])
 
@@ -28,8 +28,8 @@ class ReportRequest(BaseModel):
     sheet: str = Field(default="alerts", pattern="^(alerts|incidents)$")
 
 
-def get_repo():
-    with _conn() as conn:
+def get_repo(request: Request):
+    with tenant_conn(request) as conn:
         yield ReportRepo(conn, get_settings().data_mode)
 
 
