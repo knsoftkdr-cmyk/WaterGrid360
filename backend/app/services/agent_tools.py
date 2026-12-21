@@ -159,6 +159,14 @@ class AgentTools:
                   "at": ist(r["ts"])} for r in rows]
         return {"running": sum(x["running"] for x in pumps), "total": len(pumps), "pumps": pumps}
 
+    def open_page(self, page: str) -> dict:
+        pages = ("overview", "twin", "wtp", "ips", "network", "sites", "devices", "alerts", "map",
+                 "analytics", "reports", "quality", "incidents", "profile", "users", "activity")
+        if page not in pages:
+            raise ValueError(f"Unknown page {page}")
+        return {"page": page}
+    
+    
     def list_alerts(self, status: str = "open", site_code: str | None = None) -> dict:
         where, args = ["true"], []
         if status == "open":
@@ -241,6 +249,8 @@ def _p(props: dict, required: list[str] | None = None) -> dict:
 
 SITE = {"type": "string", "description": "Site code, e.g. PH-YADIKI (from list_sites)"}
 DECLARATIONS = [
+    {"name": "open_page", "description": "Open a page on the user's screen. Use only when the user asks to open, show or go to a page, in English, Telugu or Telugu written in English letters (for example 'open alerts page', 'alerts page open cheyyi', 'ee page ki vellu'). If it is not clear which page, ask; do not guess.",
+     "parameters": _p({"page": {"type": "string", "enum": ["overview", "twin", "wtp", "ips", "network", "sites", "devices", "alerts", "map", "analytics", "reports", "quality", "incidents", "profile", "users", "activity"]}}, ["page"])},
     {"name": "list_sites", "description": "All scheme sites with code, type, last real reading, open alerts and incidents.",
      "parameters": _p({})},
     {"name": "site_status", "description": "Latest reading of every tag at one site, with reading quality, plus open alerts and incidents.",

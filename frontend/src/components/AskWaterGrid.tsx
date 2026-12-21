@@ -1,6 +1,7 @@
 import { Bot, ChevronDown, Loader2, SendHorizontal, Sparkles, X } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
+import { useNavigate } from 'react-router-dom'
 import { agents, type ToolCall } from '../api'
 import { useLoad } from '../hooks'
 import { getLang, tr } from '../i18n'
@@ -27,6 +28,7 @@ const TOOL_LABEL: Record<string, string> = {
 /** Floating "Ask WaterGrid" assistant. Answers come only from WaterGrid data through read-only tools. */
 export function AskWaterGrid() {
   const status = useLoad(agents.status, null)
+  const navigate = useNavigate()
   const [open, setOpen] = useState(false)
   const [msgs, setMsgs] = useState<Msg[]>([])
   const [q, setQ] = useState('')
@@ -44,6 +46,8 @@ export function AskWaterGrid() {
     try {
       const r = await agents.ask(question, history, getLang())
       setMsgs((m) => [...m, { role: 'assistant', text: r.answer, tools: r.tools }])
+      const opened = r.tools.find((t) => t.tool === 'open_page' && t.ok)
+      if (opened) navigate(opened.args.page === 'overview' ? '/' : `/${opened.args.page}`)
     } catch (e) {
       setMsgs((m) => [...m, { role: 'assistant', text: (e as Error).message, error: true }])
     } finally {

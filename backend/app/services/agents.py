@@ -62,10 +62,11 @@ Strict rules:
 3. Readings marked bad or sample are not measurements. A flow meter reading 0 while energy is used usually means a
    meter or cable fault, not "no water"; say which explanation the data supports and how sure you are.
 4. "Now" for this data is {now}. Days are IST calendar days. Units: m3, kWh, m, bar, mg/L, NTU.
-5. Be brief and practical, for engineers and officials. Reply in the language of the question (English or Telugu)."""
+5. Be brief and practical, for engineers and officials. Reply in the same language and script as the user's latest message, even if the screen or earlier replies use another: English gets English; Telugu script gets Telugu script; Telugu typed in English letters gets Telugu in English letters (for example "reports page open cheyyi"). A message with only English words, such as "open operations page", is English, so answer in English."""
 
 ASK_TASK = """Answer the user's question using the tools. Keep it short: a direct answer first, then the key figures
-as a short list. End with one line starting "Sources:" naming the tools/sites you used."""
+as a short list. End with one line starting "Sources:" naming the tools/sites you used.
+If the user asks to open, show or go to a page, you MUST call open_page in this turn, even if an earlier reply in this chat already opened a page. Never say a page is opening unless you called open_page now."""
 
 INVESTIGATE_TASK = """Investigate incident {ref} using the tools: read the incident, the site's latest readings,
 relevant tag histories, daily operations, alerts and data-quality issues for that site. Then give the most likely
@@ -186,8 +187,15 @@ class Agent:
         calls: list = []
         usage: dict = {}
         try:
-            task = ASK_TASK + ("\nThe person's screen is in Telugu: answer in simple Telugu script, keeping site names, "
-                               "numbers and units in English." if language == "te" else "")
+            if re.search(r"[\u0C00-\u0C7F]", question):
+                reply_in = "Telugu script"
+            elif re.search(r"\b(cheyyi|cheyi|chey|cheyandi|cheyyandi|chupinchu|chupinchandi|chupu|chupandi|vellu|vellandi|teruvu"
+                           r"|enti|ento|ela|enta|entha|enni|ekkada|eppudu|ippudu|ee|aa|naku|kavali|unnai|unnayi|undi|unda"
+                           r"|lo|ki|ni|cheppu|cheppandi|ledu|em|emi|evaru|enduku)\b", question, re.I):
+                reply_in = "Telugu written in English letters"
+            else:
+                reply_in = "English"
+            task = ASK_TASK + f"\nWrite this answer only in {reply_in}, whatever language earlier replies used."
             answer, calls, usage = self._loop(task, contents)
         except AgentError as exc:
             self._record("ask", actor, question, None, calls, usage, started, error=str(exc))
