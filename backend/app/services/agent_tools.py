@@ -253,7 +253,7 @@ DECLARATIONS = [
      "parameters": _p({"days": {"type": "integer", "description": "Number of days (1-14)"}, "site_code": SITE})},
     {"name": "pump_status", "description": "Latest ON/OFF of every pump in the whole scheme with running and total counts. Use for how many pumps are running.",
      "parameters": _p({})},
-    {"name": "list_alerts", "description": "Alerts raised by WaterGrid's rules.",
+    {"name": "list_alerts", "description": "Alerts raised by WaterGrid's rules. An alert's age is its started_at. For follow-up questions about which alert is oldest or newest, call this tool again; never use incident created_at.",
      "parameters": _p({"status": {"type": "string", "enum": ["open", "active", "acknowledged", "cleared", "all"]},
                        "site_code": SITE})},
     {"name": "list_incidents", "description": "Incidents with status, owner and open work orders.",
