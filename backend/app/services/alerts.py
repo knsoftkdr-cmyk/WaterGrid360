@@ -91,6 +91,7 @@ class AlertEngine:
         self.as_of = as_of or (conn.execute("select max(ts) t from wg.observation").fetchone()["t"]
                                if mode == "export" else conn.execute("select now() t").fetchone()["t"])
         self.counts = {"raised": 0, "updated": 0, "cleared": 0, "incidents": 0}
+        self.raised: list = []
 
     # ---------------------------------------------------------------- run
     def run(self) -> dict:
@@ -113,6 +114,7 @@ class AlertEngine:
                 if a["fingerprint"] not in seen:
                     self._clear(a["id"], None, "rule no longer applies")
         self.conn.commit()
+        self._notify()
         return {"as_of": self.as_of.isoformat(), **self.counts}
 
     # ---------------------------------------------------------------- rule kinds
@@ -220,6 +222,7 @@ class AlertEngine:
                          cond.started, Jsonb(detail))).fetchone()["id"]
                     self._event(alert_id, SYSTEM, "raised", msg)
                     self.counts["raised"] += 1
+                    self.raised.append((rule, msg))
                     incident_id = None
                 if rule["auto_incident"] and incident_id is None:
                     self._auto_incident(rule, alert_id, fp, msg, site_id, device_id)
@@ -268,7 +271,27 @@ class AlertEngine:
             self.counts["incidents"] += 1
         self.conn.execute("update wg.alert set incident_id = %s where id = %s", (incident_id, alert_id))
         self._event(alert_id, SYSTEM, "incident linked", None)
-
+    def _notify(self) -> None:
+        """E-mail the admins about newly raised warning or critical alerts. Never stops the alert check."""
+        pending = [r for r in self.raised if r[0]["severity"] in ("warning", "critical")]
+        self.raised = []
+        if not pending:
+            return
+        try:
+            from . import mailer
+            if not mailer.configured():
+                return
+            emails = [r["email"] for r in self.conn.execute(
+                "select email from wg.app_user where active and role = 'admin' and coalesce(email, '') <> ''").fetchall()]
+            self.conn.commit()
+            for rule, msg in pending:
+                for to in emails:
+                    mailer.send(to, f"WaterGrid alert: {rule['name']}",
+                                f"{rule['severity'].upper()}: {rule['name']}\n\n{msg}\n\n"
+                                "Open the Alerts page in WaterGrid 360 for details.")
+        except Exception:
+            import logging
+            logging.getLogger("watergrid.alerts").exception("alert e-mail failed")
     def _event(self, alert_id, actor: str, action: str, note: str | None) -> None:
         self.conn.execute("insert into wg.alert_event(alert_id, actor, action, note) values (%s, %s, %s, %s)",
                           (alert_id, actor, action, note))

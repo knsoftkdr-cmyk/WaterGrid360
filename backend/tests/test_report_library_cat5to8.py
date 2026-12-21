@@ -146,8 +146,8 @@ def test_ph_turbidity_and_chlorine_monitoring(conn, network):
     c = run(conn, "R037")
     d14, d15, d16 = rows(c)[:3]
     assert (d14["min"], d14["max"], d14["verdict"]) == (0.6, 0.8, "Meets 0.2 mg/L minimum")
-    assert d15["implausible"] == 1 and d15["verdict"] == "1 of 1 readings below 0.2 mg/L"
-    assert d16["avg"] is None and d16["verdict"] == "Instrument fault: no plausible reading"      # a flagged 99 mg/L is never averaged
+    assert d15["implausible"] == 1 and d15["verdict"] == "Verification pending: 1 implausible reading(s) excluded; 1 of 1 other readings below 0.2 mg/L"
+    assert d16["avg"] is None and d16["verdict"] == "Suspected sensor fault - verification pending"      # a flagged 99 mg/L is never averaged
 
 
 @pg
@@ -242,7 +242,7 @@ def test_reservoir_level_report(conn, network):
     s = {x["name"]: x for x in rows(r)}
     y = next(v for k, v in s.items() if "Yadiki 40KL" in k)
     assert (y["lo"], y["avg"], y["hi"], y["n"], y["status"]) == (1.0, 1.45, 2.0, 4, "Reporting")
-    assert next(v for k, v in s.items() if "Kondapuram" in k)["status"].startswith("Sensor stuck")
+    assert next(v for k, v in s.items() if "Kondapuram" in k)["status"].startswith("Suspected stuck sensor")
     assert sum(v["status"].startswith("No readings") for v in s.values()) == 4
     assert any(x["avg"] == 1.45 for x in rows(r, 1) if x["day"] == "14 Dec 2026")
 
@@ -278,7 +278,7 @@ def test_low_level_and_dry_tank_report(conn, network):
     ev = rows(r)
     assert [(e["name"], e["lowest"], e["hours"]) for e in ev] == [("Turkapalli GLBR", 0.1, 0.08)]
     s = {x["name"]: x["status"] for x in rows(r, 1)}
-    assert s["A. Kondapuram GLBR"].startswith("Sensor stuck") and s["Yadiki 40KL GLBR"] == "Above the low-level limit" and s["Turkapalli GLBR"] == "Below the low-level limit"
+    assert s["A. Kondapuram GLBR"].startswith("Suspected stuck sensor") and s["Yadiki 40KL GLBR"] == "Above the low-level limit" and s["Turkapalli GLBR"] == "Below the low-level limit"
     assert not any("Kondapuram" in e["name"] for e in ev), "a stuck sensor must not produce events"
 
 

@@ -1,5 +1,5 @@
 import { Bell, X } from 'lucide-react'
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { alerts, type AlertRow } from '../api'
 import { timeAgo } from '../hooks'
@@ -14,15 +14,44 @@ const closedMap = (): Record<string, number> => {
   try { return JSON.parse(sessionStorage.getItem(KEY) ?? '{}') } catch { return {} }
 }
 
+let audio: AudioContext | null = null
+const beep = () => {
+  try {
+    audio = audio ?? new AudioContext()
+    const ctx = audio
+    if (ctx.state === 'suspended') void ctx.resume()
+    const t0 = ctx.currentTime
+    ;[0, 0.35, 0.7].forEach((d) => {
+      const osc = ctx.createOscillator()
+      const gain = ctx.createGain()
+      osc.type = 'square'
+      osc.frequency.value = 880
+      gain.gain.setValueAtTime(0.15, t0 + d)
+      gain.gain.setValueAtTime(0, t0 + d + 0.2)
+      osc.connect(gain)
+      gain.connect(ctx.destination)
+      osc.start(t0 + d)
+      osc.stop(t0 + d + 0.25)
+    })
+  } catch { /* the browser may block sound until the page is clicked */ }
+}
 /** Pop-ups at the side for active alerts after login; X closes one, it returns later only if still active. */
 export function AlertToasts() {
   const [list, setList] = useState<AlertRow[]>([])
   const [closed, setClosed] = useState(closedMap)
   const [, tick] = useState(0)
 
+  const seen = useRef<Set<string> | null>(null)
+
   useEffect(() => {
     let alive = true
-    const load = () => alerts.list('open').then((r) => { if (alive) setList(r.filter((a) => a.status === 'active')) }).catch(() => {})
+    const load = () => alerts.list('open').then((r) => {
+      if (!alive) return
+      const active = r.filter((a) => a.status === 'active')
+      if (seen.current && active.some((a) => !seen.current!.has(a.id) && a.severity !== 'info')) setTimeout(beep, 2500)
+      seen.current = new Set(active.map((a) => a.id))
+      setList(active)
+    }).catch(() => {})
     load()
     const t = setInterval(() => { load(); tick((n) => n + 1) }, POLL_MS)
     return () => { alive = false; clearInterval(t) }

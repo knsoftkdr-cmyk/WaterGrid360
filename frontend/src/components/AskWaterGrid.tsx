@@ -1,6 +1,7 @@
 import { Bot, ChevronDown, Loader2, SendHorizontal, Sparkles, X } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
+import { useNavigate } from 'react-router-dom'
 import { agents, type ToolCall } from '../api'
 import { useLoad } from '../hooks'
 import { getLang, tr } from '../i18n'
@@ -27,12 +28,13 @@ const TOOL_LABEL: Record<string, string> = {
 /** Floating "Ask WaterGrid" assistant. Answers come only from WaterGrid data through read-only tools. */
 export function AskWaterGrid() {
   const status = useLoad(agents.status, null)
+  const navigate = useNavigate()
   const [open, setOpen] = useState(false)
   const [msgs, setMsgs] = useState<Msg[]>([])
   const [q, setQ] = useState('')
   const [busy, setBusy] = useState(false)
   const end = useRef<HTMLDivElement>(null)
-  useEffect(() => end.current?.scrollIntoView({ behavior: 'smooth' }), [msgs, busy])
+  useEffect(() => { end.current?.scrollIntoView({ behavior: 'smooth' }) }, [msgs, busy])
 
   const send = async (text: string) => {
     const question = text.trim()
@@ -43,7 +45,10 @@ export function AskWaterGrid() {
     setBusy(true)
     try {
       const r = await agents.ask(question, history, getLang())
-      setMsgs((m) => [...m, { role: 'assistant', text: r?.answer || tr('No answer came back. Please ask again.'), tools: r?.tools ?? [] }])
+      const tools = r?.tools ?? []
+      setMsgs((m) => [...m, { role: 'assistant', text: r?.answer || tr('No answer came back. Please ask again.'), tools }])
+      const opened = tools.find((t) => t.tool === 'open_page' && t.ok)
+      if (opened) navigate(opened.args.page === 'overview' ? '/' : `/${opened.args.page}`)
     } catch (e) {
       setMsgs((m) => [...m, { role: 'assistant', text: (e as Error)?.message || String(e), error: true }])
     } finally {

@@ -24,7 +24,8 @@ def get_pool() -> ConnectionPool:
             settings.database_url,
             min_size=1,
             max_size=max(2, settings.db_pool_max),
-            kwargs={"row_factory": dict_row, "prepare_threshold": None},  # safe with Supabase pooler
+            kwargs={"row_factory": dict_row, "prepare_threshold": None, "keepalives": 1, "keepalives_idle": 30},  # safe with Supabase pooler
+            check=ConnectionPool.check_connection, # safe with Supabase pooler
             reset=reset_session,
             open=True,
         )

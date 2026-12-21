@@ -187,7 +187,7 @@ def test_sensor_wise_performance_and_zero_readings(conn, systems):
     assert (bl["good"], bl["avail"], bl["status"]) == (6, 33.3, "Reading")
     assert next(v for (s, c), v in ch.items() if "Kondapuram" in s and c == "LEVEL")["status"] == "Flat: value never changed"
     y = next(v for (s, c), v in ch.items() if "Yadiki 40KL" in s and c == "LEVEL")
-    assert (y["oor"], y["status"]) == (1, "Fault flags raised") and r["kpis"][2]["value"] >= 1
+    assert (y["oor"], y["status"]) == (1, "Readings flagged: suspected fault - verification pending") and r["kpis"][2]["value"] >= 1
     z = run(conn, "R084")
     zb = next(x for x in rows(z) if "Vanganur" in x["site"] and "FLOW_RATE" in x["sensor"])
     assert (zb["zero"], zb["zshare"]) == (4, 66.7) and zb["read"].startswith("Zero readings: genuine only if")

@@ -47,7 +47,7 @@ def test_loop_calls_tools_then_answers():
     assert reply["name"] == "site_status" and reply["response"]["result"]["flow"] == 0.0
     offered = {d["name"] for d in llm.payloads[0]["tools"][0]["functionDeclarations"]}
     assert offered == {"list_sites", "site_status", "tag_history", "daily_operations", "list_alerts",
-                       "list_incidents", "incident_detail", "quality_issues"}
+                       "list_incidents", "incident_detail", "quality_issues", "pump_status", "open_page"}
     assert "never operate pumps" in llm.payloads[0]["systemInstruction"]["parts"][0]["text"]
 
 

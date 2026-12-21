@@ -171,6 +171,25 @@ class AgentTools:
             "rules": ops["rules"],
         }
 
+    def pump_status(self) -> dict:
+        rows = self.conn.execute(
+            """select s.code site, s.name, t.code tag, tl.value, tl.ts
+               from wg.tag t join wg.device d on d.id = t.device_id join wg.site s on s.id = d.site_id
+               join wg.tag_latest tl on tl.tag_id = t.id
+               where t.code ~ '^P[0-9]+_STATUS$' and tl.quality & %s = 0
+               order by s.name, t.code""", (BAD_BITS,)).fetchall()
+        pumps = [{"site": r["name"], "pump": r["tag"].split("_")[0], "running": r["value"] >= 0.5,
+                  "at": ist(r["ts"])} for r in rows]
+        return {"running": sum(x["running"] for x in pumps), "total": len(pumps), "pumps": pumps}
+
+    def open_page(self, page: str) -> dict:
+        pages = ("overview", "twin", "wtp", "ips", "network", "sites", "devices", "alerts", "map",
+                 "analytics", "reports", "quality", "incidents", "profile", "users", "activity")
+        if page not in pages:
+            raise ValueError(f"Unknown page {page}")
+        return {"page": page}
+    
+    
     def list_alerts(self, status: str = "open", site_code: str | None = None) -> dict:
         where, args = ["true"], []
         if status == "open":
@@ -256,6 +275,8 @@ def _p(props: dict, required: list[str] | None = None) -> dict:
 
 SITE = {"type": "string", "description": "Site code, e.g. PH-YADIKI (from list_sites)"}
 DECLARATIONS = [
+    {"name": "open_page", "description": "Open a page on the user's screen. Use only when the user asks to open, show or go to a page, in English, Telugu or Telugu written in English letters (for example 'open alerts page', 'alerts page open cheyyi', 'ee page ki vellu'). If it is not clear which page, ask; do not guess.",
+     "parameters": _p({"page": {"type": "string", "enum": ["overview", "twin", "wtp", "ips", "network", "sites", "devices", "alerts", "map", "analytics", "reports", "quality", "incidents", "profile", "users", "activity"]}}, ["page"])},
     {"name": "list_sites", "description": "All scheme sites with code, type, last real reading, open alerts and incidents.",
      "parameters": _p({})},
     {"name": "site_status", "description": "Latest reading of every tag at one site, with reading quality, plus open alerts and incidents.",
@@ -266,7 +287,9 @@ DECLARATIONS = [
                       ["site_code", "tag_code"])},
     {"name": "daily_operations", "description": "Per complete IST day: energy kWh, pumped m3, kWh per m3 (or why not), pumping hours, pump run hours and starts, bulk meter totals, water balance, reservoir min/avg/max.",
      "parameters": _p({"days": {"type": "integer", "description": "Number of days (1-14)"}, "site_code": SITE})},
-    {"name": "list_alerts", "description": "Alerts raised by WaterGrid's rules.",
+    {"name": "pump_status", "description": "Latest ON/OFF of every pump in the whole scheme with running and total counts. Use for how many pumps are running.",
+     "parameters": _p({})},
+    {"name": "list_alerts", "description": "Alerts raised by WaterGrid's rules. An alert's age is its started_at. For follow-up questions about which alert is oldest or newest, call this tool again; never use incident created_at.",
      "parameters": _p({"status": {"type": "string", "enum": ["open", "active", "acknowledged", "cleared", "all"]},
                        "site_code": SITE})},
     {"name": "list_incidents", "description": "Incidents with status, owner and open work orders.",

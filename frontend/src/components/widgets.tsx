@@ -81,8 +81,8 @@ export function Gauge({ value, min = 0, max, unit, label, size = 168 }: { value:
 /** Tank with an animated water surface. */
 export function TankWidget({ value, max, unit = 'm', label, height = 150 }: { value: number | null; max: number | null; unit?: string | null; label?: string; height?: number }) {
   const hi = max
-  const bad = value !== null && (value > hi || value < 0)
-  const pct = value === null ? 0 : Math.max(0, Math.min(100, (value / hi) * 100))
+  const bad = value !== null && (value < 0 || (hi !== null && value > hi))
+  const pct = value === null || hi === null ? 0 : Math.max(0, Math.min(100, (value / hi) * 100))
   const [shown, setShown] = useState(0)
   useEffect(() => {
     const id = requestAnimationFrame(() => setShown(pct))

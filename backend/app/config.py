@@ -34,6 +34,9 @@ class Settings(BaseSettings):
     app_url: str = "http://localhost:5173"   # where the reset link points
     # Connections each API process keeps to Postgres. The Supabase session pooler allows 15 in total.
     db_pool_max: int = 6
+    # WTP report R025: a raw-vs-treated difference up to this share of the raw volume is treated as meter tolerance.
+    # Engineering must approve the value for this plant; 5 is a provisional default.
+    wtp_meter_tolerance_pct: float = 5.0
     # Each signed-in request sees only its user's tenant (row-level security, migration 0023). Off only for local test databases.
     tenant_isolation: bool = True
 

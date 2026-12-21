@@ -29,6 +29,8 @@ from dataclasses import dataclass, field
 from datetime import date, datetime, time, timedelta, timezone
 from typing import Callable
 
+from ..config import get_settings
+
 IST = timezone(timedelta(hours=5, minutes=30))
 OUT_OF_RANGE, SPIKE, SAMPLE = 1, 8, 64
 MAX_HOLD_S = 15 * 60          # a flow reading is trusted for at most 15 min when integrating (change-only storage)
@@ -2260,7 +2262,20 @@ WTP_SITE = "WTP-BALAPPAKONA"
 RAW_ANALYSER, CLEAR_ANALYSER = "DEV-MA262FM_AM1", "DEV-MA262FM_D1"
 WTP_PUMPS = (1, 2, 3, 4, 5)       # clear water pump house pumps
 WTP_ENERGY_METERS = (1, 2, 3, 4, 5)
-LOSS_TOLERANCE_PCT = 5.0          # receipt vs production difference treated as meter tolerance
+INLET_DEVICES = ("DEV-MA262FM_AM2", "DEV-MA262FM_AM3")   # raw water inlet flowmeters 1 and 2
+
+
+def _loss_tolerance() -> float:
+    """Receipt vs production difference treated as meter tolerance (%). Set WTP_METER_TOLERANCE_PCT; engineering must approve it."""
+    return get_settings().wtp_meter_tolerance_pct
+
+
+def _wtp_sample_days(d: Data) -> set[date]:
+    """Days whose WTP inlet or outlet reading is sample (demonstration) data. Empty unless sample data was allowed in the run."""
+    prod = d.tag(WTP_SITE, "FM1_TODAY_VOLUME")
+    nums = [t["num"] for t in d.tags() if (prod and t["num"] == prod["num"])
+            or (t["device"] in INLET_DEVICES and t["code"] in ("DAILY_VOLUME", "FLOW_RATE"))]
+    return {day for byday in d.daily(nums, "max").values() for day, r in byday.items() if r["q"] and r["q"] & SAMPLE}
 
 
 def _plant_name(d: Data) -> str:
@@ -2272,40 +2287,62 @@ def _levels(d: Data, code: str) -> dict[date, dict]:
     return d.daily([t["num"]], "avg").get(t["num"], {}) if t else {}
 
 
+def _real_production(d: Data) -> dict[date, float]:
+    """Treated water per day with demonstration (sample) days removed, for calculations that must use real readings only."""
+    demo = _wtp_sample_days(d)
+    return {day: v for day, v in wtp_production(d).items() if day not in demo}
+
+
 @report(25, 4, "WTP Production & Capacity Utilisation Report", "Raw water received, treated water produced and plant loading")
 def r_wtp_production(d: Data, p: dict) -> dict:
     rec, prod = wtp_receipt(d), wtp_production(d)
-    rows = []
+    demo_days = _wtp_sample_days(d)
+    tol = _loss_tolerance()
+    rows, real, demo = [], [], []     # real / demo: unrounded treated-water volumes
     for day in d.days:
         a, b = rec.get(day, {}).get("m3"), prod.get(day)
         if a is None and b is None:
             continue
+        is_demo = day in demo_days
+        if b is not None:
+            (demo if is_demo else real).append(b)
         diff = a - b if a is not None and b is not None and a > 0 else None
-        rows.append({"day": _fmt_day(day), "raw": _r(a), "treated": _r(b), "util": pct(b, WTP_DESIGN_M3_PER_DAY),
-                     "diff": _r(diff), "diff_pct": pct(diff, a),
+        rows.append({"day": _fmt_day(day), "data": "Demonstration" if is_demo else "Real", "raw": _r(a), "treated": _r(b),
+                     "util": pct(b, WTP_DESIGN_M3_PER_DAY), "diff": _r(diff), "diff_pct": pct(diff, a),
                      "status": ("Treated water reading missing" if b is None else "Raw water reading missing" if a is None else
-                                "Raw inlet meter reads zero: meter fault" if a <= 0 else
-                                "Within tolerance" if abs(diff) <= LOSS_TOLERANCE_PCT / 100 * a else
+                                "Suspected meter or data anomaly - verification pending" if a <= 0 else
+                                "Within tolerance" if abs(diff) <= tol / 100 * a else
                                 "Process loss (backwash, sludge, meter error)" if diff > 0 else "Treated exceeds raw: meter mismatch")})
-    made = [r["treated"] for r in rows if r["treated"] is not None]
-    utils = [r["util"] for r in rows if r["util"] is not None]
-    peak = max((r for r in rows if r["treated"] is not None), key=lambda r: r["treated"], default=None)
-    return {"kpis": [kpi("Treated water produced", total(made), "m³", f"{len(made)} days with a reading", "good" if made else "warn"),
-                     kpi("Average per day", _r(sum(made) / len(made), 0) if made else None, "m³"),
-                     kpi("Average plant loading", _r(sum(utils) / len(utils)) if utils else None, "%", "of 37 MLD design capacity"),
-                     kpi("Peak day", peak["treated"] if peak else None, "m³", peak["day"] if peak else None)],
+    peak = max((r for r in rows if r["treated"] is not None and r["data"] == "Real"), key=lambda r: r["treated"], default=None)
+    loading = pct(sum(real), WTP_DESIGN_M3_PER_DAY * len(real)) if real else None
+    kpis = [kpi("Treated water produced", total(real) if real else "Unavailable", "m³" if real else None,
+                f"{len(real)} day(s) with a real reading" if real else "no real treated-water readings", "good" if real else "warn"),
+            kpi("Average per day", _r(sum(real) / len(real), 0) if real else None, "m³", "real readings only"),
+            kpi("Average plant loading", loading, "%", "of 37 MLD design capacity; real readings only"),
+            kpi("Peak day", peak["treated"] if peak else None, "m³", peak["day"] if peak else None)]
+    if demo:
+        kpis.append(kpi("Demonstration production", total(demo), "m³", f"{len(demo)} day(s); excluded from the figures above", "warn"))
+    notes = ["Raw water = the two raw water inlet flowmeters at the WTP. Treated water = the highest reading of the "
+             "clear water outlet meter's daily counter.",
+             f"Difference = raw − treated. Within {tol:g} % is treated as meter tolerance. This is a provisional, configurable value "
+             "(WTP_METER_TOLERANCE_PCT) that engineering must approve. Backwash and sludge water are not metered, so a loss cannot be "
+             "split between process use and meter error, and no water loss is established without reliable raw inlet and outlet "
+             "readings, storage change and process use.",
+             "Design capacity is 37 MLD (37,000 m³/day). Plant loading = real treated water ÷ (37,000 m³/day × days with a real reading). "
+             "Totals and loading are calculated from unrounded readings; figures are rounded only for display.",
+             "A raw inlet meter reading of zero is flagged for verification. It is not treated as a confirmed meter fault."]
+    if demo:
+        notes.insert(0, "Rows marked Demonstration are sample readings. They are left out of the totals, averages and loading, "
+                        "and must not be used for official or operational decisions.")
+    return {"kpis": kpis,
             "chart": chart("bar", "day", [("raw", "Raw water received (m³)"), ("treated", "Treated water produced (m³)")],
-                           rows, "m³", "Raw water received vs treated water produced"),
-            "tables": [table("Daily production", [col("day", "Day"), col("raw", "Raw water received", "m³", True),
+                           rows, "m³", "Raw water received vs treated water produced" + (" (includes demonstration values)" if demo else "")),
+            "tables": [table("Daily production", [col("day", "Day"), col("data", "Data"), col("raw", "Raw water received", "m³", True),
                                                   col("treated", "Treated water produced", "m³", True),
                                                   col("util", "Of design capacity", "%", True), col("diff", "Difference", "m³", True),
                                                   col("diff_pct", "Difference", "%", True), col("status", "Status")], rows,
                              None if rows else "No WTP inlet or outlet readings in this period.")],
-            "notes": ["Raw water = the two raw water inlet flowmeters at the WTP. Treated water = the highest reading of the "
-                      "clear water outlet meter's daily counter.",
-                      f"Difference = raw − treated. Within {LOSS_TOLERANCE_PCT:.0f} % is treated as meter tolerance. Backwash and sludge "
-                      "water are not metered, so a loss cannot be split between process use and meter error.",
-                      "Design capacity is 37 MLD (37,000 m³/day)."]}
+            "notes": notes}
 
 
 @report(26, 4, "Raw vs Treated Water Quality Report", "Treatment efficiency: turbidity removal and pH before and after treatment")
@@ -2363,13 +2400,17 @@ def r_wtp_chlorine(d: Data, p: dict) -> dict:
         ok = int(r["n"]) - bad
         rows.append({"day": _fmt_day(day), "n": int(r["n"]), "min": _r(r.get("plo"), 2), "avg": _r(r.get("pavg"), 2),
                      "max": _r(r.get("phi"), 2), "low": low, "implausible": bad,
-                     "verdict": ("Instrument fault: no plausible reading" if ok <= 0 else "Meets 0.2 mg/L minimum" if not low else
-                                 f"{low} of {ok} readings below 0.2 mg/L")})
+                     "verdict": ("Suspected sensor fault - verification pending" if ok <= 0 else
+                                 (f"Verification pending: {bad} implausible reading(s) excluded; " if bad else "") +
+                                 ("the rest meet 0.2 mg/L" if bad and not low else "Meets 0.2 mg/L minimum" if not low else
+                                  f"{low} of {ok} {'other ' if bad else ''}readings below 0.2 mg/L"))})
     good, bad_n = _chlorine_compliance({d_: v for d_, v in cl.items() if d.start <= d_ <= d.end})
     ok_days = sum(r["verdict"] == "Meets 0.2 mg/L minimum" for r in rows)
-    return {"kpis": [kpi("Readings meeting 0.2 mg/L", good, "%", "of plausible readings", "good" if good and good >= 95 else "warn"),
+    return {"kpis": [kpi("Readings meeting 0.2 mg/L", good, "%", "of plausible readings; excluded readings are unverified" if bad_n else "of plausible readings",
+                         "good" if good and good >= 95 and not bad_n else "warn"),
                      kpi("Days fully compliant", f"{ok_days} / {len(rows)}", "days", None, "good" if rows and ok_days == len(rows) else "warn"),
-                     kpi("Implausible readings", bad_n, None, f"above {CHLORINE_PLAUSIBLE_MAX:g} mg/L, left out", "bad" if bad_n else "good")],
+                     kpi("Implausible readings", bad_n, None, f"above {CHLORINE_PLAUSIBLE_MAX:g} mg/L, left out; need verification" if bad_n else f"above {CHLORINE_PLAUSIBLE_MAX:g} mg/L, left out",
+                         "bad" if bad_n else "good")],
             "chart": chart("line", "day", [("min", "Min (mg/L)"), ("avg", "Average (mg/L)"), ("max", "Max (mg/L)")], rows, "mg/L",
                            "Clear water residual chlorine"),
             "tables": [table("Daily residual chlorine", [col("day", "Day"), col("n", "Readings", None, True), col("min", "Min", "mg/L", True),
@@ -2378,7 +2419,9 @@ def r_wtp_chlorine(d: Data, p: dict) -> dict:
                                                          col("verdict", "Verdict")], rows,
                              None if rows else "No clear water chlorine readings in this period.")],
             "notes": ["Source: the chlorine sensor on the clear water analyser. Minimum free residual chlorine is 0.2 mg/L (IS 10500).",
-                      f"Readings above {CHLORINE_PLAUSIBLE_MAX:g} mg/L are treated as instrument faults and are counted, not averaged."]}
+                      f"Readings above {CHLORINE_PLAUSIBLE_MAX:g} mg/L are implausible. They are counted, not averaged, and are a data-quality exception "
+                      "for the water-quality team to verify. Compliance is not assessed for them and is not evidence that the water is safe.",
+                      "These are online sensor readings and are not laboratory-verified."]}
 
 
 def _cwph(d: Data) -> dict[int, dict[date, dict]]:
@@ -2434,7 +2477,7 @@ def r_wtp_pumps(d: Data, p: dict) -> dict:
 @report(29, 4, "WTP Energy Consumption & Specific Energy Report", "Electricity used by the plant and per cubic metre treated")
 def r_wtp_energy(d: Data, p: dict) -> dict:
     got = counter_daily(d, WTP_SITE, [f"EM{k}_DAILY_KWH" for k in WTP_ENERGY_METERS])
-    prod = wtp_production(d)
+    prod = _real_production(d)
     rows = []
     for day in d.days:
         parts = {k: got.get(f"EM{k}_DAILY_KWH", {}).get(day) for k in WTP_ENERGY_METERS}
@@ -2459,7 +2502,7 @@ def r_wtp_energy(d: Data, p: dict) -> dict:
             "notes": ["Daily energy = the highest reading of each meter's daily kWh counter for the IST day; total = sum of the meters "
                       "that reported. A day with fewer meters reporting understates the total.",
                       "Which energy meter feeds which load is not recorded in WaterGrid, so meters are not matched to pumps.",
-                      "Specific energy = kWh ÷ treated water produced that day."]}
+                      "Specific energy = kWh ÷ treated water produced that day. Demonstration production readings are not used."]}
 
 
 @report(30, 4, "Clear Water Sump Level & Pressure Report", "Clear water sump level and pump header pressure")
@@ -2513,7 +2556,7 @@ def r_wtp_backwash(d: Data, p: dict) -> dict:
 @report(32, 4, "Chemical Dosing & Consumption Report", "Chemical dosing, consumption and stock against treated water", status="needs_data",
         needs="Alum/PAC, lime and chlorine dosing rates, consumption and stock records")
 def r_wtp_chemicals(d: Data, p: dict) -> dict:
-    prod = wtp_production(d)
+    prod = _real_production(d)
     ct, cc = quality_daily(d, CLEAR_ANALYSER, "TURBIDITY"), quality_daily(d, CLEAR_ANALYSER, "CHLORINE")
     chems = [{"chemical": c, "dose": NOT_RECORDED, "used": NOT_RECORDED, "stock": NOT_RECORDED, "per_m3": NOT_RECORDED}
              for c in ("Alum / PAC (coagulant)", "Lime / soda ash (pH correction)", "Chlorine (disinfection)")]
@@ -2650,10 +2693,16 @@ def _q_summary(d: Data, p: dict) -> dict:
         for day, r in q.items():
             if d.start <= day <= d.end:
                 ok_days[day][code] = (int(r.get("outside") or 0) == 0) if (int(r["n"]) - int(r.get("implausible") or 0)) > 0 else None
+                if code == "CHLORINE" and int(r.get("implausible") or 0) > 0:
+                    ok_days[day][code] = "pending"      # implausible readings stay unverified, so the day is not called compliant
         rows.append({"param": name, "limit": limit, "n": t["n"], "out": t["out"], "pct": t["pct"], "lo": _r(t["lo"], 2), "avg": _r(t["avg"], 2),
                      "hi": _r(t["hi"], 2), "days": t["days"],
-                     "verdict": "No readings" if not t["n"] else "Compliant" if not t["out"] else "Readings outside the limit"})
-    day_rows = [{"day": _fmt_day(day), **{c: ("Yes" if v.get(c) else "No" if v.get(c) is False else "No reading") for c, *_ in QUALITY_PARAMS}}
+                     "bad": t["bad"],
+                     "verdict": ("Readings outside the limit" if t["out"] else
+                                 f"Verification pending: {t['bad']} implausible reading(s) excluded" if t["bad"] else
+                                 "No readings" if not t["n"] else "Compliant")})
+    day_rows = [{"day": _fmt_day(day), **{c: ("Verification pending" if v.get(c) == "pending" else "Yes" if v.get(c) is True else
+                                              "No" if v.get(c) is False else "No reading") for c, *_ in QUALITY_PARAMS}}
                 for day, v in sorted(ok_days.items())]
     full = [r for r in day_rows if all(r[c] != "No reading" for c, *_ in QUALITY_PARAMS)]
     clean = [r for r in full if all(r[c] == "Yes" for c, *_ in QUALITY_PARAMS)]
@@ -2661,7 +2710,9 @@ def _q_summary(d: Data, p: dict) -> dict:
     return {"kpis": [kpi("Parameters compliant", f"{sum(r['verdict'] == 'Compliant' for r in measured)} / {len(measured)}", None,
                          "of those with readings", "good" if measured and all(r["verdict"] == "Compliant" for r in measured) else "warn"),
                      kpi("Readings within limit", pct(sum(r["n"] - r["out"] for r in rows), sum(r["n"] for r in rows)), "%"),
-                     kpi("Fully compliant days", f"{len(clean)} / {len(full)}", None, "days with all three parameters measured")],
+                     kpi("Fully compliant days", f"{len(clean)} / {len(full)}", None, "days with all three parameters measured")]
+            + ([kpi("Excluded chlorine readings", sum(r["bad"] for r in rows), None, "implausible, unverified: not evidence of safe water", "bad")]
+               if any(r["bad"] for r in rows) else []),
             "chart": chart("bar", "param", [("pct", "Readings within limit (%)")], [r for r in rows if r["pct"] is not None], "%",
                            "Share of readings within the limit"),
             "tables": [table("Compliance by parameter", [col("param", "Parameter"), col("limit", "IS 10500 limit"), col("n", "Readings", None, True),
@@ -2671,8 +2722,10 @@ def _q_summary(d: Data, p: dict) -> dict:
                        table("Day by day", [col("day", "Day")] + [col(c, n) for c, n, *_ in QUALITY_PARAMS], day_rows,
                              None if day_rows else "No clear water analyser readings in this period.")],
             "notes": ["Source: the clear water analyser at the WTP, the only online quality sensors in the network.",
-                      "Limits: IS 10500:2012 acceptable limits. Chlorine readings above 5 mg/L are instrument faults and are left out of the "
-                      "counts."]}
+                      "Limits: IS 10500:2012 acceptable limits. Chlorine readings above 5 mg/L are implausible: they are left out of the "
+                      "counts and remain a data-quality exception until the water-quality team verifies them. Compliance is not assessed for "
+                      "them and is not evidence that the water is safe.",
+                      "These are online sensor readings and are not laboratory-verified."]}
 
 
 @report(36, 5, "Turbidity Monitoring Report", "Track turbidity changes and exceptions")
@@ -2748,7 +2801,7 @@ def _q_episodes(d: Data, p: dict) -> dict:
             "tables": [table("Exceedance periods", [col("param", "Parameter"), col("limit", "Limit"), col("start", "From (IST)"), col("end", "To (IST)"),
                                                     col("hours", "Duration", "h", True), col("worst", "Worst reading", None, True)], rows,
                              None if rows else "No reading was outside the limits in this period.")],
-            "notes": ["Source: clear water analyser. Chlorine readings flagged out of range (above 5 mg/L) are instrument faults, not exceedances.",
+            "notes": ["Source: clear water analyser. Chlorine readings flagged out of range (above 5 mg/L) are implausible, not exceedances; they await verification.",
                       "A period ends at the next reading within the limit, or when readings stop for more than 15 minutes."]}
 
 
@@ -3027,17 +3080,17 @@ def _rs_status(d: Data, p: dict) -> dict:
         stuck = _is_stuck(t and {"n": t["n"], "lo": t["lo"], "hi": t["hi"]})
         rows.append({"name": r["name"], "type": r["type"], "latest": _r(last["value"], 2) if last else None, "at": _ist(last["ts"]) if last else None,
                      "lo": _r(t["lo"], 2) if t else None, "avg": _r(t["avg"], 2) if t else None, "hi": _r(t["hi"], 2) if t else None, "n": t["n"] if t else 0,
-                     "status": "No readings in this period" if not t else "Sensor stuck: level never changed" if stuck else "Reporting"})
+                     "status": "No readings in this period" if not t else "Suspected stuck sensor: level never changed - verification pending" if stuck else "Reporting"})
     ok = [r for r in rows if r["status"] == "Reporting"]
     return {"kpis": [kpi("Reservoirs reporting", f"{len(ok)} / {len(rows)}", None, None, "good" if rows and len(ok) == len(rows) else "warn"),
-                     kpi("Sensors stuck", sum(r["status"].startswith("Sensor stuck") for r in rows), None, None, "bad" if any(r["status"].startswith("Sensor stuck") for r in rows) else "good"),
+                     kpi("Suspected stuck sensors", sum(r["status"].startswith("Suspected stuck") for r in rows), None, None, "bad" if any(r["status"].startswith("Suspected stuck") for r in rows) else "good"),
                      kpi("No readings", sum(r["status"].startswith("No readings") for r in rows), None, None, "warn" if any(r["status"].startswith("No readings") for r in rows) else "good")],
             "chart": chart("bar", "name", [("avg", "Average level (m)")], [r for r in rows if r["avg"] is not None], "m", "Average level by reservoir"),
             "tables": [table("Reservoir levels", [col("name", "Reservoir"), col("type", "Type"), col("latest", "Latest level", "m", True), col("at", "At (IST)"),
                                                   col("lo", "Min", "m", True), col("avg", "Average", "m", True), col("hi", "Max", "m", True),
                                                   col("n", "Readings", None, True), col("status", "Status")], rows, None if rows else "No reservoir is registered.")],
             "notes": ["Level is the water depth read by the reservoir's level sensor. A level that never changes (for example fixed at 0.01 m) "
-                      "is treated as a stuck sensor, not as an empty tank.", "Capacity is not recorded, so no percentage full is shown (see R058)."]}
+                      "is treated as a suspected stuck sensor pending verification, not as an empty tank.", "Capacity is not recorded, so no percentage full is shown (see R058)."]}
 
 
 def _rs_daily(d: Data, p: dict) -> dict:
@@ -3149,7 +3202,7 @@ def _hourly_vol(d: Data, pts: list[dict]) -> dict[str, dict[datetime, float]]:
 def _consumer_balance(d: Data) -> tuple[list[dict], list[dict], list[dict], int]:
     """Daily WTP output against the sum of the consumer meters that reported."""
     pts, daily = _bulk(d, CONSUMER_TYPES)
-    prod = wtp_production(d)
+    prod = _real_production(d)
     rows = []
     for day in d.days:
         got = [daily[x["code"]][day]["m3"] for x in pts if day in daily[x["code"]]]
@@ -3399,7 +3452,7 @@ def r_q_treated(d: Data, p: dict) -> dict:
                                                                                     for s, l in (("lo", "min"), ("av", "avg"), ("hi", "max"))], rows,
                              None if rows else "No clear water analyser readings in this period.")],
             "notes": ["Source: the clear water analyser at the WTP outlet. Compliance against limits is in R038.",
-                      f"Chlorine readings above {CHLORINE_PLAUSIBLE_MAX:g} mg/L are instrument faults and are left out."]}
+                      f"Chlorine readings above {CHLORINE_PLAUSIBLE_MAX:g} mg/L are implausible and are left out, pending verification by the water-quality team."]}
 
 
 @report(37, 5, "Residual Chlorine Monitoring Report", "Monitor residual chlorine readings")
@@ -3643,7 +3696,7 @@ def r_rs_overflow(d: Data, p: dict) -> dict:
         lim = overflow.get(r["site"])
         stuck = bool(t) and _is_stuck({"n": t["n"], "lo": t["lo"], "hi": t["hi"]})
         status.append({"name": r["name"], "limit": f"{lim:g} m" if lim else NOT_RECORDED, "hi": _r(t["hi"], 2) if t else None,
-                       "status": "No overflow level set" if not lim else "No readings in this period" if not t else "Sensor stuck: not assessed" if stuck else "Assessed"})
+                       "status": "No overflow level set" if not lim else "No readings in this period" if not t else "Suspected stuck sensor: not assessed" if stuck else "Assessed"})
         if lim and t and not stuck:
             for e in _episodes(pts.get(r["tag"]["num"], []), lambda v: v > lim, lambda v: v - lim, d.t1):
                 rows.append({"name": r["name"], "start": _ist(e["start"]), "end": _ist(e["end"]), "hours": _r(e["hours"], 2), "peak": _r(e["worst"], 2), "loss": NOT_RECORDED, "_s": e["start"]})
@@ -3671,13 +3724,13 @@ def r_rs_low(d: Data, p: dict) -> dict:
         stuck = bool(t) and _is_stuck({"n": t["n"], "lo": t["lo"], "hi": t["hi"]})
         eps = [] if not t or stuck else _episodes(pts.get(r["tag"]["num"], []), lambda v: v < low, lambda v: low - v, d.t1)
         summ.append({"name": r["name"], "lowest": _r(t["lo"], 2) if t else None, "events": len(eps), "hours": _r(sum(e["hours"] for e in eps), 2),
-                     "status": "No readings in this period" if not t else "Sensor stuck: not assessed" if stuck else "Below the low-level limit" if eps else "Above the low-level limit"})
+                     "status": "No readings in this period" if not t else "Suspected stuck sensor: not assessed" if stuck else "Below the low-level limit" if eps else "Above the low-level limit"})
         rows += [{"name": r["name"], "start": _ist(e["start"]), "end": _ist(e["end"]), "hours": _r(e["hours"], 2), "lowest": _r(e["worst"], 2), "_s": e["start"]} for e in eps]
     rows.sort(key=lambda r: r["_s"])
     for r in rows:
         r.pop("_s")
     return {"kpis": [kpi("Low-level events", len(rows), None, f"below {low:g} m", "bad" if rows else "good"), kpi("Reservoirs affected", sum(1 for s in summ if s["events"]), f"of {len(rs)}"),
-                     kpi("Reservoirs not assessed", sum(s["status"].startswith(("Sensor", "No readings")) for s in summ), None, "stuck or silent sensor", "warn")],
+                     kpi("Reservoirs not assessed", sum(s["status"].startswith(("Suspected", "No readings")) for s in summ), None, "suspected stuck or silent sensor", "warn")],
             "chart": chart("bar", "name", [("hours", "Hours below limit")], [s for s in summ if s["events"]], "h", "Hours below the low-level limit") if rows else None,
             "tables": [table("Low-level events", [col("name", "Reservoir"), col("start", "From (IST)"), col("end", "To (IST)"), col("hours", "Duration", "h", True),
                                                   col("lowest", "Lowest level", "m", True)], rows, None if rows else "No reservoir fell below the low-level limit."),
@@ -3735,23 +3788,23 @@ def r_ds_meters(d: Data, p: dict) -> dict:
         rows.append({"meter": f"{t['site_name']}" + (f" ({t['code'].split('_')[0]})" if t["code"] != "FLOW_RATE" else ""), "days": int(s["days"]) if s else 0,
                      "avail": pct(int(s["days"]), len(d.days)) if s else 0.0, "n": int(s["n"]) if s else 0, "zero": pct(int(s["zero"]), int(s["n"])) if s else None,
                      "mx": _r(float(s["mx"]), 1) if s else None, "last": _ist(s["last"]) if s else "No reading", "falls": f if tn else None,
-                     "status": "No readings in this period" if not s else f"Totaliser fell {f} time(s): reset or fault" if f else "Reading"})
+                     "status": "No readings in this period" if not s else f"Totaliser fell {f} time(s): reset, rollover or suspected fault - verification pending" if f else "Reading"})
     ok = [r for r in rows if r["n"]]
     return {"kpis": [kpi("Flow meters reporting", f"{len(ok)} / {len(rows)}", None, None, "good" if rows and len(ok) == len(rows) else "warn"),
                      kpi("Average availability", _r(sum(r["avail"] for r in rows) / len(rows)) if rows else None, "%", "days with a reading"),
-                     kpi("Totaliser faults", sum(1 for r in rows if r["falls"]), None, "totaliser decreased", "bad" if any(r["falls"] for r in rows) else "good")],
+                     kpi("Totaliser decreases", sum(1 for r in rows if r["falls"]), None, "reset, rollover or suspected fault", "bad" if any(r["falls"] for r in rows) else "good")],
             "chart": chart("bar", "meter", [("avail", "Availability (%)")], rows, "%", "Measurement availability by meter"),
             "tables": [table("Flow meters", [col("meter", "Meter"), col("days", "Days with readings", None, True), col("avail", "Availability", "%", True), col("n", "Readings", None, True),
                                              col("zero", "Zero-flow readings", "%", True), col("mx", "Max flow", "m³/h", True), col("last", "Last reading (IST)"),
                                              col("falls", "Totaliser decreases", None, True), col("status", "Status")], rows, None if rows else "No flow meter is registered.")],
-            "notes": ["Availability = days with at least one good reading ÷ days in the period. Zero-flow readings are flow at or below 1 m³/h, which can be a real stop or a fault.",
-                      "A totaliser should only increase; a decrease means a reset, rollover or fault. Accuracy against a reference meter is not recorded."]}
+            "notes": ["Availability = days with at least one good reading ÷ days in the period. Zero-flow readings are flow at or below 1 m³/h, which can be a real stop or a suspected fault pending verification.",
+                      "A totaliser should only increase; a decrease means a reset, rollover or suspected fault that is not yet verified. Accuracy against a reference meter is not recorded."]}
 
 
 @report(65, 8, "Transmission & Distribution Water Balance Report", "Calculate unexplained differences between measured boundaries", status="partial",
         needs="Meters on every delivery point and the pipeline topology (which meter feeds which)")
 def r_ds_td_balance(d: Data, p: dict) -> dict:
-    prod = wtp_production(d)
+    prod = _real_production(d)
     tm_pts, tm = _bulk(d, ("trunk_main",))
     trans = []
     for day in d.days:
@@ -3904,7 +3957,7 @@ def _energy_assets(d: Data) -> list[dict]:
 
 def _asset_volume(d: Data) -> dict[str, dict]:
     vol = {s["site"]: s["volume"] for s in _stations(d)}
-    vol[WTP_SITE] = wtp_production(d)
+    vol[WTP_SITE] = _real_production(d)      # demonstration production is never used for energy per kL
     return vol
 
 
@@ -4106,7 +4159,7 @@ def r_io_inventory(d: Data, p: dict) -> dict:
             "tables": [table("Devices", [col("code", "Device"), col("name", "Name"), col("site", "Site"), col("stype", "Site type"), col("vendor", "Vendor"), col("vid", "Vendor device ID"),
                                          col("model", "Model / type"), col("measures", "Measures"), col("tags", "Channels", None, True), col("status", "Registry status"), col("loc", "Location (lat, lon)"),
                                          col("added", "Installed on"), col("cal", "Last calibration")], rows, None if rows else "No device is registered.")],
-            "notes": ["Source: the WaterGrid device registry (imported from Mirrant). Installation date is not held for any device, and location is the site's location, not the device's own."]}
+            "notes": ["Source:Installation date is not held for any device, and location is the site's location, not the device's own."]}
 
 
 @report(80, 10, "Active & Inactive Device Report", "Identify communicating and non-communicating devices")
@@ -4188,7 +4241,7 @@ def r_io_sensors(d: Data, p: dict) -> dict:
         flat = bool(s) and good >= 20 and s["lo"] is not None and float(s["hi"]) - float(s["lo"]) == 0
         rows.append({"sensor": f"{t['device_name']}: {t['code']}", "site": t["site_name"], "q": t["quantity"], "good": good, "oor": int(s["oor"]) if s else 0, "spike": int(s["spike"]) if s else 0,
                      "avail": pct(int(s["days"]), len(d.days)) if s else 0.0, "last": _ist(s["last"]) if s and s["last"] else "No reading",
-                     "status": "No readings in this period" if not good else "Flat: value never changed" if flat else "Fault flags raised" if s["oor"] or s["spike"] else "Reading"})
+                     "status": "No readings in this period" if not good else "Flat: value never changed" if flat else "Readings flagged: suspected fault - verification pending" if s["oor"] or s["spike"] else "Reading"})
     by_q = defaultdict(lambda: {"n": 0, "ok": 0, "bad": 0, "flat": 0})
     for r in rows:
         b = by_q[r["q"]]
@@ -4198,10 +4251,10 @@ def r_io_sensors(d: Data, p: dict) -> dict:
         b["flat"] += r["status"].startswith("Flat")
     summ = [{"q": k, "n": v["n"], "ok": v["ok"], "bad": v["bad"], "flat": v["flat"]} for k, v in sorted(by_q.items())]
     ok = sum(r["good"] > 0 for r in rows)
-    return {"kpis": [kpi("Channels reporting", f"{ok} / {len(rows)}", None, None, "good" if rows and ok == len(rows) else "warn"), kpi("Fault-flagged readings", sum(r["oor"] + r["spike"] for r in rows), None, "out of range or spike"),
+    return {"kpis": [kpi("Channels reporting", f"{ok} / {len(rows)}", None, None, "good" if rows and ok == len(rows) else "warn"), kpi("Flagged readings", sum(r["oor"] + r["spike"] for r in rows), None, "out of range or spike"),
                      kpi("Flat channels", sum(r["status"].startswith("Flat") for r in rows), None, "value never changed", "warn" if any(r["status"].startswith("Flat") for r in rows) else "good")],
             "chart": chart("bar", "q", [("ok", "Channels reporting"), ("n", "Channels")], summ, None, "Channels by measurement type"),
-            "tables": [table("By measurement type", [col("q", "Measurement"), col("n", "Channels", None, True), col("ok", "Reporting", None, True), col("bad", "Fault-flagged readings", None, True),
+            "tables": [table("By measurement type", [col("q", "Measurement"), col("n", "Channels", None, True), col("ok", "Reporting", None, True), col("bad", "Flagged readings", None, True),
                                                      col("flat", "Flat", None, True)], summ),
                        table("Every channel", [col("sensor", "Sensor"), col("site", "Site"), col("q", "Measures"), col("good", "Good readings", None, True), col("oor", "Out of range", None, True),
                                                col("spike", "Spikes", None, True), col("avail", "Days with data", "%", True), col("last", "Last good reading (IST)"), col("status", "Status")], rows)],
@@ -4232,7 +4285,7 @@ def r_io_zero(d: Data, p: dict) -> dict:
             "tables": [table("Channels with zero or abnormal readings", [col("sensor", "Sensor"), col("site", "Site"), col("q", "Measures"), col("n", "Good readings", None, True), col("zero", "Zero", None, True),
                                                                           col("zshare", "Zero share", "%", True), col("neg", "Negative", None, True), col("oor", "Out of range", None, True),
                                                                           col("spike", "Spikes", None, True), col("read", "Reading")], rows, None if rows else "No zero or abnormal readings in this period."),
-                       table("Zero flow while pumps ran (a zero that is not genuine)", idle["columns"], idle["rows"], idle["note"])],
+                       table("Zero flow while pumps ran (suspected anomaly, verification pending)", idle["columns"], idle["rows"], idle["note"])],
             "notes": ["A zero is genuine when the asset is off and an anomaly when it is running. WaterGrid can compare only where it has both: pump houses (pump hours against flow). "
                       "Elsewhere a zero is listed but not judged."]}
 
@@ -4532,6 +4585,125 @@ def data_end(conn, mode: str) -> datetime:
     return datetime.now(timezone.utc)
 
 
+# ================================================================================================ common reporting framework
+# Reports in these categories (4 Water Treatment Plant, 5 Water Quality & Safety, 6 Pump Houses, 7 Reservoirs, 8 Distribution,
+# 9 Electricity & Energy, 10 IoT Devices & Sensors, 11 Integration & Data Quality) carry the common reporting framework from the gap analysis: a data reliability summary and report information with a review and approval block.
+
+FRAMEWORK_CATEGORIES = (4, 5, 6, 7, 8, 9, 10, 11)
+REPORT_VERSION = "1.0"
+HEARTBEAT_MIN = 15                # devices send at least one reading every 15 minutes, so a 15-minute interval without one is a gap
+NO_TELEMETRY_REPORTS = {"R041"}   # works from the incident register only: no readings sit behind it
+SCOPE_NOTE = {4: "all channels of the water treatment plant", 5: "all channels of the water treatment plant (online analysers)",
+              6: "all channels of the pump houses", 7: "all channels of the reservoirs and storage tanks",
+              8: "all channels of the bulk, trunk and distribution meters", 9: "the energy meter channels (kWh counters)",
+              10: "every registered device channel", 11: "every registered device channel"}
+
+
+def _scope_tags(d: Data, category: int) -> list[dict]:
+    """The channels a report category stands on, used to count expected and received readings."""
+    tags = d.tags()
+    if category in (4, 5):
+        return [t for t in tags if t["site"] == WTP_SITE]
+    if category == 6:
+        return [t for t in tags if t["site_type"] == "pump_house"]
+    if category == 7:
+        return [t for t in tags if t["site_type"] in RESERVOIR_TYPES]
+    if category == 8:
+        return [t for t in tags if t["site_type"] in BULK_LABEL]
+    if category == 9:
+        return [t for t in tags if re.fullmatch(r"STATION_DAILY_KWH|EM\d+_DAILY_KWH", t["code"])]
+    return list(tags)
+
+
+def _frequency(period: str, start: date, end: date) -> str:
+    n = (end - start).days + 1
+    return {"hourly": "Hourly", "day": "Daily", "monthly": "Monthly"}.get(period) or (
+        "Daily" if n == 1 else "Weekly" if n == 7 else "Monthly" if 28 <= n <= 31 else f"Custom range ({n} days)")
+
+
+def _reliability_status(expected: int, valid: int, sample: int, include_sample: bool) -> tuple[str, str]:
+    """Data status label and tone. Nothing here is independently verified, so 'Verified' is never claimed."""
+    if include_sample and sample:
+        return "Demonstration data included", "warn"
+    if not expected or not valid:
+        return "No data", "bad"
+    if valid < expected:
+        return "Partial data", "warn"
+    return "Data complete (not independently verified)", "good"
+
+
+def _scope_reliability(d: Data, rd, include_sample: bool) -> dict:
+    """Expected vs received readings for the channels a framework category stands on."""
+    sites = _scope_tags(d, rd.category)
+    nums = sorted({t["num"] for t in sites})
+    end = min(d.t1, d.data_end)
+    step = timedelta(minutes=HEARTBEAT_MIN)
+    intervals = max(0, -(-int((end - d.t0).total_seconds()) // int(step.total_seconds())))
+    expected = intervals * len(nums)
+    valid = rejected = sample = 0
+    if nums and intervals:
+        valid = d.conn.execute(
+            """select count(*) n from (select tag_num, floor(extract(epoch from ts - %s) / %s) b from wg.observation
+                                      where tag_num = any(%s) and ts >= %s and ts < %s and quality & %s = 0 group by 1, 2) x""",
+            (d.t0, step.total_seconds(), nums, d.t0, end, d.bad)).fetchone()["n"]
+        r = d.conn.execute(
+            """select count(*) filter (where quality & %s <> 0) rej, count(*) filter (where quality & %s <> 0) smp
+               from wg.observation where tag_num = any(%s) and ts >= %s and ts < %s""",
+            (OUT_OF_RANGE | SPIKE, SAMPLE, nums, d.t0, end)).fetchone()
+        rejected, sample = r["rej"], r["smp"]
+    codes = sorted({t["site"] for t in sites})
+    devs = d.conn.execute(
+        """select count(*) n, count(dv.last_calibration_on) dated,
+                  count(*) filter (where dv.last_calibration_on is not null
+                                   and dv.last_calibration_on + dv.calibration_interval_days < %s) overdue
+           from wg.device dv join wg.site s on s.id = dv.site_id
+           where dv.merged_into is null and s.merged_into is null and s.code = any(%s)""", (d.end, codes)).fetchone() if codes else {"n": 0, "dated": 0, "overdue": 0}
+    return {"channels": len(nums), "expected": expected, "valid": valid, "rejected": rejected, "sample": sample, "devices": devs}
+
+
+def _framework(d: Data, rd, scheme: dict | None, site_name: str | None, start: date, end: date, include_sample: bool,
+               user_name: str, mode: str) -> tuple[list, list, list]:
+    """KPI, tables and notes that add the common reporting framework to a report."""
+    kpis, tables = [], []
+    day_done = d.data_end >= d.t1
+    if rd.id not in NO_TELEMETRY_REPORTS:
+        x = _scope_reliability(d, rd, include_sample)
+        status, tone = _reliability_status(x["expected"], x["valid"], x["sample"], include_sample)
+        completeness = pct(x["valid"], x["expected"])
+        dv = x["devices"]
+        calib = (f"{dv['dated']} of {dv['n']} devices have a calibration date; {dv['overdue']} overdue" if dv["n"] else NOT_RECORDED)
+        rows = [("Data status", status),
+                ("Channels in scope", f"{x['channels']} ({SCOPE_NOTE[rd.category]})"),
+                ("Total expected readings", x["expected"]), ("Valid received readings", x["valid"]),
+                ("Missing readings", x["expected"] - x["valid"]),
+                ("Rejected readings (out of range or spike)", x["rejected"]),
+                ("Duplicate readings", 0),
+                ("Demonstration (sample) readings", f"{x['sample']} ({'included in this report' if include_sample else 'excluded'})"),
+                ("Data completeness", f"{completeness:g} %" if completeness is not None else "No data expected"),
+                ("Source system", "Mirrant Cloud (IOsense) field devices"),
+                ("Last synchronisation", f"{_ist(d.data_end)} IST"),
+                ("Reporting day complete", "Yes" if day_done else f"No: {d.days[-1].strftime('%d %b')} is incomplete, data only up to {_ist(d.data_end)} IST"),
+                ("Calibration status", calib),
+                ("Verification status", "Online sensor readings only; laboratory or field verification is not recorded in WaterGrid")]
+        tables.append(table("Data reliability summary", [col("item", "Item"), col("value", "Value")],
+                            [{"item": a, "value": b} for a, b in rows],
+                            f"A reading is expected every {HEARTBEAT_MIN} minutes from each channel, up to the last data received. A reading counts as "
+                            f"valid when its {HEARTBEAT_MIN}-minute interval holds at least one good reading. Each channel stores one reading per "
+                            "timestamp, so duplicates cannot occur."))
+        kpis.append(kpi("Data reliability", status, None, f"{completeness:g} % of expected readings received" if completeness is not None else None, tone))
+    approval = [("Report ID and version", f"{rd.id} · v{REPORT_VERSION}"),
+                ("Scheme", f"{scheme['name']} ({scheme['code']})" if scheme else NOT_RECORDED),
+                ("Location", f"{scheme['mandal']}, {scheme['district']}, {scheme['state']}" if scheme else NOT_RECORDED),
+                ("Site filter", site_name or "All sites"),
+                ("Reporting frequency", _frequency(rd.period, start, end)),
+                ("Report type", f"Historical snapshot: data imported up to {_ist(d.data_end)} IST" if mode == "export" else "Live: data up to the time of generation"),
+                ("Prepared by", user_name), ("Verified by", "Pending"), ("Approved by", "Pending"), ("Approval status", "Not yet reviewed")]
+    tables.append(table("Report information and approval", [col("item", "Item"), col("value", "Value")],
+                        [{"item": a, "value": b} for a, b in approval],
+                        ""))
+    return kpis, tables, []
+
+
 def run(conn, report_id: str, start: date | None, end: date | None, site: str | None, include_sample: bool,
         user_name: str, mode: str = "export") -> dict:
     rd = REPORTS.get(report_id)
@@ -4551,10 +4723,15 @@ def run(conn, report_id: str, start: date | None, end: date | None, site: str | 
     d.mode = mode
     body = rd.build(d, {"site": site or None})
     generated_at = datetime.now(IST).strftime("%d %b %Y %H:%M IST")
-    tables = body.get("tables", []) + [_reliability(d, rd, body.get("reliability", [])), _approval(user_name, generated_at)]
     scheme = _scheme(d)
     site_name = d.site_names().get(site) if site else None
     period = _fmt_day(start) if start == end else f"{_fmt_day(start)} to {_fmt_day(end)}"
+    fw = ([], [], [])
+    if rd.category in FRAMEWORK_CATEGORIES:        # the common reporting framework applies to categories 4, 5 and 6
+        fw = _framework(d, rd, scheme, site_name, start, end, include_sample, user_name, mode)
+        tables = body.get("tables", []) + fw[1]     # it carries its own reliability and approval tables
+    else:
+        tables = body.get("tables", []) + [_reliability(d, rd, body.get("reliability", [])), _approval(user_name, generated_at)]
     sources = ["WaterGrid 360 telemetry from Mirrant Cloud (IOsense) field devices",
                "Bad readings left out: out of range, spike" + ("" if include_sample else ", sample/demo"),
                *(["Sample (demonstration) readings were allowed for sites without real readings"] if include_sample else []),
@@ -4569,8 +4746,8 @@ def run(conn, report_id: str, start: date | None, end: date | None, site: str | 
         "generated_by": user_name, "generated_at": generated_at, "version": REPORT_VERSION,
         "banner": body.get("banner"),
         "sample": d.used_sample, "include_sample": include_sample,
-        "kpis": body.get("kpis", []), "chart": body.get("chart"), "tables": tables,
-        "notes": body.get("notes", []) + ([f"Not yet recorded: {rd.needs}."] if rd.needs else []) +
+        "kpis": body.get("kpis", []) + fw[0], "chart": body.get("chart"), "tables": tables,
+        "notes": body.get("notes", []) + ([f"Not yet recorded: {rd.needs}."] if rd.needs else []) + fw[2] +
                  ["Data status classes: " + "; ".join(f"{k}: {v}" for k, v in STATUS_LEGEND) + "."],
         "sources": sources,
     }
