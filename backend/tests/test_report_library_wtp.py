@@ -99,9 +99,9 @@ def test_production_and_loading(conn, plant):
     day = {x["day"]: x for x in rows(r)}
     a, b, c = day["14 Dec 2026"], day["15 Dec 2026"], day["16 Dec 2026"]
     assert (a["raw"], a["treated"], a["util"], a["diff"]) == (20000.0, 18500.0, 50.0, 1500.0) and a["status"].startswith("Process loss")
-    assert b["status"].startswith("Raw inlet meter reads zero") and b["diff"] is None
+    assert b["status"] == "Suspected meter or data anomaly - verification pending" and b["diff"] is None
     assert c["status"] == "Raw water reading missing" and c["util"] == 100.0
-    assert r["kpis"][0]["value"] == 70500.0 and r["category_name"] == "Water Treatment Plant Reports"
+    assert a["data"] == "Real" and r["kpis"][0]["value"] == 70500.0 and r["category_name"] == "Water Treatment Plant Reports"
 
 
 @pg
@@ -118,9 +118,9 @@ def test_chlorine_leaves_out_faults_and_bad_readings(conn, plant):
     r = run(conn, "R027")
     d14, d15 = rows(r)[0], rows(r)[1]
     assert (d14["min"], d14["max"], d14["verdict"]) == (0.6, 0.8, "Meets 0.2 mg/L minimum")
-    assert d15["implausible"] == 1 and d15["low"] == 1 and d15["verdict"] == "1 of 1 readings below 0.2 mg/L"
+    assert d15["implausible"] == 1 and d15["low"] == 1 and d15["verdict"] == "Verification pending: 1 implausible reading(s) excluded; 1 of 1 other readings below 0.2 mg/L"
     d16 = rows(r)[2]                                                    # a flagged 99 mg/L is counted as a fault, never averaged
-    assert d16["implausible"] == 1 and d16["avg"] is None and d16["verdict"] == "Instrument fault: no plausible reading"
+    assert d16["implausible"] == 1 and d16["avg"] is None and d16["verdict"] == "Suspected sensor fault - verification pending"
     assert r["kpis"][2]["value"] == 2
 
 
