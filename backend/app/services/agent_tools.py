@@ -148,6 +148,17 @@ class AgentTools:
             "rules": ops["rules"],
         }
 
+    def pump_status(self) -> dict:
+        rows = self.conn.execute(
+            """select s.code site, s.name, t.code tag, tl.value, tl.ts
+               from wg.tag t join wg.device d on d.id = t.device_id join wg.site s on s.id = d.site_id
+               join wg.tag_latest tl on tl.tag_id = t.id
+               where t.code ~ '^P[0-9]+_STATUS$' and tl.quality & %s = 0
+               order by s.name, t.code""", (BAD_BITS,)).fetchall()
+        pumps = [{"site": r["name"], "pump": r["tag"].split("_")[0], "running": r["value"] >= 0.5,
+                  "at": ist(r["ts"])} for r in rows]
+        return {"running": sum(x["running"] for x in pumps), "total": len(pumps), "pumps": pumps}
+
     def list_alerts(self, status: str = "open", site_code: str | None = None) -> dict:
         where, args = ["true"], []
         if status == "open":
@@ -240,6 +251,8 @@ DECLARATIONS = [
                       ["site_code", "tag_code"])},
     {"name": "daily_operations", "description": "Per complete IST day: energy kWh, pumped m3, kWh per m3 (or why not), pumping hours, pump run hours and starts, bulk meter totals, water balance, reservoir min/avg/max.",
      "parameters": _p({"days": {"type": "integer", "description": "Number of days (1-14)"}, "site_code": SITE})},
+    {"name": "pump_status", "description": "Latest ON/OFF of every pump in the whole scheme with running and total counts. Use for how many pumps are running.",
+     "parameters": _p({})},
     {"name": "list_alerts", "description": "Alerts raised by WaterGrid's rules.",
      "parameters": _p({"status": {"type": "string", "enum": ["open", "active", "acknowledged", "cleared", "all"]},
                        "site_code": SITE})},
