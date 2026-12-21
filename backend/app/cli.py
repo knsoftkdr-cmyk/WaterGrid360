@@ -20,8 +20,9 @@ from .services.sample_data import clear_sample, load_sample
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="python -m app.cli")
-    parser.add_argument("command", choices=["migrate", "seed", "setup", "import", "quality", "retention", "reconcile", "sample", "adduser", "passwd", "alerts"])
+    parser.add_argument("command", choices=["migrate", "seed", "setup", "import", "quality", "retention", "reconcile", "sample", "adduser", "passwd", "alerts", "backup", "verify-restore", "monitor", "connections"])
     parser.add_argument("path", nargs="?", help="export folder for 'import' (default: MIRRANT_EXPORT_DIR)")
+    parser.add_argument("--replace-staging", action="store_true", help="verify-restore: overwrite the STAGING database")
     parser.add_argument("--clear", action="store_true", help="sample: remove all sample data")
     parser.add_argument("--name", help="adduser: full name")
     parser.add_argument("--role", default="admin", help="adduser: viewer, operator, engineer or admin")
@@ -76,6 +77,38 @@ def main(argv: list[str] | None = None) -> int:
         print({k: report[k] for k in ("files", "rows_checked", "mismatches", "passed")})
         for p in report["problems"][:40]:
             print("  ", p)
+    if args.command == "backup":
+        from .services.recovery import create_backup
+
+        m = create_backup(settings)
+        print(f"Backup {m['status']}: {m['file']} ({m.get('size_bytes', 0):,} bytes)" + (f" - {m['error']}" if m["error"] else ""))
+        return 0 if m["status"] == "ok" else 1
+    if args.command == "verify-restore":
+        from .services.recovery import verify_restore
+
+        r = verify_restore(settings, Path(args.path) if args.path else None, args.replace_staging)
+        for t in r["tables"]:
+            print(f"{'match' if t['match'] else 'MISMATCH':9} {t['table']:14} source={t['source']:>10} restored={t['restored']}")
+        print(f"Restore verification {r['status']}" + (f": {r['error']}" if r["error"] else ""))
+        return 0 if r["status"] == "ok" else 1
+    if args.command == "connections":  # read-only: who is holding database connections (uses the backup/direct URL)
+        with psycopg.connect(settings.backup_url, row_factory=dict_row, prepare_threshold=None, application_name="watergrid-diagnostic") as conn:
+            rows = conn.execute("select coalesce(nullif(application_name, ''), '(none)') as app, usename, state, count(*) as n "
+                                "from pg_stat_activity where datname = current_database() and pid <> pg_backend_pid() "
+                                "group by 1, 2, 3 order by n desc").fetchall()
+            limit = conn.execute("select current_setting('max_connections') as m").fetchone()["m"]
+        print(f"Sessions on this database (server max_connections={limit}):")
+        for r in rows:
+            print(f"{r['n']:>4}  {r['app'][:34]:34} {r['usename']:22} {r['state']}")
+        return 0
+    if args.command == "monitor":
+        from .services.monitoring import collect
+
+        with psycopg.connect(settings.database_url, row_factory=dict_row, prepare_threshold=None) as conn:
+            report = collect(conn, settings)
+        for f in report["findings"] or [{"severity": "ok", "area": "all", "message": "No warnings"}]:
+            print(f"{f['severity'].upper():9} {f['area']:11} {f['message']}")
+        return {"ok": 0, "warning": 1, "critical": 2}[report["overall"]]
     if args.command == "retention":
         with psycopg.connect(settings.database_url, row_factory=dict_row, prepare_threshold=None) as conn:
             rows = conn.execute("select * from wg.apply_retention(true) as p").fetchall()

@@ -35,6 +35,28 @@ class Settings(BaseSettings):
     # Connections each API process keeps to Postgres. The Supabase session pooler allows 15 in total.
     db_pool_max: int = 6
 
+    # ---- monitoring and recovery (item 186). Every threshold can be changed in .env.
+    backup_dir: str = "../backups"                # where `app.cli backup` writes dumps and manifests
+    # Backups (`pg_dump`) should use Supabase's DIRECT connection (db.<ref>.supabase.co:5432) so they do not take one of the
+    # shared pooler's 15 session slots. Needs IPv6 or the IPv4 add-on; otherwise leave empty to use DATABASE_URL.
+    # Never use the transaction pooler (port 6543): pg_dump needs a real session.
+    backup_database_url: str = ""
+    backup_connect_retries: int = 5               # wait and retry when the server reports "max clients reached"
+    backup_retry_wait_seconds: int = 20
+    backup_max_age_hours: int = 26                # a daily backup older than this is "outdated"
+    restore_verify_max_age_days: int = 30
+    restore_test_database_url: str = ""           # a SEPARATE staging database; never the production URL
+    db_storage_limit_mb: int = 0                  # your Supabase plan's database quota; 0 = not configured
+    storage_warn_pct: int = 80
+    storage_crit_pct: int = 90
+    partition_limit_mb: int = 1024                # warn when one monthly partition nears this size
+    queue_lag_warn_minutes: int = 15
+    queue_lag_crit_minutes: int = 60
+
+    @property
+    def backup_url(self) -> str:
+        return self.backup_database_url.strip() or self.database_url
+
     @property
     def cors_origin_list(self) -> list[str]:
         return [o.strip() for o in self.cors_origins.split(",") if o.strip()]

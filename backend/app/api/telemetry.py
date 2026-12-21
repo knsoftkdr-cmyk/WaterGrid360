@@ -37,3 +37,20 @@ def series(
     if result is None:
         raise HTTPException(status_code=404, detail=f"Tag {tag_code} not found on {device_code}")
     return result
+
+
+@router.get("/devices/{device_code}/tags/{tag_code}/samples")
+def ntu_samples(
+    device_code: str,
+    tag_code: str,
+    after: datetime | None = Query(None, description="Cursor from the previous call; only newer samples are returned"),
+    limit: int = Query(200, ge=1, le=1000),
+    repo: TelemetryRepo = Depends(get_telemetry_repo),
+) -> dict:
+    """Valid, unique NTU samples for the live chart. Poll with the returned `cursor` as `after`."""
+    result = repo.ntu_samples(device_code, tag_code, after, limit)
+    if result is None:
+        raise HTTPException(status_code=404, detail=f"Tag {tag_code} not found on {device_code}")
+    if result["tag"]["quantity"] != "turbidity":
+        raise HTTPException(status_code=422, detail="Live samples are only available for NTU (turbidity) tags")
+    return result
