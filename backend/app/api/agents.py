@@ -3,7 +3,8 @@ from pydantic import BaseModel, Field
 
 from ..config import get_settings
 from ..services.agent_tools import AgentTools
-from ..services.agents import Agent, AgentError, SuggestionRepo, gemini_caller, latest_run
+from ..services.agents import Agent, AgentError, SuggestionRepo, latest_run
+from ..services.ai_gateway import gateway_caller, stats as gateway_stats
 from ..services.auth import User
 from ..services.incident_flow import WorkflowError
 from ..services.incident_repo import IncidentRepo
@@ -34,7 +35,7 @@ def get_llm():
     s = get_settings()
     if not s.gemini_api_key.strip():
         raise HTTPException(503, "AI agents are not set up: add GEMINI_API_KEY to the server's .env file")
-    return gemini_caller(s.gemini_api_key.strip(), s.gemini_model), s.gemini_model
+    return gateway_caller(s.gemini_api_key.strip(), s.gemini_model), s.gemini_model
 
 
 def get_conn(request: Request):
@@ -236,6 +237,12 @@ def new_supervisor_advice(user: User = Depends(require("incident.work")), llm=De
         return Agent(conn, call, model, get_settings().data_mode).supervisor_advice(user.username)
     except AgentError as exc:
         raise HTTPException(502, str(exc)) from exc
+
+
+@router.get("/agents/gateway")
+def gateway() -> dict:
+    """AI model gateway: calls, failures, retries, tokens and average time since the server started."""
+    return {"model": get_settings().gemini_model, **gateway_stats()}
 
 
 @router.get("/agents/memory")

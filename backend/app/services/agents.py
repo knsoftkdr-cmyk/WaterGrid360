@@ -16,12 +16,10 @@ import re
 import time
 from typing import Any, Callable
 
-import httpx
 from psycopg.types.json import Jsonb
 
 from .agent_tools import DECLARATIONS, FLAG, AgentTools, dispatch, ist
 
-GEMINI_URL = "https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
 MAX_STEPS = 8
 MAX_TOOL_CHARS = 12000
 
@@ -31,27 +29,6 @@ log = logging.getLogger(__name__)
 
 class AgentError(RuntimeError):
     pass
-
-
-def gemini_caller(api_key: str, model: str, timeout: float = 60) -> Callable[[dict], dict]:
-    def call(payload: dict) -> dict:
-        for attempt in range(3):  # the service is sometimes briefly overloaded (429/503): wait and retry
-            try:
-                r = httpx.post(GEMINI_URL.format(model=model), json=payload, timeout=timeout,
-                               headers={"x-goog-api-key": api_key, "Content-Type": "application/json"})
-            except httpx.HTTPError as exc:
-                raise AgentError(f"Could not reach the AI service: {exc.__class__.__name__}") from exc
-            if r.status_code not in (429, 500, 503) or attempt == 2:
-                break
-            time.sleep(2 + 4 * attempt)
-        if r.status_code != 200:
-            try:
-                msg = r.json().get("error", {}).get("message", "")
-            except ValueError:
-                msg = r.text[:200]
-            raise AgentError(f"AI service error {r.status_code}: {msg[:300]}")
-        return r.json()
-    return call
 
 
 RULES = """You are an assistant inside WaterGrid 360, the monitoring system of the JC Nagi Reddy Rural Water Supply
