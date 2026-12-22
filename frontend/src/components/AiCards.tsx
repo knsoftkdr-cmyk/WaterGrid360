@@ -231,6 +231,49 @@ export function TreatmentCard() {
   )
 }
 
+const ENERGY = {
+  high: ['High use', 'bg-red-50 text-red-700 ring-red-200'],
+  no_data: ['Not enough data', 'bg-slate-100 text-slate-600 ring-slate-200'],
+  normal: ['Normal', 'bg-emerald-50 text-emerald-700 ring-emerald-200'],
+}
+
+/** Energy optimisation on the Analytics page: each station against its own usual kWh per m3, with AI advice. */
+export function EnergyCard() {
+  const { can } = useAuth()
+  const a = useAgentRun(agents.energy, agents.newEnergyAdvice)
+  const d = a.data
+  if (!d) return null
+  const advice = d.advice
+  return (
+    <Card className="mt-5 mb-5" title={<><Bot size={14} /> {tr('Energy optimisation')}</>}
+      action={a.enabled && can('incident.work') && d.stations.length ? <RunButton busy={a.busy} has={!!advice} onClick={a.run} label="Get AI advice" /> : null}>
+      {a.err && <Notice kind="error">{a.err}</Notice>}
+      <p className="mb-2 text-[12.5px] text-slate-600">{d.stations.filter((s) => s.state === 'high').length} of {d.stations.length} stations use more than {d.high_pct}% above their usual energy per m³ (last 14 days)</p>
+      {advice?.summary && <p className="mb-2 text-[13.5px] font-medium text-ink">{advice.summary}</p>}
+      <ul className="divide-y divide-slate-100">
+        {d.stations.map((s) => {
+          const [label, cls] = ENERGY[s.state]
+          const tip = s.state === 'normal' ? undefined : advice?.actions.find((x) => x.site === s.site)?.action
+          return (
+            <li key={s.site} className="py-2">
+              <div className="flex flex-wrap items-center gap-2 text-[12.5px]">
+                <span className={`rounded-full px-2 py-0.5 text-[10.5px] font-semibold ring-1 ${cls}`}>{label}</span>
+                <b className="font-semibold text-ink">{s.name}</b>
+                <span className="ml-auto text-ink">{s.kwh_per_m3 === null ? '—' : `${s.kwh_per_m3} kWh/m³ on ${s.day}`}</span>
+                {s.usual !== null && <span className="text-slate-400">usual {s.usual} ({s.change_pct! > 0 ? '+' : ''}{s.change_pct}%)</span>}
+                {s.extra_kwh !== null && <span className="font-semibold text-red-700">about {s.extra_kwh} kWh extra</span>}
+              </div>
+              {s.state === 'no_data' && <p className="mt-1 text-[11.5px] text-slate-400">{s.note ?? `Only ${s.days_used} days with a usable figure`}</p>}
+              {tip && <p className="mt-1 text-[12.5px] text-slate-600">{tip}</p>}
+            </li>
+          )
+        })}
+      </ul>
+      {advice && <p className="mt-3 border-t border-slate-100 pt-2 text-[11px] text-slate-400">AI advice from data up to {advice.data_as_of}. States come from fixed rules. AI can be wrong: check before acting.</p>}
+    </Card>
+  )
+}
+
 const KIND: Record<TriageGroup['kind'], [string, string]> = {
   sensor_fault: ['Sensor fault', 'bg-amber-50 text-amber-700 ring-amber-200'],
   communication: ['Communication', 'bg-sky-50 text-sky-700 ring-sky-200'],

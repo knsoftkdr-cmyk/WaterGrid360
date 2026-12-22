@@ -600,6 +600,8 @@ export const agents = {
   suggestions: (ref: string) => get<Suggestion[]>(`/api/v1/incidents/${enc(ref)}/suggestions`),
   briefing: () => get<Briefing | null>('/api/v1/agents/briefing'),
   newBriefing: () => send<Briefing>('POST', '/api/v1/agents/briefing'),
+  energy: () => get<Energy>('/api/v1/agents/energy'),
+  newEnergyAdvice: () => send<EnergyAdvice>('POST', '/api/v1/agents/energy'),
   treatment: () => get<Treatment>('/api/v1/agents/treatment'),
   newTreatmentAdvice: () => send<TreatmentAdvice>('POST', '/api/v1/agents/treatment'),
   waterQuality: () => get<WaterQuality>('/api/v1/agents/water-quality'),
@@ -732,6 +734,9 @@ export const certificates = {
   },
 }
 
+export type EnergyStation = { site: string; name: string; state: 'high' | 'no_data' | 'normal'; day: string | null; kwh_per_m3: number | null; usual: number | null; change_pct: number | null; extra_kwh: number | null; days_used: number; note: string | null }
+export type EnergyAdvice = { run_id: string; summary: string; actions: { site: string; action: string }[]; data_as_of: string; model: string; created_by: string; created_at?: string }
+export type Energy = { data_as_of: string; high_pct: number; stations: EnergyStation[]; advice: EnergyAdvice | null }
 export type TreatmentCheck = { name: string; state: 'ok' | 'attention' | 'no_data'; text: string }
 export type TreatmentAdvice = { run_id: string; summary: string; actions: { name: string; action: string }[]; data_as_of: string; model: string; created_by: string; created_at?: string }
 export type Treatment = { data_as_of: string; checks: TreatmentCheck[]; advice: TreatmentAdvice | null }

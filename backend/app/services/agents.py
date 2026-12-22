@@ -147,6 +147,17 @@ DATA:
 """
 
 
+ENERGY_TASK = """You are the energy optimisation agent. DATA lists pump stations: kWh per m3 on the latest day
+compared with the same station's usual value. The state of each was already decided by fixed rules, so do not change
+it. Never compare one station with another. Give one practical check for each station whose state is high or no_data,
+and do not state a cause as certain. If there is none, return an empty actions list. Use only numbers from DATA.
+Never say you changed a pump or schedule, and never give money amounts.
+Return ONLY JSON: {"summary": "2 sentences", "actions": [{"site": "site code", "action": "..."}]}
+
+DATA:
+"""
+
+
 class Agent:
     def __init__(self, conn, llm: Callable[[dict], dict], model: str, mode: str = "export"):
         self.conn = conn
@@ -391,6 +402,31 @@ class Agent:
             self._record("treatment", actor, "treatment advice", None, [], usage, started, error=str(exc))
             raise
         run_id = self._record("treatment", actor, "treatment advice", json.dumps(content), [], usage, started)
+        return {"run_id": run_id, **content, "model": self.model, "created_by": actor}
+
+    # ---------------------------------------------------------------- Energy optimisation
+    def energy_advice(self, actor: str) -> dict:
+        started = time.monotonic()
+        status = self.tools.energy_status()
+        if not status["stations"]:
+            raise AgentError("No station has real energy meter data")
+        usage = {"in": 0, "out": 0}
+        try:
+            resp = self.llm({"systemInstruction": {"parts": [{"text": RULES.format(now=ist(self.tools.data_now()))}]},
+                             "contents": [{"role": "user", "parts": [{"text": ENERGY_TASK + json.dumps(status["stations"])}]}],
+                             "generationConfig": {"temperature": 0.2, "responseMimeType": "application/json"}})
+            meta = resp.get("usageMetadata") or {}
+            usage = {"in": meta.get("promptTokenCount") or 0, "out": meta.get("candidatesTokenCount") or 0}
+            c = parse_json(_text(resp))
+            if not c or not isinstance(c.get("actions"), list):
+                raise AgentError("The AI answer could not be read as energy advice")
+            content = {"summary": str(c.get("summary", ""))[:600], "data_as_of": status["data_as_of"],
+                       "actions": [{"site": str(a.get("site", "")), "action": str(a.get("action", ""))[:300]}
+                                   for a in c["actions"] if isinstance(a, dict)][:30]}
+        except AgentError as exc:
+            self._record("energy", actor, "energy advice", None, [], usage, started, error=str(exc))
+            raise
+        run_id = self._record("energy", actor, "energy advice", json.dumps(content), [], usage, started)
         return {"run_id": run_id, **content, "model": self.model, "created_by": actor}
 
     # ---------------------------------------------------------------- Data Quality Triage

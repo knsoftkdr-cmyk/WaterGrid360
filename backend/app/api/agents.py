@@ -157,6 +157,22 @@ def new_treatment_advice(user: User = Depends(require("incident.work")), llm=Dep
         raise HTTPException(502, str(exc)) from exc
 
 
+@router.get("/agents/energy")
+def energy(conn=Depends(get_conn)) -> dict:
+    """Energy optimisation: kWh per m3 checks from fixed rules (no AI needed) and the latest saved AI advice."""
+    return {**AgentTools(conn, get_settings().data_mode).energy_status(), "advice": latest_run(conn, "energy")}
+
+
+@router.post("/agents/energy")
+def new_energy_advice(user: User = Depends(require("incident.work")), llm=Depends(get_llm),
+                      conn=Depends(get_conn)) -> dict:
+    call, model = llm
+    try:
+        return Agent(conn, call, model, get_settings().data_mode).energy_advice(user.username)
+    except AgentError as exc:
+        raise HTTPException(502, str(exc)) from exc
+
+
 @router.get("/agents/triage")
 def latest_triage(conn=Depends(get_conn)) -> dict | None:
     return latest_run(conn, "triage")

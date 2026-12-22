@@ -125,6 +125,34 @@ def treatment_checks(v: dict, quality: list, levels: list) -> list[dict]:
     return out
 
 
+ENERGY_HIGH_PCT = 15  # latest kWh per m3 this much above the station's own usual value is flagged
+ENERGY_MIN_DAYS = 4   # days with a ratio needed before "usual" means anything
+
+
+def energy_state(days: list) -> dict:
+    """One station's state from fixed rules. A station is compared only with itself, never with another station."""
+    good = [d for d in days if d["kwh_per_m3"] is not None]
+    last_why = (days[-1]["why_no_ratio"] if days and days[-1]["kwh_per_m3"] is None else None)
+    out = {"state": "no_data", "day": None, "kwh_per_m3": None, "usual": None, "change_pct": None,
+           "extra_kwh": None, "days_used": len(good), "note": last_why}
+    if not good:
+        return out
+    latest = good[-1]
+    out.update(day=str(latest["day"]), kwh_per_m3=round(latest["kwh_per_m3"], 3))
+    before = sorted(d["kwh_per_m3"] for d in good[:-1])
+    if len(good) < ENERGY_MIN_DAYS:
+        return out
+    mid = len(before) // 2
+    usual = before[mid] if len(before) % 2 else (before[mid - 1] + before[mid]) / 2
+    if usual <= 0:
+        return out
+    pct = round((latest["kwh_per_m3"] / usual - 1) * 100, 1)
+    out.update(usual=round(usual, 3), change_pct=pct, state="high" if pct > ENERGY_HIGH_PCT else "normal")
+    if out["state"] == "high" and latest["volume_m3"]:
+        out["extra_kwh"] = round((latest["kwh_per_m3"] - usual) * latest["volume_m3"], 1)
+    return out
+
+
 def ist(ts: datetime | None) -> str | None:
     return ts.astimezone(IST).strftime("%d %b %Y %H:%M IST") if ts else None
 
@@ -343,6 +371,14 @@ class AgentTools:
         quality = self.water_quality_status()["readings"]
         levels = [t for t in self.tank_status()["tanks"] if t["site"] == "WTP-BALAPPAKONA"]
         return {"data_as_of": ist(now), "checks": treatment_checks(fresh, quality, levels)}
+
+    def energy_status(self) -> dict:
+        ops = self.daily_operations(14)
+        stations = [{"site": s["site"], "name": s["name"], **energy_state(s["days"])}
+                    for s in ops["stations"] if s["has_real_meter_data"]]
+        order = ["high", "no_data", "normal"]
+        stations.sort(key=lambda x: (order.index(x["state"]), -(x["change_pct"] or 0)))
+        return {"data_as_of": ist(self.data_now()), "high_pct": ENERGY_HIGH_PCT, "stations": stations}
 
     def pump_status(self) -> dict:
         rows = self.conn.execute(
