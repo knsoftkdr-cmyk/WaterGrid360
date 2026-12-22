@@ -1,4 +1,4 @@
-from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from pydantic import BaseModel, Field
 
 from ..config import get_settings
@@ -6,6 +6,7 @@ from ..services.agent_tools import AgentTools
 from ..services.agents import Agent, AgentError, SuggestionRepo, latest_run
 from ..services.ai_gateway import gateway_caller, stats as gateway_stats
 from ..services.auth import User
+from ..services.replay import replay as run_replay
 from ..services.incident_flow import WorkflowError
 from ..services.incident_repo import IncidentRepo
 from .deps import active_user, require, tenant_conn
@@ -243,6 +244,12 @@ def new_supervisor_advice(user: User = Depends(require("incident.work")), llm=De
 def gateway() -> dict:
     """AI model gateway: calls, failures, retries, tokens and average time since the server started."""
     return {"model": get_settings().gemini_model, **gateway_stats()}
+
+
+@router.get("/agents/replay")
+def scenario_replay(days: int = Query(7, ge=1, le=30), conn=Depends(get_conn)) -> dict:
+    """Historical scenario replay: read-only."""
+    return run_replay(conn, get_settings().data_mode, days)
 
 
 @router.get("/agents/memory")

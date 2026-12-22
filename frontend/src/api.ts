@@ -615,6 +615,7 @@ export const agents = {
   newTreatmentAdvice: () => send<TreatmentAdvice>('POST', '/api/v1/agents/treatment'),
   waterQuality: () => get<WaterQuality>('/api/v1/agents/water-quality'),
   newQualityAdvice: () => send<QualityAdvice>('POST', '/api/v1/agents/water-quality'),
+  replay: (days: number) => get<Replay>(`/api/v1/agents/replay?days=${days}`),
   tanks: () => get<Tanks>('/api/v1/agents/tanks'),
   newTankAdvice: () => send<TankAdvice>('POST', '/api/v1/agents/tanks'),
   triage: () => get<Triage | null>('/api/v1/agents/triage'),
@@ -768,3 +769,5 @@ export type WaterQuality = { data_as_of: string; readings: QualityReading[]; adv
 export type Tank = { site: string; name: string; tag: string; unit: string | null; level: number | null; at: string | null; state: 'low' | 'overflow' | 'check_sensor' | 'no_recent_data' | 'ok'; low_limit: number; overflow_limit: number | null; change_6h: number | null; hours_to_low: number | null }
 export type TankAdvice = { run_id: string; summary: string; actions: { site: string; tag: string; action: string }[]; data_as_of: string; model: string; created_by: string; created_at?: string }
 export type Tanks = { data_as_of: string; tanks: Tank[]; advice: TankAdvice | null }
+
+export type Replay = { days: number; from: string; to: string; total: number; rules: { rule: string; severity: string; tags: number; count: number }[]; episodes: { rule: string; severity: string; site: string; tag: string; start: string; end: string | null; worst: number; hours: number }[] }

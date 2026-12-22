@@ -1,3 +1,4 @@
+import { ReplayCard } from '../components/ReplayCard'
 import { AlertTriangle, BarChart3, Download, Droplets, Gauge, Info, Zap } from 'lucide-react'
 import { useState, type ReactNode } from 'react'
 import { Bar, BarChart, CartesianGrid, Legend, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts'
@@ -150,6 +151,7 @@ function Body({ d }: { d: Operations }) {
       <DistributionCard />
       <LeakageCard />
       <PressureCard />
+      <ReplayCard />
       <Card title="Pump stations, day by day">
         <StationTable stations={real} />
       </Card>
