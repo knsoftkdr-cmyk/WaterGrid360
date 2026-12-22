@@ -2,6 +2,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, Field
 
 from ..config import get_settings
+from ..services.agent_tools import AgentTools
 from ..services.agents import Agent, AgentError, SuggestionRepo, gemini_caller, latest_run
 from ..services.auth import User
 from ..services.incident_flow import WorkflowError
@@ -103,6 +104,22 @@ def new_briefing(user: User = Depends(require("incident.work")), llm=Depends(get
     call, model = llm
     try:
         return Agent(conn, call, model, get_settings().data_mode).briefing(user.username)
+    except AgentError as exc:
+        raise HTTPException(502, str(exc)) from exc
+
+
+@router.get("/agents/tanks")
+def tanks(conn=Depends(get_conn)) -> dict:
+    """Tank management: live tank states (no AI needed) and the latest saved AI advice."""
+    return {**AgentTools(conn, get_settings().data_mode).tank_status(), "advice": latest_run(conn, "tank")}
+
+
+@router.post("/agents/tanks")
+def new_tank_advice(user: User = Depends(require("incident.work")), llm=Depends(get_llm),
+                    conn=Depends(get_conn)) -> dict:
+    call, model = llm
+    try:
+        return Agent(conn, call, model, get_settings().data_mode).tank_advice(user.username)
     except AgentError as exc:
         raise HTTPException(502, str(exc)) from exc
 

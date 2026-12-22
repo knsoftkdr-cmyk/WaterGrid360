@@ -1,4 +1,4 @@
-import { BriefingCard } from '../components/AiCards'
+import { BriefingCard, TankCard } from '../components/AiCards'
 import { Activity, AlertOctagon, ArrowRight, Droplets, Factory, FlaskConical, Gauge, Waves, Zap } from 'lucide-react'
 import { useMemo, type ReactNode } from 'react'
 import { Link } from 'react-router-dom'
@@ -229,6 +229,7 @@ export function Overview() {
           </div>
 
           <BriefingCard />
+          <TankCard />
 
           {/* Scheme schematic */}
           <Card className="mt-6" title="Scheme flow" action={<span className="text-[11px] text-slate-400">click a stage to open its sites</span>}>

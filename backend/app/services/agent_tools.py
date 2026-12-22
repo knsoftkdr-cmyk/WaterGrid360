@@ -17,6 +17,19 @@ from .water_balance import compact
 IST = timezone(timedelta(hours=5, minutes=30))
 BAD_BITS = 1 | 8 | 64
 
+
+def tank_state(value, bad: bool, age_hours: float, low: float, high, rmin, rmax) -> str:
+    """One tank's state from its latest level. Fixed rules, so the AI never decides which tank has a problem."""
+    if value is None or bad or (rmin is not None and value < rmin) or (rmax is not None and value > rmax):
+        return "check_sensor"
+    if age_hours > 24:
+        return "no_recent_data"
+    if value < low:
+        return "low"
+    if high is not None and value >= high:
+        return "overflow"
+    return "ok"
+
 # Blueprint task 87: text that people typed (incident titles and notes, evidence descriptions, work-order notes) reaches
 # the model only wrapped as data. Wording that tries to give the model orders is flagged, never obeyed.
 PERSON_TEXT_LIMIT = 1500
@@ -173,6 +186,46 @@ class AgentTools:
                                  for r in ops["reservoirs"] if keep(r["site_code"])],
             "rules": ops["rules"],
         }
+
+    def tank_status(self) -> dict:
+        now = self.data_now()
+        rules = {r["code"]: r["threshold"] for r in self.conn.execute(
+            "select code, threshold from wg.alert_rule where code in ('RESERVOIR_LOW', 'SUMP_LOW')").fetchall()}
+        high = {r["device_code"]: r["threshold"] for r in self.conn.execute(
+            """select device_code, threshold from wg.alert_rule
+               where kind = 'above' and quantity = 'level' and device_code is not null""").fetchall()}
+        rows = self.conn.execute(
+            """select s.code site, s.name, s.site_type, d.vendor_device_id dev, t.num, t.name tag, t.unit,
+                      t.range_min, t.range_max, tl.value, tl.quality, tl.ts
+               from wg.tag t join wg.device d on d.id = t.device_id join wg.site s on s.id = d.site_id
+               left join wg.tag_latest tl on tl.tag_id = t.id
+               where t.quantity = 'level' order by s.name, t.code""").fetchall()
+        tanks = []
+        for r in rows:
+            storage = r["site_type"] in ("glbr", "glsr")
+            limit = rules.get("RESERVOIR_LOW" if storage else "SUMP_LOW")
+            low = 0.3 if limit is None else float(limit)
+            top = high.get(r["dev"])
+            value = None if r["value"] is None else float(r["value"])
+            age = 0 if r["ts"] is None else (now - r["ts"]).total_seconds() / 3600
+            state = tank_state(value, bool((r["quality"] or 0) & BAD_BITS), age, low, top,
+                               r["range_min"], r["range_max"])
+            change = hours_to_low = None
+            if state in ("ok", "low", "overflow"):
+                old = self.conn.execute(
+                    """select value from wg.observation where tag_num = %s and ts <= %s and ts > %s
+                       and quality & %s = 0 order by ts desc limit 1""",
+                    (r["num"], r["ts"] - timedelta(hours=6), r["ts"] - timedelta(hours=30), BAD_BITS)).fetchone()
+                if old:
+                    change = round(value - float(old["value"]), 2)
+                    if change < -0.05 and value > low:
+                        hours_to_low = round((value - low) / (-change / 6), 1)
+            tanks.append({"site": r["site"], "name": r["name"], "tag": r["tag"], "unit": r["unit"],
+                          "level": _num(value), "at": ist(r["ts"]), "state": state, "low_limit": low,
+                          "overflow_limit": _num(top), "change_6h": change, "hours_to_low": hours_to_low})
+        order = ["low", "overflow", "check_sensor", "no_recent_data", "ok"]
+        tanks.sort(key=lambda x: (order.index(x["state"]), x["hours_to_low"] or 9999))
+        return {"data_as_of": ist(now), "tanks": tanks}
 
     def pump_status(self) -> dict:
         rows = self.conn.execute(

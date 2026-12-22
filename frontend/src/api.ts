@@ -600,6 +600,8 @@ export const agents = {
   suggestions: (ref: string) => get<Suggestion[]>(`/api/v1/incidents/${enc(ref)}/suggestions`),
   briefing: () => get<Briefing | null>('/api/v1/agents/briefing'),
   newBriefing: () => send<Briefing>('POST', '/api/v1/agents/briefing'),
+  tanks: () => get<Tanks>('/api/v1/agents/tanks'),
+  newTankAdvice: () => send<TankAdvice>('POST', '/api/v1/agents/tanks'),
   triage: () => get<Triage | null>('/api/v1/agents/triage'),
   newTriage: () => send<Triage>('POST', '/api/v1/agents/triage'),
   decide: (id: string, body: { accept: boolean; note?: string; work_orders?: number[] }) =>
@@ -725,3 +727,7 @@ export const certificates = {
     return url
   },
 }
+
+export type Tank = { site: string; name: string; tag: string; unit: string | null; level: number | null; at: string | null; state: 'low' | 'overflow' | 'check_sensor' | 'no_recent_data' | 'ok'; low_limit: number; overflow_limit: number | null; change_6h: number | null; hours_to_low: number | null }
+export type TankAdvice = { run_id: string; summary: string; actions: { site: string; tag: string; action: string }[]; data_as_of: string; model: string; created_by: string; created_at?: string }
+export type Tanks = { data_as_of: string; tanks: Tank[]; advice: TankAdvice | null }

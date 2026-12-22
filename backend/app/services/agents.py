@@ -116,6 +116,15 @@ Your final message must be ONLY a JSON object:
              "action": "what a technician or engineer should do", "water_quality_risk": true|false}]}
 Most important group first; at most 14 groups."""
 
+TANK_TASK = """You are the tank management agent. DATA lists tanks and sumps that need attention; their state was
+already decided by fixed rules, so do not change it. For each one give one short, practical action for the operator
+or technician. Use only numbers from DATA. Never say you switched or will switch a pump or valve.
+Return ONLY JSON: {"summary": "2 sentences", "actions": [{"site": "site code", "tag": "tag name", "action": "..."}]}
+
+DATA:
+"""
+
+
 class Agent:
     def __init__(self, conn, llm: Callable[[dict], dict], model: str, mode: str = "export"):
         self.conn = conn
@@ -285,6 +294,34 @@ class Agent:
             self._record("briefing", actor, "daily briefing", None, [], usage, started, error=str(exc))
             raise
         run_id = self._record("briefing", actor, "daily briefing", json.dumps(content), [], usage, started)
+        return {"run_id": run_id, **content, "model": self.model, "created_by": actor}
+
+    # ---------------------------------------------------------------- Tank management
+    def tank_advice(self, actor: str) -> dict:
+        started = time.monotonic()
+        status = self.tools.tank_status()
+        watch = [t for t in status["tanks"]
+                 if t["state"] != "ok" or (t["hours_to_low"] is not None and t["hours_to_low"] <= 12)]
+        if not watch:
+            raise AgentError("No tank needs attention now")
+        usage = {"in": 0, "out": 0}
+        try:
+            resp = self.llm({"systemInstruction": {"parts": [{"text": RULES.format(now=ist(self.tools.data_now()))}]},
+                             "contents": [{"role": "user", "parts": [{"text": TANK_TASK + json.dumps(watch, default=str)}]}],
+                             "generationConfig": {"temperature": 0.2, "responseMimeType": "application/json"}})
+            meta = resp.get("usageMetadata") or {}
+            usage = {"in": meta.get("promptTokenCount") or 0, "out": meta.get("candidatesTokenCount") or 0}
+            c = parse_json(_text(resp))
+            if not c or not isinstance(c.get("actions"), list):
+                raise AgentError("The AI answer could not be read as tank advice")
+            content = {"summary": str(c.get("summary", ""))[:600], "data_as_of": status["data_as_of"],
+                       "actions": [{"site": str(a.get("site", "")), "tag": str(a.get("tag", "")),
+                                    "action": str(a.get("action", ""))[:300]}
+                                   for a in c["actions"] if isinstance(a, dict)][:60]}
+        except AgentError as exc:
+            self._record("tank", actor, "tank advice", None, [], usage, started, error=str(exc))
+            raise
+        run_id = self._record("tank", actor, "tank advice", json.dumps(content), [], usage, started)
         return {"run_id": run_id, **content, "model": self.model, "created_by": actor}
 
     # ---------------------------------------------------------------- Data Quality Triage

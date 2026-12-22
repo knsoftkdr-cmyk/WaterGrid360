@@ -1,6 +1,6 @@
 import { Bot, ChevronDown, Loader2, RefreshCw, ShieldAlert } from 'lucide-react'
 import { useState, type ReactNode } from 'react'
-import { agents, type Briefing, type Triage, type TriageGroup } from '../api'
+import { agents, type Briefing, type Tank, type Triage, type TriageGroup } from '../api'
 import { useAuth, usePeople } from '../auth'
 import { formatIST, useLoad } from '../hooks'
 import { getLang, tr } from '../i18n'
@@ -23,7 +23,7 @@ function Md({ text }: { text: string }) {
   )
 }
 
-function useAgentRun<T>(load: () => Promise<T | null>, make: () => Promise<T>) {
+function useAgentRun<T>(load: () => Promise<T | null>, make: () => Promise<unknown>) {
   const [tick, setTick] = useState(0)
   const res = useLoad(load, tick)
   const status = useLoad(agents.status, null)
@@ -90,6 +90,56 @@ export function BriefingCard() {
       {a.err && <Notice kind="error">{a.err}</Notice>}
       {!b && !a.busy && <p className="text-[12.5px] text-slate-500">The AI summarises yesterday's water supply and energy, open alerts and incidents, overdue work orders and faulty sensors, in English and Telugu.</p>}
       {b && open && <><Md text={b[lang] || b.english} /><Meta r={b} /></>}
+    </Card>
+  )
+}
+
+const TANK: Record<Tank['state'], [string, string]> = {
+  low: ['Low', 'bg-red-50 text-red-700 ring-red-200'],
+  overflow: ['Overflow risk', 'bg-orange-50 text-orange-700 ring-orange-200'],
+  check_sensor: ['Check sensor', 'bg-amber-50 text-amber-700 ring-amber-200'],
+  no_recent_data: ['No recent data', 'bg-slate-100 text-slate-600 ring-slate-200'],
+  ok: ['OK', 'bg-emerald-50 text-emerald-700 ring-emerald-200'],
+}
+
+/** Tank management on the Overview page: tank states from fixed rules, with AI advice on what to do. */
+export function TankCard() {
+  const { can } = useAuth()
+  const a = useAgentRun(agents.tanks, agents.newTankAdvice)
+  const [all, setAll] = useState(false)
+  const d = a.data
+  if (!d) return null
+  const advice = d.advice
+  const attention = d.tanks.filter((t) => t.state !== 'ok' || (t.hours_to_low !== null && t.hours_to_low <= 12))
+  const shown = all ? d.tanks : attention
+  return (
+    <Card className="mt-6" title={<><Bot size={14} /> {tr('Tank management')}</>}
+      action={a.enabled && can('incident.work') && attention.length ? <RunButton busy={a.busy} has={!!advice} onClick={a.run} label="Get AI advice" /> : null}>
+      {a.err && <Notice kind="error">{a.err}</Notice>}
+      <p className="mb-2 text-[12.5px] text-slate-600">{attention.length} of {d.tanks.length} tanks need attention · data up to {d.data_as_of}</p>
+      {advice?.summary && <p className="mb-2 text-[13.5px] font-medium text-ink">{advice.summary}</p>}
+      <ul className="divide-y divide-slate-100">
+        {shown.map((t) => {
+          const [label, cls] = TANK[t.state]
+          const tip = t.state === 'ok' && !(t.hours_to_low !== null && t.hours_to_low <= 12)
+            ? undefined : advice?.actions.find((x) => x.site === t.site && x.tag === t.tag)?.action
+          return (
+            <li key={`${t.site}-${t.tag}`} className="py-2">
+              <div className="flex flex-wrap items-center gap-2 text-[12.5px]">
+                <span className={`rounded-full px-2 py-0.5 text-[10.5px] font-semibold ring-1 ${cls}`}>{label}</span>
+                <b className="font-semibold text-ink">{t.name}</b>
+                <span className="text-slate-500">{t.tag}</span>
+                <span className="ml-auto text-ink">{t.level === null ? '—' : `${t.level} ${t.unit ?? 'm'}`}</span>
+                {t.change_6h !== null && <span className="text-slate-400">{t.change_6h > 0 ? '+' : ''}{t.change_6h} in 6 h</span>}
+                {t.hours_to_low !== null && t.hours_to_low <= 12 && <span className="font-semibold text-red-700">low in about {t.hours_to_low} h</span>}
+              </div>
+              {tip && <p className="mt-1 text-[12.5px] text-slate-600">{tip}</p>}
+            </li>
+          )
+        })}
+      </ul>
+      <button type="button" onClick={() => setAll(!all)} className="mt-2 text-[12px] text-slate-500 underline">{all ? 'Show only tanks needing attention' : 'Show all tanks'}</button>
+      {advice && <p className="mt-3 border-t border-slate-100 pt-2 text-[11px] text-slate-400">AI advice from data up to {advice.data_as_of}. States come from fixed rules. AI can be wrong: check before acting.</p>}
     </Card>
   )
 }
