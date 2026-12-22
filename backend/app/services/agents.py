@@ -101,7 +101,10 @@ TRIAGE_TASK = """Triage the open data-quality issues. First call quality_issues,
 for the sites involved to tell a faulty sensor or lost communication apart from a real problem in the water system.
 Before answering you MUST call site_status for every site that has a critical issue (up to 6 sites), and
 tag_history for any chlorine, turbidity or pH tag involved.
-Group by ROOT CAUSE AT A PLACE, never by rule type: "Balappakona WTP chlorine probe reading 693 mg/L" is a group;
+The quality_issues result has total_open and counts_by_site_and_rule, which cover ALL open issues, plus the 30 most serious in detail. Every site and rule combination with 5 or more issues must be inside a group. Many tags missing samples at the same time at one site is one communication or data-feed problem. Many calibration unknown issues are one calibration-records group.
+The calibration group is scheme-wide: title it Calibration records missing across the scheme, never name a single site. Copy site names exactly as the tools return them.
+If any missing samples issues are open, you MUST include one communication group titled Missing samples across sites, naming the sites with the most such issues and their counts. Write all times in IST, never UTC.
+If pump / flow mismatch issues are open, you MUST include one group titled Pump and flow mismatch, naming the sites.Group by ROOT CAUSE AT A PLACE, never by rule type: "Balappakona WTP chlorine probe reading 693 mg/L" is a group;
 "Out of range readings" across many sites is NOT. Several tags of one device going silent = one communication or power
 problem at that site. Name the site and the device in every title. Treat chlorine, turbidity and pH carefully: if a real water-quality problem cannot be ruled out, say so.
 
@@ -111,7 +114,7 @@ Your final message must be ONLY a JSON object:
              "root_cause": "...", "confidence": "high|medium|low",
              "issues": ["RULE_CODE site tag", "..."], "evidence": ["fact from a tool with value and time"],
              "action": "what a technician or engineer should do", "water_quality_risk": true|false}]}
-Most important group first; at most 8 groups."""
+Most important group first; at most 14 groups."""
 
 class Agent:
     def __init__(self, conn, llm: Callable[[dict], dict], model: str, mode: str = "export"):
@@ -307,7 +310,7 @@ class Agent:
                                "water_quality_risk": bool(g.get("water_quality_risk"))})
             if not groups:
                 raise AgentError("The AI answer could not be read as a triage")
-            content = {"summary": str((c or {}).get("summary", ""))[:800], "groups": groups[:8],
+            content = {"summary": str((c or {}).get("summary", ""))[:800], "groups": groups[:14],
                        "data_as_of": ist(self.tools.data_now())}
         except AgentError as exc:
             self._record("triage", actor, "data quality triage", None, calls, usage, started, error=str(exc))

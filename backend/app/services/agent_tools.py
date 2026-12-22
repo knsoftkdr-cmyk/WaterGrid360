@@ -144,7 +144,10 @@ class AgentTools:
 
     def daily_operations(self, days: int = 7, site_code: str | None = None) -> dict:
         days = max(1, min(int(days), 14))
-        ops = AnalyticsRepo(self.conn).operations(days, self.mode)
+        cache = self.__dict__.setdefault("_ops_cache", {})
+        if days not in cache:
+            cache[days] = AnalyticsRepo(self.conn).operations(days, self.mode)
+        ops = cache[days]
         want = site_code.upper() if site_code else None
 
         def keep(code):
@@ -260,7 +263,17 @@ class AgentTools:
                 where {' and '.join(where)}
                 order by case q.severity when 'critical' then 0 when 'warning' then 1 else 2 end, q.started_at desc
                 limit 30""", args).fetchall()
-        return {"issues": [{**r, "started_at": ist(r["started_at"]), "ended_at": ist(r["ended_at"]),
+        summary = self.conn.execute(
+            f"""select s.code site, q.rule_code, count(*) n,
+                       count(*) filter (where q.severity = 'critical') critical
+                from wg.quality_issue q
+                left join wg.tag t on t.id = q.tag_id
+                left join wg.device d on d.id = coalesce(t.device_id, q.device_id) left join wg.site s on s.id = d.site_id
+                where {' and '.join(where)}
+                group by s.code, q.rule_code order by n desc""", args).fetchall()
+        return {"total_open": sum(x["n"] for x in summary),
+                "counts_by_site_and_rule": [dict(x) for x in summary],
+                "issues": [{**r, "started_at": ist(r["started_at"]), "ended_at": ist(r["ended_at"]),
                             "detail": {k: v for k, v in (r["detail"] or {}).items() if k not in ("samples",)}}
                            for r in rows]}
 
@@ -285,7 +298,7 @@ DECLARATIONS = [
      "parameters": _p({"site_code": SITE, "tag_code": {"type": "string", "description": "Tag code, e.g. FM1_FLOW_RATE"},
                        "hours": {"type": "integer", "description": "Hours back from the latest data (1-336)"}},
                       ["site_code", "tag_code"])},
-    {"name": "daily_operations", "description": "Per complete IST day: energy kWh, pumped m3, kWh per m3 (or why not), pumping hours, pump run hours and starts, bulk meter totals, water balance, reservoir min/avg/max.",
+    {"name": "daily_operations", "description": "Per complete IST day: energy kWh, pumped m3, kWh per m3 (or why not), pumping hours, pump run hours and starts, bulk meter totals, water balance, reservoir min/avg/max. Call it once without site_code to get all sites; never call it once per site.",
      "parameters": _p({"days": {"type": "integer", "description": "Number of days (1-14)"}, "site_code": SITE})},
     {"name": "pump_status", "description": "Latest ON/OFF of every pump in the whole scheme with running and total counts. Use for how many pumps are running.",
      "parameters": _p({})},
