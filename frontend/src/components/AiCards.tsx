@@ -403,6 +403,44 @@ export function PressureCard() {
   )
 }
 
+/** Supervisory AI on the Overview page: what the other agents flagged, most urgent first. */
+export function SupervisorCard() {
+  const { can } = useAuth()
+  const a = useAgentRun(agents.supervisor, agents.newSupervisorAdvice)
+  const d = a.data
+  if (!d) return null
+  const advice = d.advice
+  return (
+    <Card className="mt-6 mb-5" title={<><Bot size={14} /> {tr('Supervisory AI')}</>}
+      action={a.enabled && can('incident.work') ? <RunButton busy={a.busy} has={!!advice} onClick={a.run} label="Get AI advice" /> : null}>
+      {a.err && <Notice kind="error">{a.err}</Notice>}
+      <div className="mb-3 flex flex-wrap gap-1.5">
+        {d.areas.map((x) => (
+          <span key={x.area} className={`rounded-full px-2 py-0.5 text-[11px] ring-1 ${x.failed || x.flagged ? 'bg-amber-50 text-amber-700 ring-amber-200' : 'bg-slate-50 text-slate-600 ring-slate-200'}`}>
+            {x.area}: {x.failed ? 'check failed' : `${x.flagged} to check${x.unknown ? `, ${x.unknown} unknown` : ''}`}
+          </span>
+        ))}
+      </div>
+      {advice?.summary && <p className="mb-2 text-[13.5px] font-medium text-ink">{advice.summary}</p>}
+      {!!advice?.actions.length && (
+        <ol className="mb-3 list-decimal space-y-1 pl-5 text-[12.5px] text-slate-600">
+          {advice.actions.map((x, n) => <li key={n}><b className="font-semibold text-ink">{x.title}</b>: {x.action}</li>)}
+        </ol>
+      )}
+      <ul className="max-h-72 divide-y divide-slate-100 overflow-y-auto">
+        {d.items.map((x) => (
+          <li key={x.id} className="flex flex-wrap gap-2 py-1.5 text-[12.5px]">
+            <span className="w-24 text-slate-400">{x.area}</span>
+            <b className="font-semibold text-ink">{x.name}</b>
+            <span className="ml-auto text-slate-500">{x.detail}</span>
+          </li>
+        ))}
+      </ul>
+      {advice && <p className="mt-3 border-t border-slate-100 pt-2 text-[11px] text-slate-400">AI advice from data up to {advice.data_as_of}. States come from fixed rules. AI can be wrong: check before acting.</p>}
+    </Card>
+  )
+}
+
 const KIND: Record<TriageGroup['kind'], [string, string]> = {
   sensor_fault: ['Sensor fault', 'bg-amber-50 text-amber-700 ring-amber-200'],
   communication: ['Communication', 'bg-sky-50 text-sky-700 ring-sky-200'],

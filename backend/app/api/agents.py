@@ -222,6 +222,22 @@ def new_pressure_advice(user: User = Depends(require("incident.work")), llm=Depe
         raise HTTPException(502, str(exc)) from exc
 
 
+@router.get("/agents/supervisor")
+def supervisor(conn=Depends(get_conn)) -> dict:
+    """Supervisory AI: the other agents' rule results in priority order, and the latest saved AI advice."""
+    return {**AgentTools(conn, get_settings().data_mode).supervisor_status(), "advice": latest_run(conn, "supervisor")}
+
+
+@router.post("/agents/supervisor")
+def new_supervisor_advice(user: User = Depends(require("incident.work")), llm=Depends(get_llm),
+                          conn=Depends(get_conn)) -> dict:
+    call, model = llm
+    try:
+        return Agent(conn, call, model, get_settings().data_mode).supervisor_advice(user.username)
+    except AgentError as exc:
+        raise HTTPException(502, str(exc)) from exc
+
+
 @router.get("/agents/triage")
 def latest_triage(conn=Depends(get_conn)) -> dict | None:
     return latest_run(conn, "triage")

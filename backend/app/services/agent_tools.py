@@ -7,6 +7,7 @@ sample) are reported as such and never as measurements.
 
 from __future__ import annotations
 
+import logging
 import re
 from datetime import datetime, timedelta, timezone
 from typing import Any, Callable
@@ -16,6 +17,7 @@ from .water_balance import compact
 
 IST = timezone(timedelta(hours=5, minutes=30))
 BAD_BITS = 1 | 8 | 64
+log = logging.getLogger(__name__)
 
 
 def tank_state(value, bad: bool, age_hours: float, low: float, high, rmin, rmax) -> str:
@@ -238,6 +240,53 @@ def pressure_state(by_day: dict, latest) -> dict:
     state = "low" if pct < -PRESSURE_CHANGE_PCT else "high" if pct > PRESSURE_CHANGE_PCT else "normal"
     out.update(usual=round(usual, 2), change_pct=pct, state=state)
     return out
+
+
+# area, status method, list key, states that need attention -> priority (1 first), states meaning "cannot tell"
+SUPERVISOR_AREAS = (
+    ("Water quality", "water_quality_status", "readings", {"outside": 1, "check_sensor": 3}, ("no_recent_data",)),
+    ("Tanks", "tank_status", "tanks", {"low": 1, "overflow": 1, "check_sensor": 3}, ("no_recent_data",)),
+    ("Distribution", "distribution_status", "points", {"zero": 2, "low": 2}, ("no_data",)),
+    ("Pressure", "pressure_status", "sensors", {"low": 3, "high": 3}, ("no_data",)),
+    ("Leakage", "leakage_status", "items", {"investigate": 3}, ("insufficient",)),
+    ("Treatment", "treatment_status", "checks", {"attention": 2}, ("no_data",)),
+    ("Energy", "energy_status", "stations", {"high": 4}, ("no_data",)),
+)
+
+
+def supervisor_item(area: str, row: dict) -> dict:
+    """One flagged row of any agent, as a short line."""
+    name = row.get("name") or row.get("site") or ""
+    if area == "Water quality":
+        name = f"{row['site']}: {row['tag']}"
+    elif area in ("Tanks", "Pressure"):
+        name = f"{name}: {row.get('tag') or row.get('sensor')}"
+    bits = [row["state"].replace("_", " ")]
+    for key, unit in (("value", row.get("unit") or ""), ("level", "m"), ("bar", "bar"), ("m3", "m3"),
+                      ("change_pct", "% vs usual")):
+        if row.get(key) is not None:
+            bits.append(f"{row[key]} {unit}".strip())
+    text = row.get("text") or row.get("detail")
+    return {"area": area, "name": name, "detail": text if text else ", ".join(bits)}
+
+
+def supervisor_merge(results: dict) -> dict:
+    """results maps area -> status dict, or None when that check failed to run."""
+    items, areas = [], []
+    for area, _, key, flag, unknown in SUPERVISOR_AREAS:
+        status = results.get(area)
+        if status is None:
+            areas.append({"area": area, "failed": True, "flagged": 0, "unknown": 0})
+            continue
+        rows = status[key]
+        hit = [r for r in rows if r["state"] in flag]
+        items += [{"priority": flag[r["state"]], **supervisor_item(area, r)} for r in hit]
+        areas.append({"area": area, "failed": False, "flagged": len(hit),
+                      "unknown": sum(r["state"] in unknown for r in rows)})
+    items.sort(key=lambda x: x["priority"])
+    for n, item in enumerate(items, 1):
+        item["id"] = str(n)
+    return {"items": items, "areas": areas}
 
 
 def ist(ts: datetime | None) -> str | None:
@@ -533,6 +582,17 @@ class AgentTools:
         order = ["low", "high", "no_data", "normal"]
         sensors.sort(key=lambda x: (order.index(x["state"]), x["name"], x["sensor"]))
         return {"data_as_of": ist(now), "day": str(end), "sensors": sensors}
+
+    def supervisor_status(self) -> dict:
+        results = {}
+        for area, method, *_ in SUPERVISOR_AREAS:
+            try:
+                with self.conn.transaction():  # one failing check must not break the others
+                    results[area] = getattr(self, method)()
+            except Exception:
+                log.exception("supervisor: %s check failed", area)
+                results[area] = None
+        return {"data_as_of": ist(self.data_now()), **supervisor_merge(results)}
 
     def pump_status(self) -> dict:
         rows = self.conn.execute(

@@ -193,6 +193,17 @@ DATA:
 """
 
 
+SUPERVISOR_TASK = """You are the supervisory agent. DATA has findings from the other agents' fixed rules (priority 1 is
+most urgent) and, per area, how many checks could not be judged or failed to run. Do not change any finding or priority.
+Write a short summary of the scheme, then up to 5 things to do first, most urgent first, joining findings at the same
+place. Say plainly which areas could not be judged. Do not state a cause as certain, never call water safe, and never
+say you changed anything. Use only numbers from DATA.
+Return ONLY JSON: {"summary": "2 sentences", "actions": [{"title": "place or problem", "action": "..."}]}
+
+DATA:
+"""
+
+
 class Agent:
     def __init__(self, conn, llm: Callable[[dict], dict], model: str, mode: str = "export"):
         self.conn = conn
@@ -535,6 +546,30 @@ class Agent:
             self._record("pressure", actor, "pressure advice", None, [], usage, started, error=str(exc))
             raise
         run_id = self._record("pressure", actor, "pressure advice", json.dumps(content), [], usage, started)
+        return {"run_id": run_id, **content, "model": self.model, "created_by": actor}
+
+    # ---------------------------------------------------------------- Supervisory AI
+    def supervisor_advice(self, actor: str) -> dict:
+        started = time.monotonic()
+        status = self.tools.supervisor_status()
+        data = {"findings": status["items"][:60], "findings_total": len(status["items"]), "areas": status["areas"]}
+        usage = {"in": 0, "out": 0}
+        try:
+            resp = self.llm({"systemInstruction": {"parts": [{"text": RULES.format(now=ist(self.tools.data_now()))}]},
+                             "contents": [{"role": "user", "parts": [{"text": SUPERVISOR_TASK + json.dumps(data)}]}],
+                             "generationConfig": {"temperature": 0.2, "responseMimeType": "application/json"}})
+            meta = resp.get("usageMetadata") or {}
+            usage = {"in": meta.get("promptTokenCount") or 0, "out": meta.get("candidatesTokenCount") or 0}
+            c = parse_json(_text(resp))
+            if not c or not isinstance(c.get("actions"), list):
+                raise AgentError("The AI answer could not be read as supervisor advice")
+            content = {"summary": str(c.get("summary", ""))[:600], "data_as_of": status["data_as_of"],
+                       "actions": [{"title": str(a.get("title", ""))[:150], "action": str(a.get("action", ""))[:300]}
+                                   for a in c["actions"] if isinstance(a, dict)][:5]}
+        except AgentError as exc:
+            self._record("supervisor", actor, "supervisor advice", None, [], usage, started, error=str(exc))
+            raise
+        run_id = self._record("supervisor", actor, "supervisor advice", json.dumps(content), [], usage, started)
         return {"run_id": run_id, **content, "model": self.model, "created_by": actor}
 
     # ---------------------------------------------------------------- Data Quality Triage
