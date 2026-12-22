@@ -13,6 +13,7 @@ import re
 from datetime import datetime, timedelta, timezone
 from typing import Any, Callable
 
+from .pump_signals import apply_pump_signals
 from .analytics import AnalyticsRepo
 from .water_balance import compact
 
@@ -639,15 +640,25 @@ class AgentTools:
                                 for r in notes]}
 
     def pump_status(self) -> dict:
+        # Read the digital inputs too: at pump houses Pn_STATUS stays 0 while the pump runs (see pump_signals).
         rows = self.conn.execute(
-            """select s.code site, s.name, t.code tag, tl.value, tl.ts
+            """select s.name, d.vendor_device_id device_code, t.code tag_code, tl.value, tl.quality, tl.ts
                from wg.tag t join wg.device d on d.id = t.device_id join wg.site s on s.id = d.site_id
                join wg.tag_latest tl on tl.tag_id = t.id
-               where t.code ~ '^P[0-9]+_STATUS$' and tl.quality & %s = 0
-               order by s.name, t.code""", (BAD_BITS,)).fetchall()
-        pumps = [{"site": r["name"], "pump": r["tag"].split("_")[0], "running": r["value"] >= 0.5,
-                  "at": ist(r["ts"])} for r in rows]
-        return {"running": sum(x["running"] for x in pumps), "total": len(pumps), "pumps": pumps}
+               where t.code ~ '^(P[0-9]+_STATUS|D4[5-8])$'
+               order by s.name, t.code""").fetchall()
+        rows = apply_pump_signals([dict(r) for r in rows])
+        pumps, unknown = [], []
+        for r in rows:
+            if not r["tag_code"].endswith("_STATUS"):
+                continue
+            pump = {"site": r["name"], "pump": r["tag_code"].split("_")[0]}
+            if r["value"] is None or (r["quality"] or 0) & BAD_BITS:
+                unknown.append(pump)
+            else:
+                pumps.append({**pump, "running": r["value"] >= 0.5, "at": ist(r["ts"])})
+        return {"running": sum(x["running"] for x in pumps), "total": len(pumps), "pumps": pumps,
+                "state_unknown": unknown}
 
     def open_page(self, page: str) -> dict:
         pages = ("overview", "twin", "wtp", "ips", "network", "sites", "devices", "alerts", "map",
