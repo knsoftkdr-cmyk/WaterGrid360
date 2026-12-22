@@ -41,7 +41,7 @@ function useAgentRun<T>(load: () => Promise<T | null>, make: () => Promise<unkno
       setBusy(false)
     }
   }
-  return { data: res.data, loading: res.loading, enabled: !!status.data?.enabled, busy, err, run }
+  return { data: res.data, loading: res.loading, enabled: !!status.data?.enabled, busy, err, run, reload: () => setTick((t) => t + 1) }
 }
 
 function RunButton({ busy, has, onClick, label }: { busy: boolean; has: boolean; onClick: () => void; label: string }) {
@@ -403,17 +403,71 @@ export function PressureCard() {
   )
 }
 
+const AGENT_FOR_AREA: Record<string, () => Promise<unknown>> = {
+  'Water quality': agents.newQualityAdvice,
+  Tanks: agents.newTankAdvice,
+  Distribution: agents.newDistributionAdvice,
+  Pressure: agents.newPressureAdvice,
+  Leakage: agents.newLeakageAdvice,
+  Treatment: agents.newTreatmentAdvice,
+  Energy: agents.newEnergyAdvice,
+}
+
+type Step = { name: string; state: 'waiting' | 'running' | 'done' | 'failed'; error?: string }
+const STEP = { waiting: 'text-slate-400', running: 'text-water-600', done: 'text-emerald-700', failed: 'text-red-700' } as const
+
+/** Agent orchestration: runs the planned agents one after another. One failure does not stop the rest. */
+function useOrchestration() {
+  const [steps, setSteps] = useState<Step[]>([])
+  const [running, setRunning] = useState(false)
+  const start = async (plan: string[], last: () => Promise<unknown>) => {
+    const names = [...plan.filter((n) => AGENT_FOR_AREA[n]), 'Supervisor']
+    setSteps(names.map((name) => ({ name, state: 'waiting' })))
+    setRunning(true)
+    const mark = (n: number, step: Partial<Step>) => setSteps((all) => all.map((s, i) => (i === n ? { ...s, ...step } : s)))
+    for (let n = 0; n < names.length; n++) {
+      mark(n, { state: 'running' })
+      try {
+        // the supervisor runs last, so the shared memory holds the fresh agent summaries
+        await (n === names.length - 1 ? last() : AGENT_FOR_AREA[names[n]]())
+        mark(n, { state: 'done' })
+      } catch (e) {
+        mark(n, { state: 'failed', error: (e as Error).message })
+      }
+    }
+    setRunning(false)
+  }
+  return { steps, running, start }
+}
+
 /** Supervisory AI on the Overview page: what the other agents flagged, most urgent first. */
 export function SupervisorCard() {
   const { can } = useAuth()
   const a = useAgentRun(agents.supervisor, agents.newSupervisorAdvice)
+  const o = useOrchestration()
   const d = a.data
   if (!d) return null
   const advice = d.advice
   return (
     <Card className="mt-6 mb-5" title={<><Bot size={14} /> {tr('Supervisory AI')}</>}
-      action={a.enabled && can('incident.work') ? <RunButton busy={a.busy} has={!!advice} onClick={a.run} label="Get AI advice" /> : null}>
+      action={a.enabled && can('incident.work') ? (
+        <div className="flex flex-wrap gap-2">
+          <button type="button" disabled={o.running || a.busy} onClick={() => o.start(d.plan, async () => { await agents.newSupervisorAdvice(); a.reload() })}
+            className="flex items-center gap-1.5 rounded-md border border-slate-300 px-3 py-1.5 text-[12px] font-semibold text-ink disabled:opacity-60">
+            {o.running && <Loader2 size={14} className="animate-spin" />}
+            {o.running ? 'Running agents…' : `Run ${d.plan.length + 1} agents`}
+          </button>
+          {!o.running && <RunButton busy={a.busy} has={!!advice} onClick={a.run} label="Get AI advice" />}
+        </div>
+      ) : null}>
       {a.err && <Notice kind="error">{a.err}</Notice>}
+      {o.steps.length > 0 && (
+        <ol className="mb-3 space-y-0.5 text-[12px]">
+          {o.steps.map((s, n) => (
+            <li key={s.name} className={STEP[s.state]}>{n + 1}. {s.name}: {s.state}{s.error ? ` (${s.error})` : ''}</li>
+          ))}
+        </ol>
+      )}
       <div className="mb-3 flex flex-wrap gap-1.5">
         {d.areas.map((x) => (
           <span key={x.area} className={`rounded-full px-2 py-0.5 text-[11px] ring-1 ${x.failed || x.flagged ? 'bg-amber-50 text-amber-700 ring-amber-200' : 'bg-slate-50 text-slate-600 ring-slate-200'}`}>

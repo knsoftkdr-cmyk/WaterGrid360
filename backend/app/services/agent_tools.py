@@ -271,6 +271,12 @@ def supervisor_item(area: str, row: dict) -> dict:
     return {"area": area, "name": name, "detail": text if text else ", ".join(bits)}
 
 
+def orchestration_plan(areas: list) -> list[str]:
+    """Which specialist agents are worth running now: areas with something flagged, most urgent area order kept.
+    Fixed rules, so no AI call is paid for an area with nothing to say. The supervisor always runs after these."""
+    return [a["area"] for a in areas if a["flagged"] and not a["failed"]]
+
+
 def supervisor_merge(results: dict) -> dict:
     """results maps area -> status dict, or None when that check failed to run."""
     items, areas = [], []
@@ -287,7 +293,7 @@ def supervisor_merge(results: dict) -> dict:
     items.sort(key=lambda x: x["priority"])
     for n, item in enumerate(items, 1):
         item["id"] = str(n)
-    return {"items": items, "areas": areas}
+    return {"items": items, "areas": areas, "plan": orchestration_plan(areas)}
 
 
 def note_summary(output: str | None) -> str:
