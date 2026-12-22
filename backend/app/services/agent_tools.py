@@ -184,6 +184,38 @@ def supply_state(by_day: dict, latest) -> dict:
     return out
 
 
+LEAK_MIN_DAYS = 4       # measured days needed before a figure means anything
+NIGHT_RISE_POINTS = 10  # latest night/average ratio this many points above the meter's usual is flagged
+
+
+def balance_leak_state(boundary: dict, tolerance_pct: float) -> tuple[str, str]:
+    """One water balance boundary. A difference is something to investigate, never a confirmed leak."""
+    s = boundary["summary"]
+    if boundary.get("outflow_complete") is False:
+        return "insufficient", "Not every outlet is metered, so a loss cannot be worked out"
+    if s["days_measured"] < LEAK_MIN_DAYS or s["difference_pct"] is None:
+        return "insufficient", f"Only {s['days_measured']} days with both sides measured"
+    pct = s["difference_pct"]
+    if pct < -tolerance_pct:
+        return "insufficient", f"{abs(pct)}% more out than in: check the meters or the boundary"
+    text = f"{pct}% difference between inflow and outflow over {s['days_measured']} days"
+    return ("investigate" if pct > tolerance_pct else "normal"), text
+
+
+def night_leak_state(ratios: dict, latest) -> tuple[str, str]:
+    """One consumer meter: lowest night hour as % of the average hour, against the same meter's usual."""
+    before = sorted(v for d, v in ratios.items() if d < latest)
+    today = ratios.get(latest)
+    if today is None:
+        return "insufficient", f"Not enough hourly readings on {latest}"
+    if len(before) < LEAK_MIN_DAYS:
+        return "insufficient", f"Only {len(before)} earlier days, too few to compare"
+    mid = len(before) // 2
+    usual = before[mid] if len(before) % 2 else (before[mid - 1] + before[mid]) / 2
+    text = f"Night flow {round(today)}% of the average hour, usual {round(usual)}%"
+    return ("investigate" if today - usual > NIGHT_RISE_POINTS else "normal"), text
+
+
 def ist(ts: datetime | None) -> str | None:
     return ts.astimezone(IST).strftime("%d %b %Y %H:%M IST") if ts else None
 
@@ -427,6 +459,39 @@ class AgentTools:
         order = ["zero", "low", "no_data", "normal"]
         out.sort(key=lambda x: (order.index(x["state"]), x["name"]))
         return {"data_as_of": ist(now), "day": str(end), "points": out}
+
+    def leakage_status(self) -> dict:
+        from .report_library import CONSUMER_TYPES, NIGHT_HOURS, Data, _bulk, _hourly_vol
+        from .water_balance import compute
+
+        now = self.data_now()
+        end = now.astimezone(IST).date() - timedelta(days=1)
+        d = Data(self.conn, end - timedelta(days=13), end, False, now)
+        wb = compute(d)
+        items = []
+        for b in wb["boundaries"]:
+            state, detail = balance_leak_state(b, wb["tolerance_pct"])
+            items.append({"code": b["code"], "name": b["name"], "check": "Water balance", "state": state,
+                          "detail": detail})
+        points, _ = _bulk(d, CONSUMER_TYPES)
+        hourly = _hourly_vol(d, points)
+        for p in points:
+            by_day: dict = {}
+            for ts, vol in hourly.get(p["code"], {}).items():
+                local = ts.astimezone(IST)
+                by_day.setdefault(local.date(), {})[local.hour] = float(vol)
+            ratios = {}
+            for day, hours in by_day.items():
+                night = [hours[h] for h in NIGHT_HOURS if h in hours]
+                total = sum(hours.values())
+                if len(night) >= 3 and len(hours) >= 18 and total > 0:
+                    ratios[day] = min(night) / (total / len(hours)) * 100
+            state, detail = night_leak_state(ratios, end)
+            items.append({"code": p["code"], "name": p["name"], "check": "Night flow", "state": state,
+                          "detail": detail})
+        order = ["investigate", "insufficient", "normal"]
+        items.sort(key=lambda x: order.index(x["state"]))
+        return {"data_as_of": ist(now), "day": str(end), "items": items}
 
     def pump_status(self) -> dict:
         rows = self.conn.execute(

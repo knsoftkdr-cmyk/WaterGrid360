@@ -318,6 +318,47 @@ export function DistributionCard() {
   )
 }
 
+const LEAK = {
+  investigate: ['Investigate', 'bg-amber-50 text-amber-700 ring-amber-200'],
+  insufficient: ['Insufficient evidence', 'bg-slate-100 text-slate-600 ring-slate-200'],
+  normal: ['Normal', 'bg-emerald-50 text-emerald-700 ring-emerald-200'],
+} as const
+
+/** Leakage intelligence on the Analytics page: balance and night flow checks. Never states that a leak exists. */
+export function LeakageCard() {
+  const { can } = useAuth()
+  const a = useAgentRun(agents.leakage, agents.newLeakageAdvice)
+  const d = a.data
+  if (!d) return null
+  const advice = d.advice
+  return (
+    <Card className="mb-5" title={<><Bot size={14} /> {tr('Leakage intelligence')}</>}
+      action={a.enabled && can('incident.work') && d.items.length ? <RunButton busy={a.busy} has={!!advice} onClick={a.run} label="Get AI advice" /> : null}>
+      {a.err && <Notice kind="error">{a.err}</Notice>}
+      <p className="mb-2 text-[12.5px] text-slate-600">{d.items.filter((x) => x.state === 'investigate').length} of {d.items.length} checks need investigation (data up to {d.day}). No leak is confirmed.</p>
+      {advice?.summary && <p className="mb-2 text-[13.5px] font-medium text-ink">{advice.summary}</p>}
+      <ul className="divide-y divide-slate-100">
+        {d.items.map((x) => {
+          const [label, cls] = LEAK[x.state]
+          const tip = x.state === 'normal' ? undefined : advice?.actions.find((y) => y.code === x.code)?.action
+          return (
+            <li key={`${x.check}-${x.code}`} className="py-2">
+              <div className="flex flex-wrap items-center gap-2 text-[12.5px]">
+                <span className={`rounded-full px-2 py-0.5 text-[10.5px] font-semibold ring-1 ${cls}`}>{label}</span>
+                <b className="font-semibold text-ink">{x.name}</b>
+                <span className="text-slate-400">{x.check}</span>
+              </div>
+              <p className="mt-1 text-[11.5px] text-slate-500">{x.detail}</p>
+              {tip && <p className="mt-1 text-[12.5px] text-slate-600">{tip}</p>}
+            </li>
+          )
+        })}
+      </ul>
+      {advice && <p className="mt-3 border-t border-slate-100 pt-2 text-[11px] text-slate-400">AI advice from data up to {advice.data_as_of}. States come from fixed rules. AI can be wrong: check before acting.</p>}
+    </Card>
+  )
+}
+
 const KIND: Record<TriageGroup['kind'], [string, string]> = {
   sensor_fault: ['Sensor fault', 'bg-amber-50 text-amber-700 ring-amber-200'],
   communication: ['Communication', 'bg-sky-50 text-sky-700 ring-sky-200'],

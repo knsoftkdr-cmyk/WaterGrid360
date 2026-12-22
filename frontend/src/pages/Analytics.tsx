@@ -2,7 +2,7 @@ import { AlertTriangle, BarChart3, Download, Droplets, Gauge, Info, Zap } from '
 import { useState, type ReactNode } from 'react'
 import { Bar, BarChart, CartesianGrid, Legend, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts'
 import { analytics, type BalanceVerdict, type Figure, type Operations, type StationAnalytics } from '../api'
-import { DistributionCard, EnergyCard } from '../components/AiCards'
+import { DistributionCard, EnergyCard, LeakageCard } from '../components/AiCards'
 import { Card, Kpi, Loading, Notice, PageHeader } from '../components/ui'
 import { useLoad } from '../hooks'
 
@@ -148,6 +148,7 @@ function Body({ d }: { d: Operations }) {
 
       <EnergyCard />
       <DistributionCard />
+      <LeakageCard />
       <Card title="Pump stations, day by day">
         <StationTable stations={real} />
       </Card>
