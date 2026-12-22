@@ -272,9 +272,19 @@ def supervisor_item(area: str, row: dict) -> dict:
 
 
 def orchestration_plan(areas: list) -> list[str]:
-    """Which specialist agents are worth running now: areas with something flagged, most urgent area order kept.
-    Fixed rules, so no AI call is paid for an area with nothing to say. The supervisor always runs after these."""
-    return [a["area"] for a in areas if a["flagged"] and not a["failed"]]
+    """Which specialist agents are worth running now, most urgent first (Task 39 dynamic agent selection).
+    Only areas with something flagged are picked, so no AI call is paid for an area with nothing to say.
+    Order: the area holding the most urgent flagged item first (priority 1 before 4), then the area with more
+    flagged items, then the fixed area order. The supervisor always runs after these."""
+    picked = [(n, a) for n, a in enumerate(areas) if a["flagged"] and not a["failed"]]
+    picked.sort(key=lambda p: (p[1]["urgent"], -p[1]["flagged"], p[0]))
+    return [a["area"] for _, a in picked]
+
+
+def plan_reasons(areas: list) -> dict:
+    """Why each picked agent is in the plan, as a short line the page can show next to its step."""
+    return {a["area"]: f"{a['flagged']} to check, most urgent priority {a['urgent']}"
+            for a in areas if a["flagged"] and not a["failed"]}
 
 
 def supervisor_merge(results: dict) -> dict:
@@ -289,11 +299,12 @@ def supervisor_merge(results: dict) -> dict:
         hit = [r for r in rows if r["state"] in flag]
         items += [{"priority": flag[r["state"]], **supervisor_item(area, r)} for r in hit]
         areas.append({"area": area, "failed": False, "flagged": len(hit),
+                      "urgent": min((flag[r["state"]] for r in hit), default=None),
                       "unknown": sum(r["state"] in unknown for r in rows)})
     items.sort(key=lambda x: x["priority"])
     for n, item in enumerate(items, 1):
         item["id"] = str(n)
-    return {"items": items, "areas": areas, "plan": orchestration_plan(areas)}
+    return {"items": items, "areas": areas, "plan": orchestration_plan(areas), "plan_why": plan_reasons(areas)}
 
 
 def note_summary(output: str | None) -> str:
