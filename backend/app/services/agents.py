@@ -136,6 +136,17 @@ DATA:
 """
 
 
+TREATMENT_TASK = """You are the treatment intelligence agent for the 37 MLD water treatment plant at Balappakona.
+DATA lists plant checks; the state of each was already decided by fixed rules, so do not change it. Write a short
+summary of how the plant is running, then one practical action for each check whose state is attention or no_data.
+If there is none, return an empty actions list. Use only numbers from DATA. Never call water safe to drink. Never say
+you changed a pump, valve or dosing.
+Return ONLY JSON: {"summary": "2 sentences", "actions": [{"name": "check name", "action": "..."}]}
+
+DATA:
+"""
+
+
 class Agent:
     def __init__(self, conn, llm: Callable[[dict], dict], model: str, mode: str = "export"):
         self.conn = conn
@@ -357,6 +368,29 @@ class Agent:
             self._record("water_quality", actor, "water quality advice", None, [], usage, started, error=str(exc))
             raise
         run_id = self._record("water_quality", actor, "water quality advice", json.dumps(content), [], usage, started)
+        return {"run_id": run_id, **content, "model": self.model, "created_by": actor}
+
+    # ---------------------------------------------------------------- Treatment intelligence
+    def treatment_advice(self, actor: str) -> dict:
+        started = time.monotonic()
+        status = self.tools.treatment_status()
+        usage = {"in": 0, "out": 0}
+        try:
+            resp = self.llm({"systemInstruction": {"parts": [{"text": RULES.format(now=ist(self.tools.data_now()))}]},
+                             "contents": [{"role": "user", "parts": [{"text": TREATMENT_TASK + json.dumps(status["checks"])}]}],
+                             "generationConfig": {"temperature": 0.2, "responseMimeType": "application/json"}})
+            meta = resp.get("usageMetadata") or {}
+            usage = {"in": meta.get("promptTokenCount") or 0, "out": meta.get("candidatesTokenCount") or 0}
+            c = parse_json(_text(resp))
+            if not c or not isinstance(c.get("actions"), list):
+                raise AgentError("The AI answer could not be read as treatment advice")
+            content = {"summary": str(c.get("summary", ""))[:600], "data_as_of": status["data_as_of"],
+                       "actions": [{"name": str(a.get("name", "")), "action": str(a.get("action", ""))[:300]}
+                                   for a in c["actions"] if isinstance(a, dict)][:20]}
+        except AgentError as exc:
+            self._record("treatment", actor, "treatment advice", None, [], usage, started, error=str(exc))
+            raise
+        run_id = self._record("treatment", actor, "treatment advice", json.dumps(content), [], usage, started)
         return {"run_id": run_id, **content, "model": self.model, "created_by": actor}
 
     # ---------------------------------------------------------------- Data Quality Triage

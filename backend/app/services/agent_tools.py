@@ -71,6 +71,60 @@ def quality_state(quantity: str, value, bad: bool, age_hours: float, raw: bool) 
     return "ok"
 
 
+def treatment_checks(v: dict, quality: list, levels: list) -> list[dict]:
+    """Plant checks from fixed rules. v maps (device, tag) to a fresh good value; a missing key means no usable reading."""
+    out = []
+
+    def add(name, state, text):
+        out.append({"name": name, "state": state, "text": text})
+
+    inlet = [v.get((d, "FLOW_RATE")) for d in ("MA262FM_AM2", "MA262FM_AM3")]
+    outflow = v.get(("MA263FM_C2", "FM1_FLOW_RATE"))
+    pumps = [v.get(("MA263FM_C2", f"P{n}_STATUS")) for n in range(1, 6)]
+    tripped = [n for n in range(1, 6) if v.get(("MA263FM_C2", f"P{n}_TRIP"))]
+    running = sum(1 for p in pumps if p)
+
+    if None in inlet:
+        add("Raw water inflow", "no_data", "No recent reading from both inlet meters")
+    else:
+        flow = round(sum(inlet), 2)
+        dry = flow <= 0 and (outflow or 0) > 0
+        add("Raw water inflow", "attention" if dry else "ok",
+            f"{flow} m3/h" + (" while treated water is going out" if dry else ""))
+
+    if outflow is None:
+        add("Treated water out", "no_data", "No recent reading from the outlet meter")
+    else:
+        bad = (outflow > 0 and None not in pumps and running == 0) or (outflow <= 0 and running > 0)
+        add("Treated water out", "attention" if bad else "ok",
+            f"{round(outflow, 2)} m3/h" + (" does not match pump status" if bad else ""))
+
+    if None in pumps:
+        add("Clear water pumps", "attention" if tripped else "no_data",
+            f"Tripped: {tripped}" if tripped else "Status missing for some pumps")
+    else:
+        add("Clear water pumps", "attention" if tripped else "ok",
+            f"{running} of 5 running" + (f", tripped: {tripped}" if tripped else ""))
+
+    raw = v.get(("MA262FM_AM1", "TURBIDITY"))
+    treated = v.get(("MA262FM_D1", "TURBIDITY"))
+    if raw is None or treated is None or raw <= 0:
+        add("Turbidity removal", "no_data", "Raw or treated turbidity missing")
+    else:
+        pct = round((1 - treated / raw) * 100, 1)
+        add("Turbidity removal", "attention" if treated > 1 or pct < 0 else "ok",
+            f"{pct}% ({round(raw, 2)} NTU raw, {round(treated, 2)} NTU treated)")
+
+    wrong = [q["tag"] for q in quality if q["water"] == "treated" and q["state"] != "ok"]
+    add("Treated water quality", "attention" if wrong or not quality else "ok",
+        "Check: " + ", ".join(wrong) if wrong else ("No analyser readings" if not quality else "All within limits"))
+
+    for t in levels:
+        state = "ok" if t["state"] == "ok" else "no_data" if t["state"] == "no_recent_data" else "attention"
+        add("Raw water level" if t["tag"] == "Level" else t["tag"], state, "No level reading" if t["level"] is None else f"{t['level']} m ({t['state'].replace('_', ' ')})")
+    return out
+
+
 def ist(ts: datetime | None) -> str | None:
     return ts.astimezone(IST).strftime("%d %b %Y %H:%M IST") if ts else None
 
@@ -275,6 +329,20 @@ class AgentTools:
         order = ["outside", "check_sensor", "no_recent_data", "ok", "raw"]
         readings.sort(key=lambda x: order.index(x["state"]))
         return {"data_as_of": ist(now), "readings": readings}
+
+    def treatment_status(self) -> dict:
+        now = self.data_now()
+        rows = self.conn.execute(
+            """select d.vendor_device_id dev, t.code, tl.value, tl.quality, tl.ts
+               from wg.tag t join wg.device d on d.id = t.device_id join wg.tag_latest tl on tl.tag_id = t.id
+               where d.vendor_device_id = any(%s)""",
+            (["MA262FM_AM1", "MA262FM_D1", "MA262FM_AM2", "MA262FM_AM3", "MA263FM_C2"],)).fetchall()
+        fresh = {(r["dev"], r["code"]): float(r["value"]) for r in rows
+                 if r["value"] is not None and not (r["quality"] or 0) & BAD_BITS
+                 and r["ts"] is not None and (now - r["ts"]).total_seconds() <= 24 * 3600}
+        quality = self.water_quality_status()["readings"]
+        levels = [t for t in self.tank_status()["tanks"] if t["site"] == "WTP-BALAPPAKONA"]
+        return {"data_as_of": ist(now), "checks": treatment_checks(fresh, quality, levels)}
 
     def pump_status(self) -> dict:
         rows = self.conn.execute(

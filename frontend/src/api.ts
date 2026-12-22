@@ -600,6 +600,8 @@ export const agents = {
   suggestions: (ref: string) => get<Suggestion[]>(`/api/v1/incidents/${enc(ref)}/suggestions`),
   briefing: () => get<Briefing | null>('/api/v1/agents/briefing'),
   newBriefing: () => send<Briefing>('POST', '/api/v1/agents/briefing'),
+  treatment: () => get<Treatment>('/api/v1/agents/treatment'),
+  newTreatmentAdvice: () => send<TreatmentAdvice>('POST', '/api/v1/agents/treatment'),
   waterQuality: () => get<WaterQuality>('/api/v1/agents/water-quality'),
   newQualityAdvice: () => send<QualityAdvice>('POST', '/api/v1/agents/water-quality'),
   tanks: () => get<Tanks>('/api/v1/agents/tanks'),
@@ -730,6 +732,9 @@ export const certificates = {
   },
 }
 
+export type TreatmentCheck = { name: string; state: 'ok' | 'attention' | 'no_data'; text: string }
+export type TreatmentAdvice = { run_id: string; summary: string; actions: { name: string; action: string }[]; data_as_of: string; model: string; created_by: string; created_at?: string }
+export type Treatment = { data_as_of: string; checks: TreatmentCheck[]; advice: TreatmentAdvice | null }
 export type QualityReading = { site: string; device: string; tag: string; water: 'raw' | 'treated'; unit: string | null; value: number | null; at: string | null; state: 'outside' | 'check_sensor' | 'no_recent_data' | 'ok' | 'raw'; low_limit: number | null; high_limit: number | null; min_24h: number | null; max_24h: number | null }
 export type QualityAdvice = { run_id: string; summary: string; actions: { device: string; tag: string; action: string }[]; data_as_of: string; model: string; created_by: string; created_at?: string }
 export type WaterQuality = { data_as_of: string; readings: QualityReading[]; advice: QualityAdvice | null }
