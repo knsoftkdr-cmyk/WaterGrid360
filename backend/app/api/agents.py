@@ -206,6 +206,22 @@ def new_leakage_advice(user: User = Depends(require("incident.work")), llm=Depen
         raise HTTPException(502, str(exc)) from exc
 
 
+@router.get("/agents/pressure")
+def pressure(conn=Depends(get_conn)) -> dict:
+    """Pressure intelligence: each pressure sensor against its own usual, and the latest saved AI advice."""
+    return {**AgentTools(conn, get_settings().data_mode).pressure_status(), "advice": latest_run(conn, "pressure")}
+
+
+@router.post("/agents/pressure")
+def new_pressure_advice(user: User = Depends(require("incident.work")), llm=Depends(get_llm),
+                        conn=Depends(get_conn)) -> dict:
+    call, model = llm
+    try:
+        return Agent(conn, call, model, get_settings().data_mode).pressure_advice(user.username)
+    except AgentError as exc:
+        raise HTTPException(502, str(exc)) from exc
+
+
 @router.get("/agents/triage")
 def latest_triage(conn=Depends(get_conn)) -> dict | None:
     return latest_run(conn, "triage")

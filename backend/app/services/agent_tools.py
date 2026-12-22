@@ -216,6 +216,30 @@ def night_leak_state(ratios: dict, latest) -> tuple[str, str]:
     return ("investigate" if today - usual > NIGHT_RISE_POINTS else "normal"), text
 
 
+PRESSURE_CHANGE_PCT = 20  # latest day's average this far from the sensor's own usual is flagged
+PRESSURE_MIN_DAYS = 4     # earlier days needed before "usual" means anything
+
+
+def pressure_state(by_day: dict, latest) -> dict:
+    """One pressure sensor, compared with itself. by_day holds daily averages of readings above zero (pumping)."""
+    before = sorted(v for d, v in by_day.items() if d < latest)
+    today = by_day.get(latest)
+    out = {"state": "no_data", "bar": None, "usual": None, "change_pct": None, "note": None}
+    if today is None:
+        out["note"] = f"No pressure above zero on {latest}: pump off or sensor not reporting"
+        return out
+    out["bar"] = round(today, 2)
+    if len(before) < PRESSURE_MIN_DAYS:
+        out["note"] = f"Only {len(before)} earlier days, too few to compare"
+        return out
+    mid = len(before) // 2
+    usual = before[mid] if len(before) % 2 else (before[mid - 1] + before[mid]) / 2
+    pct = round((today / usual - 1) * 100, 1)
+    state = "low" if pct < -PRESSURE_CHANGE_PCT else "high" if pct > PRESSURE_CHANGE_PCT else "normal"
+    out.update(usual=round(usual, 2), change_pct=pct, state=state)
+    return out
+
+
 def ist(ts: datetime | None) -> str | None:
     return ts.astimezone(IST).strftime("%d %b %Y %H:%M IST") if ts else None
 
@@ -492,6 +516,23 @@ class AgentTools:
         order = ["investigate", "insufficient", "normal"]
         items.sort(key=lambda x: order.index(x["state"]))
         return {"data_as_of": ist(now), "day": str(end), "items": items}
+
+    def pressure_status(self) -> dict:
+        from .report_library import Data, _daily_pos
+
+        now = self.data_now()
+        end = now.astimezone(IST).date() - timedelta(days=1)
+        d = Data(self.conn, end - timedelta(days=13), end, False, now)
+        tags = [t for t in d.tags() if t["quantity"] == "pressure"]
+        daily = _daily_pos(d, [t["num"] for t in tags])
+        sensors = []
+        for t in tags:
+            by_day = {day: float(r["av"]) for (num, day), r in daily.items() if num == t["num"]}
+            sensors.append({"id": str(t["num"]), "name": f"{t['site_name']}: {t['device_name']}", "sensor": t["code"],
+                            **pressure_state(by_day, end)})
+        order = ["low", "high", "no_data", "normal"]
+        sensors.sort(key=lambda x: (order.index(x["state"]), x["name"], x["sensor"]))
+        return {"data_as_of": ist(now), "day": str(end), "sensors": sensors}
 
     def pump_status(self) -> dict:
         rows = self.conn.execute(

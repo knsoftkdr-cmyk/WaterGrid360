@@ -181,6 +181,18 @@ DATA:
 """
 
 
+PRESSURE_TASK = """You are the pressure intelligence agent. DATA lists pressure sensors at pumps and the plant: the
+average pressure (bar, while above zero) on the latest full day compared with the same sensor's usual. The state of each
+was already decided by fixed rules, so do not change it. There are no sensors on the distribution network, so say
+nothing about village or pipeline pressure. Give one practical check for each sensor whose state is low, high or no_data,
+and do not state a cause as certain. If there is none, return an empty actions list. Use only numbers from DATA. Never
+say you changed a pump or valve.
+Return ONLY JSON: {"summary": "2 sentences", "actions": [{"id": "sensor id", "action": "..."}]}
+
+DATA:
+"""
+
+
 class Agent:
     def __init__(self, conn, llm: Callable[[dict], dict], model: str, mode: str = "export"):
         self.conn = conn
@@ -498,6 +510,31 @@ class Agent:
             self._record("leakage", actor, "leakage advice", None, [], usage, started, error=str(exc))
             raise
         run_id = self._record("leakage", actor, "leakage advice", json.dumps(content), [], usage, started)
+        return {"run_id": run_id, **content, "model": self.model, "created_by": actor}
+
+    # ---------------------------------------------------------------- Pressure intelligence
+    def pressure_advice(self, actor: str) -> dict:
+        started = time.monotonic()
+        status = self.tools.pressure_status()
+        if not status["sensors"]:
+            raise AgentError("No pressure sensors found")
+        usage = {"in": 0, "out": 0}
+        try:
+            resp = self.llm({"systemInstruction": {"parts": [{"text": RULES.format(now=ist(self.tools.data_now()))}]},
+                             "contents": [{"role": "user", "parts": [{"text": PRESSURE_TASK + json.dumps(status["sensors"])}]}],
+                             "generationConfig": {"temperature": 0.2, "responseMimeType": "application/json"}})
+            meta = resp.get("usageMetadata") or {}
+            usage = {"in": meta.get("promptTokenCount") or 0, "out": meta.get("candidatesTokenCount") or 0}
+            c = parse_json(_text(resp))
+            if not c or not isinstance(c.get("actions"), list):
+                raise AgentError("The AI answer could not be read as pressure advice")
+            content = {"summary": str(c.get("summary", ""))[:600], "data_as_of": status["data_as_of"],
+                       "actions": [{"id": str(a.get("id", "")), "action": str(a.get("action", ""))[:300]}
+                                   for a in c["actions"] if isinstance(a, dict)][:40]}
+        except AgentError as exc:
+            self._record("pressure", actor, "pressure advice", None, [], usage, started, error=str(exc))
+            raise
+        run_id = self._record("pressure", actor, "pressure advice", json.dumps(content), [], usage, started)
         return {"run_id": run_id, **content, "model": self.model, "created_by": actor}
 
     # ---------------------------------------------------------------- Data Quality Triage
