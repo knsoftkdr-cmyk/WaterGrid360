@@ -600,6 +600,8 @@ export const agents = {
   suggestions: (ref: string) => get<Suggestion[]>(`/api/v1/incidents/${enc(ref)}/suggestions`),
   briefing: () => get<Briefing | null>('/api/v1/agents/briefing'),
   newBriefing: () => send<Briefing>('POST', '/api/v1/agents/briefing'),
+  distribution: () => get<Distribution>('/api/v1/agents/distribution'),
+  newDistributionAdvice: () => send<EnergyAdvice>('POST', '/api/v1/agents/distribution'),
   energy: () => get<Energy>('/api/v1/agents/energy'),
   newEnergyAdvice: () => send<EnergyAdvice>('POST', '/api/v1/agents/energy'),
   treatment: () => get<Treatment>('/api/v1/agents/treatment'),
@@ -734,6 +736,8 @@ export const certificates = {
   },
 }
 
+export type SupplyPoint = { site: string; name: string; state: 'zero' | 'low' | 'no_data' | 'normal'; day: string; m3: number | null; usual: number | null; change_pct: number | null; days_used: number; note: string | null }
+export type Distribution = { data_as_of: string; day: string; points: SupplyPoint[]; advice: EnergyAdvice | null }
 export type EnergyStation = { site: string; name: string; state: 'high' | 'no_data' | 'normal'; day: string | null; kwh_per_m3: number | null; usual: number | null; change_pct: number | null; extra_kwh: number | null; days_used: number; note: string | null }
 export type EnergyAdvice = { run_id: string; summary: string; actions: { site: string; action: string }[]; data_as_of: string; model: string; created_by: string; created_at?: string }
 export type Energy = { data_as_of: string; high_pct: number; stations: EnergyStation[]; advice: EnergyAdvice | null }

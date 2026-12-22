@@ -158,6 +158,17 @@ DATA:
 """
 
 
+DISTRIBUTION_TASK = """You are the distribution intelligence agent. DATA lists water supply points: the volume on the
+latest full day compared with the same point's usual daily volume. The state of each was already decided by fixed rules,
+so do not change it. Missing readings are not zero supply. Give one practical check for each point whose state is zero,
+low or no_data, and do not state a cause as certain. If there is none, return an empty actions list. Use only numbers
+from DATA. Do not add up volumes of different points. Never say you changed a pump or valve.
+Return ONLY JSON: {"summary": "2 sentences", "actions": [{"site": "site code", "action": "..."}]}
+
+DATA:
+"""
+
+
 class Agent:
     def __init__(self, conn, llm: Callable[[dict], dict], model: str, mode: str = "export"):
         self.conn = conn
@@ -427,6 +438,31 @@ class Agent:
             self._record("energy", actor, "energy advice", None, [], usage, started, error=str(exc))
             raise
         run_id = self._record("energy", actor, "energy advice", json.dumps(content), [], usage, started)
+        return {"run_id": run_id, **content, "model": self.model, "created_by": actor}
+
+    # ---------------------------------------------------------------- Distribution intelligence
+    def distribution_advice(self, actor: str) -> dict:
+        started = time.monotonic()
+        status = self.tools.distribution_status()
+        if not status["points"]:
+            raise AgentError("No metered supply points found")
+        usage = {"in": 0, "out": 0}
+        try:
+            resp = self.llm({"systemInstruction": {"parts": [{"text": RULES.format(now=ist(self.tools.data_now()))}]},
+                             "contents": [{"role": "user", "parts": [{"text": DISTRIBUTION_TASK + json.dumps(status["points"])}]}],
+                             "generationConfig": {"temperature": 0.2, "responseMimeType": "application/json"}})
+            meta = resp.get("usageMetadata") or {}
+            usage = {"in": meta.get("promptTokenCount") or 0, "out": meta.get("candidatesTokenCount") or 0}
+            c = parse_json(_text(resp))
+            if not c or not isinstance(c.get("actions"), list):
+                raise AgentError("The AI answer could not be read as distribution advice")
+            content = {"summary": str(c.get("summary", ""))[:600], "data_as_of": status["data_as_of"],
+                       "actions": [{"site": str(a.get("site", "")), "action": str(a.get("action", ""))[:300]}
+                                   for a in c["actions"] if isinstance(a, dict)][:40]}
+        except AgentError as exc:
+            self._record("distribution", actor, "distribution advice", None, [], usage, started, error=str(exc))
+            raise
+        run_id = self._record("distribution", actor, "distribution advice", json.dumps(content), [], usage, started)
         return {"run_id": run_id, **content, "model": self.model, "created_by": actor}
 
     # ---------------------------------------------------------------- Data Quality Triage

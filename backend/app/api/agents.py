@@ -173,6 +173,23 @@ def new_energy_advice(user: User = Depends(require("incident.work")), llm=Depend
         raise HTTPException(502, str(exc)) from exc
 
 
+@router.get("/agents/distribution")
+def distribution(conn=Depends(get_conn)) -> dict:
+    """Distribution intelligence: daily supply checks from fixed rules (no AI needed) and the latest saved AI advice."""
+    return {**AgentTools(conn, get_settings().data_mode).distribution_status(),
+            "advice": latest_run(conn, "distribution")}
+
+
+@router.post("/agents/distribution")
+def new_distribution_advice(user: User = Depends(require("incident.work")), llm=Depends(get_llm),
+                            conn=Depends(get_conn)) -> dict:
+    call, model = llm
+    try:
+        return Agent(conn, call, model, get_settings().data_mode).distribution_advice(user.username)
+    except AgentError as exc:
+        raise HTTPException(502, str(exc)) from exc
+
+
 @router.get("/agents/triage")
 def latest_triage(conn=Depends(get_conn)) -> dict | None:
     return latest_run(conn, "triage")

@@ -153,6 +153,37 @@ def energy_state(days: list) -> dict:
     return out
 
 
+SUPPLY_LOW_SHARE = 0.5  # latest day below half the point's own usual volume is flagged (same as the supply reports)
+SUPPLY_MIN_DAYS = 4     # earlier days needed before "usual" means anything
+
+
+def supply_state(by_day: dict, latest) -> dict:
+    """One supply point's state from fixed rules. by_day holds only complete days; latest is the day being judged."""
+    before = sorted(v for d, v in by_day.items() if d < latest)
+    today = by_day.get(latest)
+    out = {"state": "no_data", "day": str(latest), "m3": None, "usual": None, "change_pct": None,
+           "days_used": len(before), "note": None}
+    if today is None:
+        out["note"] = f"Last full day with readings: {max(by_day)}" if by_day else "No readings in the last 14 days"
+        return out
+    out["m3"] = round(today, 1)
+    mid = len(before) // 2
+    usual = None
+    if len(before) >= SUPPLY_MIN_DAYS:
+        usual = before[mid] if len(before) % 2 else (before[mid - 1] + before[mid]) / 2
+    if usual is not None and usual > 0:
+        out.update(usual=round(usual, 1), change_pct=round((today / usual - 1) * 100, 1))
+    if today <= 0:
+        out["state"] = "zero"
+    elif usual is None:
+        out["note"] = f"Only {len(before)} earlier days, too few to compare"
+    elif usual > 0 and today < SUPPLY_LOW_SHARE * usual:
+        out["state"] = "low"
+    else:
+        out["state"] = "normal"
+    return out
+
+
 def ist(ts: datetime | None) -> str | None:
     return ts.astimezone(IST).strftime("%d %b %Y %H:%M IST") if ts else None
 
@@ -379,6 +410,23 @@ class AgentTools:
         order = ["high", "no_data", "normal"]
         stations.sort(key=lambda x: (order.index(x["state"]), -(x["change_pct"] or 0)))
         return {"data_as_of": ist(self.data_now()), "high_pct": ENERGY_HIGH_PCT, "stations": stations}
+
+    def distribution_status(self) -> dict:
+        from .report_library import Data, supply_daily
+
+        now = self.data_now()
+        end = now.astimezone(IST).date() - timedelta(days=1)  # today is incomplete
+        d = Data(self.conn, end - timedelta(days=13), end, False, now)
+        points = d.supply_points()
+        daily = supply_daily(d, points)
+        out = []
+        for p in points:
+            full = {day: float(v["m3"]) for day, v in daily[p["code"]].items()
+                    if v["m3"] is not None and v["coverage"] >= 0.8}
+            out.append({"site": p["code"], "name": p["name"], **supply_state(full, end)})
+        order = ["zero", "low", "no_data", "normal"]
+        out.sort(key=lambda x: (order.index(x["state"]), x["name"]))
+        return {"data_as_of": ist(now), "day": str(end), "points": out}
 
     def pump_status(self) -> dict:
         rows = self.conn.execute(

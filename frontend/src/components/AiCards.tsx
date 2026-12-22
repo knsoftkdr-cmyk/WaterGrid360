@@ -194,7 +194,7 @@ export function QualityCard() {
 const CHECK = {
   ok: ['OK', 'bg-emerald-50 text-emerald-700 ring-emerald-200'],
   attention: ['Attention', 'bg-red-50 text-red-700 ring-red-200'],
-  no_data: ['No data', 'bg-slate-100 text-slate-600 ring-slate-200'],
+  no_data: ['Not enough data', 'bg-slate-100 text-slate-600 ring-slate-200'],
 }
 
 /** Treatment intelligence on the WTP page: plant checks from fixed rules, with AI advice. */
@@ -264,6 +264,50 @@ export function EnergyCard() {
                 {s.extra_kwh !== null && <span className="font-semibold text-red-700">about {s.extra_kwh} kWh extra</span>}
               </div>
               {s.state === 'no_data' && <p className="mt-1 text-[11.5px] text-slate-400">{s.note ?? `Only ${s.days_used} days with a usable figure`}</p>}
+              {tip && <p className="mt-1 text-[12.5px] text-slate-600">{tip}</p>}
+            </li>
+          )
+        })}
+      </ul>
+      {advice && <p className="mt-3 border-t border-slate-100 pt-2 text-[11px] text-slate-400">AI advice from data up to {advice.data_as_of}. States come from fixed rules. AI can be wrong: check before acting.</p>}
+    </Card>
+  )
+}
+
+const SUPPLY = {
+  zero: ['Zero supply', 'bg-red-50 text-red-700 ring-red-200'],
+  low: ['Low supply', 'bg-amber-50 text-amber-700 ring-amber-200'],
+  no_data: ['Not enough data', 'bg-slate-100 text-slate-600 ring-slate-200'],
+  normal: ['Normal', 'bg-emerald-50 text-emerald-700 ring-emerald-200'],
+} as const
+
+/** Distribution intelligence on the Analytics page: each supply point against its own usual daily volume. */
+export function DistributionCard() {
+  const { can } = useAuth()
+  const a = useAgentRun(agents.distribution, agents.newDistributionAdvice)
+  const d = a.data
+  if (!d) return null
+  const advice = d.advice
+  const flagged = d.points.filter((p) => p.state === 'zero' || p.state === 'low').length
+  return (
+    <Card className="mb-5" title={<><Bot size={14} /> {tr('Distribution intelligence')}</>}
+      action={a.enabled && can('incident.work') && d.points.length ? <RunButton busy={a.busy} has={!!advice} onClick={a.run} label="Get AI advice" /> : null}>
+      {a.err && <Notice kind="error">{a.err}</Notice>}
+      <p className="mb-2 text-[12.5px] text-slate-600">{flagged} of {d.points.length} supply points had zero or low supply on {d.day}</p>
+      {advice?.summary && <p className="mb-2 text-[13.5px] font-medium text-ink">{advice.summary}</p>}
+      <ul className="divide-y divide-slate-100">
+        {d.points.map((p) => {
+          const [label, cls] = SUPPLY[p.state]
+          const tip = p.state === 'normal' ? undefined : advice?.actions.find((x) => x.site === p.site)?.action
+          return (
+            <li key={p.site} className="py-2">
+              <div className="flex flex-wrap items-center gap-2 text-[12.5px]">
+                <span className={`rounded-full px-2 py-0.5 text-[10.5px] font-semibold ring-1 ${cls}`}>{label}</span>
+                <b className="font-semibold text-ink">{p.name}</b>
+                <span className="ml-auto text-ink">{p.m3 === null ? '—' : `${p.m3} m³`}</span>
+                {p.usual !== null && <span className="text-slate-400">usual {p.usual} ({p.change_pct! > 0 ? '+' : ''}{p.change_pct}%)</span>}
+              </div>
+              {p.note && <p className="mt-1 text-[11.5px] text-slate-400">{p.note}</p>}
               {tip && <p className="mt-1 text-[12.5px] text-slate-600">{tip}</p>}
             </li>
           )
