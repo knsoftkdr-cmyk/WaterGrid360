@@ -1,4 +1,4 @@
-import { BriefingCard, SupervisorCard, TankCard } from '../components/AiCards'
+import { BriefingCard, MemoryCard, SupervisorCard, TankCard } from '../components/AiCards'
 import { Activity, AlertOctagon, ArrowRight, Droplets, Factory, FlaskConical, Gauge, Waves, Zap } from 'lucide-react'
 import { useMemo, type ReactNode } from 'react'
 import { Link } from 'react-router-dom'
@@ -229,6 +229,7 @@ export function Overview() {
           </div>
 
           <SupervisorCard />
+          <MemoryCard />
           <BriefingCard />
           <TankCard />
 

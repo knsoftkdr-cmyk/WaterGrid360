@@ -238,6 +238,12 @@ def new_supervisor_advice(user: User = Depends(require("incident.work")), llm=De
         raise HTTPException(502, str(exc)) from exc
 
 
+@router.get("/agents/memory")
+def shared_memory(conn=Depends(get_conn)) -> dict:
+    """Shared AI memory: exactly what the advice agents are given from before."""
+    return AgentTools(conn, get_settings().data_mode).shared_memory()
+
+
 @router.get("/agents/triage")
 def latest_triage(conn=Depends(get_conn)) -> dict | None:
     return latest_run(conn, "triage")

@@ -1,6 +1,6 @@
 import { Bot, ChevronDown, Loader2, RefreshCw, ShieldAlert } from 'lucide-react'
 import { useState, type ReactNode } from 'react'
-import { agents, type Briefing, type Tank, type Triage, type TriageGroup } from '../api'
+import { agents, type Briefing, type MemoryText, type Tank, type Triage, type TriageGroup } from '../api'
 import { useAuth, usePeople } from '../auth'
 import { formatIST, useLoad } from '../hooks'
 import { getLang, tr } from '../i18n'
@@ -437,6 +437,31 @@ export function SupervisorCard() {
         ))}
       </ul>
       {advice && <p className="mt-3 border-t border-slate-100 pt-2 text-[11px] text-slate-400">AI advice from data up to {advice.data_as_of}. States come from fixed rules. AI can be wrong: check before acting.</p>}
+    </Card>
+  )
+}
+
+const memoryText = (t: MemoryText) => (t && typeof t === 'object' ? t.written_by_a_person : t)
+
+/** Shared AI memory on the Overview page: what the agents are told about the past. Read only. */
+export function MemoryCard() {
+  const m = useLoad(agents.memory).data
+  if (!m) return null
+  return (
+    <Card className="mb-5" title={<><Bot size={14} /> {tr('Shared AI memory')}</>}>
+      <p className="mb-2 text-[12.5px] text-slate-600">{m.incidents.length} incidents and {m.agent_notes.length} agent summaries are given to the AI agents.</p>
+      <ul className="max-h-60 divide-y divide-slate-100 overflow-y-auto">
+        {m.incidents.map((i) => (
+          <li key={i.ref} className="py-1.5 text-[12.5px]">
+            <b className="font-semibold text-ink">{i.ref}</b> {memoryText(i.title)}
+            <span className="text-slate-400"> ({i.site ?? 'no site'}, {i.status.replace('_', ' ')})</span>
+            {i.resolution && <span className="block text-slate-500">Resolution: {memoryText(i.resolution)}</span>}
+          </li>
+        ))}
+        {m.agent_notes.map((n) => (
+          <li key={n.agent} className="py-1.5 text-[12.5px] text-slate-600"><b className="font-semibold text-ink">{n.agent.replace('_', ' ')}</b> ({n.at}): {n.summary}</li>
+        ))}
+      </ul>
     </Card>
   )
 }

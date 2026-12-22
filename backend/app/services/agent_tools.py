@@ -7,6 +7,7 @@ sample) are reported as such and never as measurements.
 
 from __future__ import annotations
 
+import json
 import logging
 import re
 from datetime import datetime, timedelta, timezone
@@ -287,6 +288,14 @@ def supervisor_merge(results: dict) -> dict:
     for n, item in enumerate(items, 1):
         item["id"] = str(n)
     return {"items": items, "areas": areas}
+
+
+def note_summary(output: str | None) -> str:
+    """The summary line of a saved agent run; empty when the saved text is not in the expected form."""
+    try:
+        return str(json.loads(output).get("summary", ""))[:300]
+    except (TypeError, ValueError, AttributeError):
+        return ""
 
 
 def ist(ts: datetime | None) -> str | None:
@@ -593,6 +602,24 @@ class AgentTools:
                 log.exception("supervisor: %s check failed", area)
                 results[area] = None
         return {"data_as_of": ist(self.data_now()), **supervisor_merge(results)}
+
+    def shared_memory(self) -> dict:
+        """What all agents should know from before: incidents of the last 90 days and each agent's latest summary."""
+        rows = self.conn.execute(
+            """select i.ref, i.title, i.status, i.severity, i.resolution, i.created_at, s.name site
+               from wg.incident i left join wg.site s on s.id = i.site_id
+               where i.status <> 'closed' or i.created_at > now() - interval '90 days'
+               order by i.created_at desc limit 15""").fetchall()
+        notes = self.conn.execute(
+            """select distinct on (agent) agent, output, created_at from wg.agent_run
+               where status = 'ok' and created_at > now() - interval '7 days'
+                 and agent in ('tank', 'water_quality', 'treatment', 'energy', 'distribution', 'leakage', 'pressure')
+               order by agent, created_at desc""").fetchall()
+        return {"incidents": [{"ref": r["ref"], "site": r["site"], "status": r["status"], "severity": r["severity"],
+                               "opened": ist(r["created_at"]), "title": person_text(r["title"]),
+                               "resolution": person_text(r["resolution"])} for r in rows],
+                "agent_notes": [{"agent": r["agent"], "at": ist(r["created_at"]), "summary": note_summary(r["output"])}
+                                for r in notes]}
 
     def pump_status(self) -> dict:
         rows = self.conn.execute(
