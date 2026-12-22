@@ -600,6 +600,8 @@ export const agents = {
   suggestions: (ref: string) => get<Suggestion[]>(`/api/v1/incidents/${enc(ref)}/suggestions`),
   briefing: () => get<Briefing | null>('/api/v1/agents/briefing'),
   newBriefing: () => send<Briefing>('POST', '/api/v1/agents/briefing'),
+  waterQuality: () => get<WaterQuality>('/api/v1/agents/water-quality'),
+  newQualityAdvice: () => send<QualityAdvice>('POST', '/api/v1/agents/water-quality'),
   tanks: () => get<Tanks>('/api/v1/agents/tanks'),
   newTankAdvice: () => send<TankAdvice>('POST', '/api/v1/agents/tanks'),
   triage: () => get<Triage | null>('/api/v1/agents/triage'),
@@ -728,6 +730,9 @@ export const certificates = {
   },
 }
 
+export type QualityReading = { site: string; device: string; tag: string; water: 'raw' | 'treated'; unit: string | null; value: number | null; at: string | null; state: 'outside' | 'check_sensor' | 'no_recent_data' | 'ok' | 'raw'; low_limit: number | null; high_limit: number | null; min_24h: number | null; max_24h: number | null }
+export type QualityAdvice = { run_id: string; summary: string; actions: { device: string; tag: string; action: string }[]; data_as_of: string; model: string; created_by: string; created_at?: string }
+export type WaterQuality = { data_as_of: string; readings: QualityReading[]; advice: QualityAdvice | null }
 export type Tank = { site: string; name: string; tag: string; unit: string | null; level: number | null; at: string | null; state: 'low' | 'overflow' | 'check_sensor' | 'no_recent_data' | 'ok'; low_limit: number; overflow_limit: number | null; change_6h: number | null; hours_to_low: number | null }
 export type TankAdvice = { run_id: string; summary: string; actions: { site: string; tag: string; action: string }[]; data_as_of: string; model: string; created_by: string; created_at?: string }
 export type Tanks = { data_as_of: string; tanks: Tank[]; advice: TankAdvice | null }

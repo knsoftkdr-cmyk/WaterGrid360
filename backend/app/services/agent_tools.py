@@ -51,6 +51,26 @@ def person_text(value: Any) -> Any:
     return out
 
 
+# Treated-water limits (IS 10500). Raw water is shown but never judged against drinking-water limits.
+RAW_ANALYSERS = {"MA262FM_AM1"}
+QUALITY_LIMITS = {"ph": (6.5, 8.5), "turbidity": (None, 1.0), "chlorine": (0.2, 1.0)}
+QUALITY_PLAUSIBLE = {"ph": (3, 11), "turbidity": (0, 1000), "chlorine": (0, 5)}
+
+
+def quality_state(quantity: str, value, bad: bool, age_hours: float, raw: bool) -> str:
+    lo, hi = QUALITY_PLAUSIBLE[quantity]
+    if value is None or bad or not lo <= value <= hi:
+        return "check_sensor"
+    if age_hours > 24:
+        return "no_recent_data"
+    if raw:
+        return "raw"
+    low, high = QUALITY_LIMITS[quantity]
+    if (low is not None and value < low) or value > high:
+        return "outside"
+    return "ok"
+
+
 def ist(ts: datetime | None) -> str | None:
     return ts.astimezone(IST).strftime("%d %b %Y %H:%M IST") if ts else None
 
@@ -226,6 +246,35 @@ class AgentTools:
         order = ["low", "overflow", "check_sensor", "no_recent_data", "ok"]
         tanks.sort(key=lambda x: (order.index(x["state"]), x["hours_to_low"] or 9999))
         return {"data_as_of": ist(now), "tanks": tanks}
+
+    def water_quality_status(self) -> dict:
+        now = self.data_now()
+        rows = self.conn.execute(
+            """select s.name site, d.vendor_device_id dev, t.num, t.name tag, t.quantity, t.unit,
+                      tl.value, tl.quality, tl.ts
+               from wg.tag t join wg.device d on d.id = t.device_id join wg.site s on s.id = d.site_id
+               left join wg.tag_latest tl on tl.tag_id = t.id
+               where t.quantity in ('ph', 'turbidity', 'chlorine') order by s.name, d.vendor_device_id, t.code""").fetchall()
+        readings = []
+        for r in rows:
+            raw = r["dev"] in RAW_ANALYSERS
+            value = None if r["value"] is None else float(r["value"])
+            age = 0 if r["ts"] is None else (now - r["ts"]).total_seconds() / 3600
+            state = quality_state(r["quantity"], value, bool((r["quality"] or 0) & BAD_BITS), age, raw)
+            day = None
+            if r["ts"] is not None:
+                day = self.conn.execute(
+                    """select min(value) mn, max(value) mx from wg.observation
+                       where tag_num = %s and ts <= %s and ts > %s and quality & %s = 0""",
+                    (r["num"], r["ts"], r["ts"] - timedelta(hours=24), BAD_BITS)).fetchone()
+            low, high = (None, None) if raw else QUALITY_LIMITS[r["quantity"]]
+            readings.append({"site": r["site"], "device": r["dev"], "tag": r["tag"], "water": "raw" if raw else "treated",
+                             "unit": r["unit"], "value": _num(value), "at": ist(r["ts"]), "state": state,
+                             "low_limit": low, "high_limit": high,
+                             "min_24h": _num(day["mn"]) if day else None, "max_24h": _num(day["mx"]) if day else None})
+        order = ["outside", "check_sensor", "no_recent_data", "ok", "raw"]
+        readings.sort(key=lambda x: order.index(x["state"]))
+        return {"data_as_of": ist(now), "readings": readings}
 
     def pump_status(self) -> dict:
         rows = self.conn.execute(

@@ -144,6 +144,53 @@ export function TankCard() {
   )
 }
 
+const QUALITY = {
+  outside: ['Outside limit', 'bg-red-50 text-red-700 ring-red-200'],
+  check_sensor: ['Check sensor', 'bg-amber-50 text-amber-700 ring-amber-200'],
+  no_recent_data: ['No recent data', 'bg-slate-100 text-slate-600 ring-slate-200'],
+  ok: ['Within limit', 'bg-emerald-50 text-emerald-700 ring-emerald-200'],
+  raw: ['Raw water', 'bg-sky-50 text-sky-700 ring-sky-200'],
+}
+
+/** Water quality on the WTP page: readings checked by fixed rules, with AI advice on what to do. */
+export function QualityCard() {
+  const { can } = useAuth()
+  const a = useAgentRun(agents.waterQuality, agents.newQualityAdvice)
+  const d = a.data
+  if (!d) return null
+  const advice = d.advice
+  const attention = d.readings.filter((r) => r.state !== 'ok' && r.state !== 'raw')
+  return (
+    <Card className="mt-5" title={<><Bot size={14} /> {tr('Water quality')}</>}
+      action={a.enabled && can('incident.work') ? <RunButton busy={a.busy} has={!!advice} onClick={a.run} label="Get AI advice" /> : null}>
+      {a.err && <Notice kind="error">{a.err}</Notice>}
+      <p className="mb-2 text-[12.5px] text-slate-600">{attention.length} of {d.readings.length} readings need attention · data up to {d.data_as_of}</p>
+      {advice?.summary && <p className="mb-2 text-[13.5px] font-medium text-ink">{advice.summary}</p>}
+      <ul className="divide-y divide-slate-100">
+        {d.readings.map((r) => {
+          const [label, cls] = QUALITY[r.state]
+          const tip = r.state === 'ok' || r.state === 'raw' ? undefined : advice?.actions.find((x) => x.device === r.device && x.tag === r.tag)?.action
+          const limit = r.high_limit === null ? null : r.low_limit === null ? `up to ${r.high_limit}` : `${r.low_limit} to ${r.high_limit}`
+          return (
+            <li key={`${r.device}-${r.tag}`} className="py-2">
+              <div className="flex flex-wrap items-center gap-2 text-[12.5px]">
+                <span className={`rounded-full px-2 py-0.5 text-[10.5px] font-semibold ring-1 ${cls}`}>{label}</span>
+                <b className="font-semibold text-ink">{r.tag}</b>
+                <span className="text-slate-500">{r.water} water</span>
+                <span className="ml-auto text-ink">{r.value === null ? '—' : `${r.value} ${r.unit ?? ''}`}</span>
+                {limit && <span className="text-slate-400">limit {limit}</span>}
+                {r.min_24h !== null && <span className="text-slate-400">24 h: {r.min_24h} to {r.max_24h}</span>}
+              </div>
+              {tip && <p className="mt-1 text-[12.5px] text-slate-600">{tip}</p>}
+            </li>
+          )
+        })}
+      </ul>
+      {advice && <p className="mt-3 border-t border-slate-100 pt-2 text-[11px] text-slate-400">AI advice from data up to {advice.data_as_of}. States come from fixed rules. AI can be wrong: check with a field test.</p>}
+    </Card>
+  )
+}
+
 const KIND: Record<TriageGroup['kind'], [string, string]> = {
   sensor_fault: ['Sensor fault', 'bg-amber-50 text-amber-700 ring-amber-200'],
   communication: ['Communication', 'bg-sky-50 text-sky-700 ring-sky-200'],

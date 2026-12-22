@@ -1,3 +1,4 @@
+import { QualityCard } from '../components/AiCards'
 import { Activity, ArrowRight, Droplets, FlaskConical, Gauge, Zap } from 'lucide-react'
 import { Link, useNavigate } from 'react-router-dom'
 import { api } from '../api'
@@ -244,6 +245,8 @@ export function Wtp() {
           <p className="mt-3 border-t border-slate-100 pt-3 text-[11px] text-slate-400">Raw: raw water analyser · Treated: clear water analyser.</p>
         </Card>
       </div>
+
+      <QualityCard />
 
       <Card className="mt-5" title="Plant trends">
         {plantTags.data
