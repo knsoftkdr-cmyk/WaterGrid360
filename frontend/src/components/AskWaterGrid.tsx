@@ -22,7 +22,7 @@ const EXAMPLES = [
 ]
 const TOOL_LABEL: Record<string, string> = {
   list_sites: 'site list', site_status: 'latest readings', tag_history: 'reading history', daily_operations: 'daily operations',
-  list_alerts: 'alerts', list_incidents: 'incidents', incident_detail: 'incident', quality_issues: 'data-quality issues',
+  list_alerts: 'alerts', list_incidents: 'incidents', incident_detail: 'incident', quality_issues: 'data-quality issues', network_links: 'network links',
 }
 
 const SECOND_LABEL: Record<SecondCheck['verdict'], string> = {

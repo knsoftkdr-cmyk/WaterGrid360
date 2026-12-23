@@ -14,6 +14,7 @@ from datetime import datetime, timedelta, timezone
 from typing import Any, Callable
 
 from .pump_signals import apply_pump_signals
+from .network_graph import network
 from .analytics import AnalyticsRepo
 from .water_balance import compact
 
@@ -724,6 +725,9 @@ class AgentTools:
                 "evidence": [{**e, "description": person_text(e["description"]), "at": ist(e["at"])} for e in evidence],
                 "work_orders": [{**w, "task": person_text(w["task"]), "done_note": person_text(w["done_note"])} for w in wos]}
 
+    def network_links(self, place: str = "") -> dict:
+        return network(str(place))
+
     def quality_issues(self, site_code: str | None = None) -> dict:
         where, args = ["q.status <> 'resolved'"], []
         if site_code:
@@ -785,6 +789,8 @@ DECLARATIONS = [
                        "site_code": SITE})},
     {"name": "incident_detail", "description": "One incident with its timeline, evidence and work orders.",
      "parameters": _p({"ref": {"type": "string", "description": "Incident reference, e.g. INC-0003"}}, ["ref"])},
+    {"name": "network_links", "description": "What feeds what in the scheme: places upstream and downstream of one place, or all links. Use for where water comes from or goes to, and to check above and below a problem.",
+     "parameters": _p({"place": {"type": "string", "description": "Place name, e.g. Turkapalli GLBR. Leave out for all links."}})},
     {"name": "quality_issues", "description": "Open data-quality issues (sensor faults, missing data, flatlines, out of range).",
      "parameters": _p({"site_code": SITE})},
 ]

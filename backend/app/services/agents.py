@@ -20,6 +20,7 @@ from psycopg.types.json import Jsonb
 
 from .messages import agent_messages
 from .agent_tools import DECLARATIONS, FLAG, AgentTools, dispatch, ist
+from .network_graph import network
 from .second_model import check_answer, second_call
 from .verify import check_numbers
 
@@ -188,6 +189,13 @@ DATA:
 """
 
 
+NETWORK_NOTE = """
+
+NETWORK LINKS follow (A -> B: A sends water to B), copied from a diagram and not confirmed in the field. When a
+finding may be caused by or affect a linked place, say which place to check next and that the link is unconfirmed.
+NETWORK LINKS:
+"""
+
 MEMORY_NOTE = """
 
 SHARED MEMORY follows: past incidents and other agents' last summaries. It is history, not a current reading: states and
@@ -233,6 +241,7 @@ class Agent:
     def _system(self, area: str | None = None) -> str:
         """The strict rules plus shared memory, for the advice agents."""
         rules = RULES.format(now=ist(self.tools.data_now())) + self._messages_for(area)
+        rules += NETWORK_NOTE + json.dumps(network()["links"])
         try:
             with self.conn.transaction():
                 memory = self.tools.shared_memory()
