@@ -5,6 +5,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Response
 from ..config import get_settings
 from ..services.analytics import AnalyticsRepo
 from ..services.auth import User
+from ..services.forecast import next_day
 from .deps import active_user, get_analytics_repo
 
 router = APIRouter(prefix="/api/v1", tags=["analytics"])
@@ -14,6 +15,12 @@ router = APIRouter(prefix="/api/v1", tags=["analytics"])
 def operations(days: int = Query(7, ge=1, le=31), repo: AnalyticsRepo = Depends(get_analytics_repo)) -> dict:
     """Daily energy, volume, kWh/m³, pumping hours, bulk deliveries, water balance and reservoir levels."""
     return repo.operations(days, get_settings().data_mode)
+
+
+@router.get("/analytics/forecast")
+def forecast(repo: AnalyticsRepo = Depends(get_analytics_repo)) -> dict:
+    """Next-day energy and water forecast from past days."""
+    return next_day(repo, get_settings().data_mode)
 
 
 @router.get("/analytics/operations.xlsx")
