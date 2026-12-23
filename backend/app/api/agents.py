@@ -5,6 +5,7 @@ from ..config import get_settings
 from ..services.agent_tools import AgentTools
 from ..services.agents import Agent, AgentError, SuggestionRepo, latest_run
 from ..services.ai_gateway import gateway_caller, stats as gateway_stats
+from ..services.ai_accuracy import accuracy
 from ..services.auth import User
 from ..services.replay import replay as run_replay
 from ..services.incident_flow import WorkflowError
@@ -250,6 +251,12 @@ def gateway() -> dict:
 def scenario_replay(days: int = Query(7, ge=1, le=30), conn=Depends(get_conn)) -> dict:
     """Historical scenario replay: read-only."""
     return run_replay(conn, get_settings().data_mode, days)
+
+
+@router.get("/agents/accuracy")
+def ai_accuracy(conn=Depends(get_conn)) -> dict:
+    """AI accuracy monitoring: read-only."""
+    return accuracy(conn)
 
 
 @router.get("/agents/memory")

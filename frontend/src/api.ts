@@ -616,6 +616,7 @@ export const agents = {
   waterQuality: () => get<WaterQuality>('/api/v1/agents/water-quality'),
   newQualityAdvice: () => send<QualityAdvice>('POST', '/api/v1/agents/water-quality'),
   forecast: () => get<Forecast>('/api/v1/analytics/forecast'),
+  accuracy: () => get<Accuracy>('/api/v1/agents/accuracy'),
   replay: (days: number) => get<Replay>(`/api/v1/agents/replay?days=${days}`),
   tanks: () => get<Tanks>('/api/v1/agents/tanks'),
   newTankAdvice: () => send<TankAdvice>('POST', '/api/v1/agents/tanks'),
@@ -774,3 +775,5 @@ export type Tanks = { data_as_of: string; tanks: Tank[]; advice: TankAdvice | nu
 export type Replay = { days: number; from: string; to: string; total: number; rules: { rule: string; severity: string; tags: number; count: number }[]; episodes: { rule: string; severity: string; site: string; tag: string; start: string; end: string | null; worst: number; hours: number }[] }
 
 export type Forecast = { for_day: string; last_day: string; rows: { site: string; measure: string; unit: string; last: number | null; forecast: { value: number; method: string; days_used: number; error_pct: number | null } | null }[] }
+
+export type Accuracy = { days: number; agents: { agent: string; runs: number; failed: number; failed_pct: number | null; last: string | null }[]; suggestions: { accepted: number; rejected: number; pending: number; accepted_pct: number | null } }
