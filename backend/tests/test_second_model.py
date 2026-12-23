@@ -1,6 +1,6 @@
 import json
 
-from app.services.second_model import MAX_DATA_CHARS, check_answer
+from app.services.second_model import MAX_DATA_CHARS, check_answer, second_call
 
 
 def reply(obj):
@@ -22,3 +22,8 @@ def test_failure_does_not_raise():
 
 def test_large_data_is_not_judged():
     assert check_answer(None, "m2", "q", "a", ["x" * (MAX_DATA_CHARS + 1)])["verdict"] == "unsure"
+
+
+def test_saved_entry_keeps_verdict():
+    entry = second_call({"model": "m2", "verdict": "disagree", "reason": "r"})
+    assert entry["tool"] == "second_model" and entry["ok"] is False and entry["verdict"] == "disagree"

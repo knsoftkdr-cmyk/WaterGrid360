@@ -49,7 +49,7 @@ def get_verifier():
     model = s.gemini_verify_model.strip()
     if not s.gemini_api_key.strip() or not model or model == s.gemini_model:
         return None
-    return gateway_caller(s.gemini_api_key.strip(), model, timeout=30), model
+    return gateway_caller(s.gemini_api_key.strip(), model, timeout=30, attempts=1), model
 
 
 def get_conn(request: Request):
@@ -81,7 +81,7 @@ def investigate(ref: str, user: User = Depends(require("incident.work")), llm=De
     """Incident Investigator: probable causes with evidence and suggested work orders, for a person to review."""
     call, model = llm
     try:
-        return Agent(conn, call, model, get_settings().data_mode).investigate(user.username, ref)
+        return Agent(conn, call, model, get_settings().data_mode, get_verifier()).investigate(user.username, ref)
     except LookupError as exc:
         raise HTTPException(404, str(exc)) from exc
     except AgentError as exc:
@@ -119,7 +119,7 @@ def new_briefing(user: User = Depends(require("incident.work")), llm=Depends(get
     """Daily Briefing: yesterday's supply and energy, what needs attention, overdue work, faulty sensors (EN + TE)."""
     call, model = llm
     try:
-        return Agent(conn, call, model, get_settings().data_mode).briefing(user.username)
+        return Agent(conn, call, model, get_settings().data_mode, get_verifier()).briefing(user.username)
     except AgentError as exc:
         raise HTTPException(502, str(exc)) from exc
 
@@ -135,7 +135,7 @@ def new_tank_advice(user: User = Depends(require("incident.work")), llm=Depends(
                     conn=Depends(get_conn)) -> dict:
     call, model = llm
     try:
-        return Agent(conn, call, model, get_settings().data_mode).tank_advice(user.username)
+        return Agent(conn, call, model, get_settings().data_mode, get_verifier()).tank_advice(user.username)
     except AgentError as exc:
         raise HTTPException(502, str(exc)) from exc
 
@@ -152,7 +152,7 @@ def new_water_quality_advice(user: User = Depends(require("incident.work")), llm
                              conn=Depends(get_conn)) -> dict:
     call, model = llm
     try:
-        return Agent(conn, call, model, get_settings().data_mode).quality_advice(user.username)
+        return Agent(conn, call, model, get_settings().data_mode, get_verifier()).quality_advice(user.username)
     except AgentError as exc:
         raise HTTPException(502, str(exc)) from exc
 
@@ -168,7 +168,7 @@ def new_treatment_advice(user: User = Depends(require("incident.work")), llm=Dep
                          conn=Depends(get_conn)) -> dict:
     call, model = llm
     try:
-        return Agent(conn, call, model, get_settings().data_mode).treatment_advice(user.username)
+        return Agent(conn, call, model, get_settings().data_mode, get_verifier()).treatment_advice(user.username)
     except AgentError as exc:
         raise HTTPException(502, str(exc)) from exc
 
@@ -184,7 +184,7 @@ def new_energy_advice(user: User = Depends(require("incident.work")), llm=Depend
                       conn=Depends(get_conn)) -> dict:
     call, model = llm
     try:
-        return Agent(conn, call, model, get_settings().data_mode).energy_advice(user.username)
+        return Agent(conn, call, model, get_settings().data_mode, get_verifier()).energy_advice(user.username)
     except AgentError as exc:
         raise HTTPException(502, str(exc)) from exc
 
@@ -201,7 +201,7 @@ def new_distribution_advice(user: User = Depends(require("incident.work")), llm=
                             conn=Depends(get_conn)) -> dict:
     call, model = llm
     try:
-        return Agent(conn, call, model, get_settings().data_mode).distribution_advice(user.username)
+        return Agent(conn, call, model, get_settings().data_mode, get_verifier()).distribution_advice(user.username)
     except AgentError as exc:
         raise HTTPException(502, str(exc)) from exc
 
@@ -217,7 +217,7 @@ def new_leakage_advice(user: User = Depends(require("incident.work")), llm=Depen
                        conn=Depends(get_conn)) -> dict:
     call, model = llm
     try:
-        return Agent(conn, call, model, get_settings().data_mode).leakage_advice(user.username)
+        return Agent(conn, call, model, get_settings().data_mode, get_verifier()).leakage_advice(user.username)
     except AgentError as exc:
         raise HTTPException(502, str(exc)) from exc
 
@@ -233,7 +233,7 @@ def new_pressure_advice(user: User = Depends(require("incident.work")), llm=Depe
                         conn=Depends(get_conn)) -> dict:
     call, model = llm
     try:
-        return Agent(conn, call, model, get_settings().data_mode).pressure_advice(user.username)
+        return Agent(conn, call, model, get_settings().data_mode, get_verifier()).pressure_advice(user.username)
     except AgentError as exc:
         raise HTTPException(502, str(exc)) from exc
 
@@ -253,7 +253,7 @@ def new_supervisor_advice(user: User = Depends(require("incident.work")), llm=De
                           conn=Depends(get_conn)) -> dict:
     call, model = llm
     try:
-        return Agent(conn, call, model, get_settings().data_mode).supervisor_advice(user.username)
+        return Agent(conn, call, model, get_settings().data_mode, get_verifier()).supervisor_advice(user.username)
     except AgentError as exc:
         raise HTTPException(502, str(exc)) from exc
 
@@ -299,6 +299,6 @@ def new_triage(user: User = Depends(require("quality.acknowledge")), llm=Depends
     """Data Quality Triage: groups open issues by root cause and separates sensor faults from real problems."""
     call, model = llm
     try:
-        return Agent(conn, call, model, get_settings().data_mode).triage(user.username)
+        return Agent(conn, call, model, get_settings().data_mode, get_verifier()).triage(user.username)
     except AgentError as exc:
         raise HTTPException(502, str(exc)) from exc

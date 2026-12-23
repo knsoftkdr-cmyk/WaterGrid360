@@ -47,7 +47,8 @@ def _record(model: str, started: float, retries: int, usage: dict, error: str | 
              f"failed: {error}" if error else "ok")
 
 
-def gateway_caller(api_key: str, model: str, timeout: float = 60) -> Callable[[dict], dict]:
+def gateway_caller(api_key: str, model: str, timeout: float = 60,
+                   attempts: int = ATTEMPTS) -> Callable[[dict], dict]:
     def call(payload: dict) -> dict:
         started, retries = time.monotonic(), 0
         try:
@@ -58,7 +59,7 @@ def gateway_caller(api_key: str, model: str, timeout: float = 60) -> Callable[[d
                                        headers={"x-goog-api-key": api_key, "Content-Type": "application/json"})
                     except httpx.HTTPError as exc:
                         raise AgentError(f"Could not reach the AI service: {exc.__class__.__name__}") from exc
-                    if r.status_code not in RETRY_STATUS or retries == ATTEMPTS - 1:
+                    if r.status_code not in RETRY_STATUS or retries == attempts - 1:
                         break
                     time.sleep(2 + 4 * retries)
                     retries += 1

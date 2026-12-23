@@ -20,7 +20,7 @@ from psycopg.types.json import Jsonb
 
 from .messages import agent_messages
 from .agent_tools import DECLARATIONS, FLAG, AgentTools, dispatch, ist
-from .second_model import check_answer
+from .second_model import check_answer, second_call
 from .verify import check_numbers
 
 MAX_STEPS = 8
@@ -301,6 +301,10 @@ class Agent:
         if output and not error:  # Task 49: every agent's answer is checked by code and the result kept
             chk = check_numbers(output, self.sent)
             calls = calls + [{"tool": "number_check", "args": {}, "ok": not chk["not_found"], "chars": 0, "ms": 0, **chk}]
+            if self.verifier and agent != "ask":  # Task 50: Ask does its own, against tool results only
+                second = check_answer(*self.verifier, question, output, list(dict.fromkeys(self.sent)))
+                if second:
+                    calls = calls + [second_call(second)]
         self.sent.clear()
         row = self.conn.execute(
             "insert into wg.agent_run(agent, actor, model, input, output, tool_calls, status, error, input_tokens,"
@@ -333,8 +337,7 @@ class Agent:
             self._record("ask", actor, question, None, calls, usage, started, error=str(exc))
             raise
         second = check_answer(*self.verifier, question, answer, self.seen) if self.verifier else None
-        saved = calls + ([{"tool": "second_model", "args": {}, "ok": second["verdict"] == "agree", "chars": 0,
-                           "ms": 0, **second}] if second else [])
+        saved = calls + ([second_call(second)] if second else [])
         run_id = self._record("ask", actor, question, answer, saved, usage, started)
         return {"run_id": run_id, "answer": answer, "tools": calls, "model": self.model,
                 "tokens": usage, "data_as_of": ist(self.tools.data_now()),
