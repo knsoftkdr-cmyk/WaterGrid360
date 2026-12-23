@@ -416,7 +416,9 @@ const AGENT_FOR_AREA: Record<string, () => Promise<unknown>> = {
 type Step = { name: string; state: 'waiting' | 'running' | 'done' | 'failed'; error?: string; why?: string }
 const STEP = { waiting: 'text-slate-400', running: 'text-water-600', done: 'text-emerald-700', failed: 'text-red-700' } as const
 
-/** Agent orchestration: runs the planned agents one after another. One failure does not stop the rest. */
+const PARALLEL = 3
+
+/** Agent orchestration: runs the planned agents in parallel, then the supervisor. One failure does not stop the rest. */
 function useOrchestration() {
   const [steps, setSteps] = useState<Step[]>([])
   const [running, setRunning] = useState(false)
@@ -425,16 +427,26 @@ function useOrchestration() {
     setSteps(names.map((name) => ({ name, state: 'waiting', why: why[name] })))
     setRunning(true)
     const mark = (n: number, step: Partial<Step>) => setSteps((all) => all.map((s, i) => (i === n ? { ...s, ...step } : s)))
-    for (let n = 0; n < names.length; n++) {
+    const runStep = async (n: number, run: () => Promise<unknown>) => {
       mark(n, { state: 'running' })
       try {
-        // the supervisor runs last, so the shared memory holds the fresh agent summaries
-        await (n === names.length - 1 ? last() : AGENT_FOR_AREA[names[n]]())
+        await run()
         mark(n, { state: 'done' })
       } catch (e) {
         mark(n, { state: 'failed', error: (e as Error).message })
       }
     }
+    // agents run side by side, most urgent started first; the database pool is small, so only a few at once
+    let next = 0
+    const worker = async () => {
+      while (next < names.length - 1) {
+        const n = next++
+        await runStep(n, AGENT_FOR_AREA[names[n]])
+      }
+    }
+    await Promise.all(Array.from({ length: PARALLEL }, worker))
+    // the supervisor runs last, so the shared memory holds the fresh agent summaries
+    await runStep(names.length - 1, last)
     setRunning(false)
   }
   return { steps, running, start }
