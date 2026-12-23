@@ -23,6 +23,7 @@ export function AccuracyCard() {
                 <b className="font-semibold text-ink">{a.agent}</b>
                 <span className="ml-auto text-ink">{a.runs} runs</span>
                 <span className={a.failed ? 'text-red-700' : 'text-slate-500'}>{a.failed} failed ({a.failed_pct ?? 0}%)</span>
+                {a.checked > 0 && <span className={a.unverified ? 'text-amber-700' : 'text-emerald-700'}>{a.unverified} of {a.checked} checked had numbers not in the data</span>}
                 <span className="text-slate-500">last {formatIST(a.last)}</span>
               </li>
             ))}

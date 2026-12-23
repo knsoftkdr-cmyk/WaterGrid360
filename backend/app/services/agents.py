@@ -19,6 +19,7 @@ from typing import Any, Callable
 from psycopg.types.json import Jsonb
 
 from .agent_tools import DECLARATIONS, FLAG, AgentTools, dispatch, ist
+from .verify import check_numbers
 
 MAX_STEPS = 8
 MAX_TOOL_CHARS = 12000
@@ -197,7 +198,16 @@ SHARED MEMORY:
 class Agent:
     def __init__(self, conn, llm: Callable[[dict], dict], model: str, mode: str = "export"):
         self.conn = conn
-        self.llm = llm
+        self.sent: list[str] = []  # everything given to the model, for the number check
+
+        def watched(payload: dict) -> dict:
+            turns = [payload.get("systemInstruction") or {}]
+            turns += [c for c in payload.get("contents") or [] if c.get("role") != "model"]
+            self.sent += [p.get("text") or json.dumps(p.get("functionResponse") or "", default=str)
+                          for c in turns for p in c.get("parts") or []]
+            return llm(payload)
+
+        self.llm = watched
         self.model = model
         self.tools = AgentTools(conn, mode)
         self.fns = dispatch(self.tools)
@@ -219,6 +229,7 @@ class Agent:
     def _loop(self, task: str, contents: list[dict], json_out: bool = False) -> tuple[str, list[dict], dict]:
         system = RULES.format(now=ist(self.tools.data_now())) + "\n\n" + task
         calls: list[dict] = []
+        self.seen: list[str] = []  # full tool results, for verification
         usage = {"in": 0, "out": 0}
         for step in range(MAX_STEPS + 1):
             payload: dict[str, Any] = {
@@ -258,6 +269,7 @@ class Agent:
                 except (LookupError, TypeError, ValueError) as exc:
                     result, ok = {"error": str(exc)}, False
                 text = json.dumps(result, default=str)
+                self.seen += [text, json.dumps(args, default=str)]
                 if len(text) > MAX_TOOL_CHARS:
                     result = {"truncated": True, "partial_json": text[:MAX_TOOL_CHARS]}
                 calls.append({"tool": name, "args": args, "ok": ok, "chars": len(text),
@@ -269,6 +281,10 @@ class Agent:
 
     def _record(self, agent: str, actor: str, question: str, output: str | None, calls: list, usage: dict,
                 started: float, error: str | None = None, incident_id=None) -> str:
+        if output and not error:  # Task 49: every agent's answer is checked by code and the result kept
+            chk = check_numbers(output, self.sent)
+            calls = calls + [{"tool": "number_check", "args": {}, "ok": not chk["not_found"], "chars": 0, "ms": 0, **chk}]
+        self.sent.clear()
         row = self.conn.execute(
             "insert into wg.agent_run(agent, actor, model, input, output, tool_calls, status, error, input_tokens,"
             " output_tokens, duration_ms, incident_id) values (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s) returning id",
@@ -301,7 +317,8 @@ class Agent:
             raise
         run_id = self._record("ask", actor, question, answer, calls, usage, started)
         return {"run_id": run_id, "answer": answer, "tools": calls, "model": self.model,
-                "tokens": usage, "data_as_of": ist(self.tools.data_now())}
+                "tokens": usage, "data_as_of": ist(self.tools.data_now()),
+                "verification": check_numbers(answer, self.seen)}
 
     # ---------------------------------------------------------------- Incident Investigator
     def investigate(self, actor: str, ref: str) -> dict:

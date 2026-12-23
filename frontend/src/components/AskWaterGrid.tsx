@@ -6,7 +6,7 @@ import { agents, type ToolCall } from '../api'
 import { useLoad } from '../hooks'
 import { getLang, tr } from '../i18n'
 
-type Msg = { role: 'user' | 'assistant'; text: string; tools?: ToolCall[]; error?: boolean }
+type Msg = { role: 'user' | 'assistant'; text: string; tools?: ToolCall[]; error?: boolean; check?: { checked: number; not_found: string[] } }
 
 const EXAMPLES_TE = [
   'గత 7 రోజుల్లో యాడికి పంప్ హౌస్ ఒక్క m³ కు ఎంత విద్యుత్ వాడింది?',
@@ -46,7 +46,7 @@ export function AskWaterGrid() {
     try {
       const r = await agents.ask(question, history, getLang())
       const tools = r?.tools ?? []
-      setMsgs((m) => [...m, { role: 'assistant', text: r?.answer || tr('No answer came back. Please ask again.'), tools }])
+      setMsgs((m) => [...m, { role: 'assistant', text: r?.answer || tr('No answer came back. Please ask again.'), tools, check: r?.verification }])
       const opened = tools.find((t) => t.tool === 'open_page' && t.ok)
       if (opened) navigate(opened.args.page === 'overview' ? '/' : `/${opened.args.page}`)
     } catch (e) {
@@ -97,6 +97,13 @@ export function AskWaterGrid() {
                   : m.error ? 'rounded-bl-sm bg-red-50 text-red-700 ring-1 ring-red-200'
                   : 'rounded-bl-sm bg-white text-ink shadow-sm ring-1 ring-slate-200'}`}>
                   {String(m.text ?? '').replace(/\*\*(.+?)\*\*/g, '$1')}
+                  {m.check && m.check.checked > 0 && (
+                    <p className={`mt-2 text-[11px] ${m.check.not_found.length ? 'text-amber-700' : 'text-emerald-700'}`}>
+                      {m.check.not_found.length
+                        ? `Number check: not found in the data: ${m.check.not_found.join(', ')}. Verify before acting.`
+                        : `Number check: all ${m.check.checked} numbers are in the data checked.`}
+                    </p>
+                  )}
                   {m.tools && m.tools.length > 0 && <Sources tools={m.tools} />}
                 </div>
               </div>

@@ -572,7 +572,7 @@ export const gis = {
 // ---------------------------------------------------------------- AI agents
 
 export type ToolCall = { tool: string; args: Record<string, unknown>; ok: boolean; chars: number; ms: number }
-export type AskAnswer = { run_id: string; answer: string; tools: ToolCall[]; model: string; data_as_of: string }
+export type AskAnswer = { run_id: string; answer: string; tools: ToolCall[]; model: string; data_as_of: string; verification?: { checked: number; not_found: string[] } }
 export type Suggestion = {
   id: string
   status: 'pending' | 'accepted' | 'rejected'
@@ -776,4 +776,4 @@ export type Replay = { days: number; from: string; to: string; total: number; ru
 
 export type Forecast = { for_day: string; last_day: string; rows: { site: string; measure: string; unit: string; last: number | null; forecast: { value: number; method: string; days_used: number; error_pct: number | null } | null }[] }
 
-export type Accuracy = { days: number; agents: { agent: string; runs: number; failed: number; failed_pct: number | null; last: string | null }[]; suggestions: { accepted: number; rejected: number; pending: number; accepted_pct: number | null } }
+export type Accuracy = { days: number; agents: { agent: string; runs: number; failed: number; failed_pct: number | null; last: string | null; checked: number; unverified: number }[]; suggestions: { accepted: number; rejected: number; pending: number; accepted_pct: number | null } }
