@@ -2,6 +2,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from pydantic import BaseModel, Field
 
 from ..config import get_settings
+from ..services.conflicts import find_conflicts
 from ..services.agent_tools import AgentTools
 from ..services.agents import Agent, AgentError, SuggestionRepo, latest_run
 from ..services.ai_gateway import gateway_caller, stats as gateway_stats
@@ -228,7 +229,11 @@ def new_pressure_advice(user: User = Depends(require("incident.work")), llm=Depe
 @router.get("/agents/supervisor")
 def supervisor(conn=Depends(get_conn)) -> dict:
     """Supervisory AI: the other agents' rule results in priority order, and the latest saved AI advice."""
-    return {**AgentTools(conn, get_settings().data_mode).supervisor_status(), "advice": latest_run(conn, "supervisor")}
+    status = AgentTools(conn, get_settings().data_mode).supervisor_status()
+    advice = {area: (latest_run(conn, agent) or {}).get("actions", []) for area, agent in (
+        ("Water quality", "water_quality"), ("Tanks", "tank"), ("Distribution", "distribution"), ("Pressure", "pressure"),
+        ("Leakage", "leakage"), ("Treatment", "treatment"), ("Energy", "energy"))}
+    return {**status, "conflicts": find_conflicts(status["items"], advice), "advice": latest_run(conn, "supervisor")}
 
 
 @router.post("/agents/supervisor")

@@ -460,6 +460,7 @@ export function SupervisorCard() {
   const d = a.data
   if (!d) return null
   const advice = d.advice
+  const conflicts = d.conflicts ?? []
   return (
     <Card className="mt-6 mb-5" title={<><Bot size={14} /> {tr('Supervisory AI')}</>}
       action={a.enabled && can('incident.work') ? (
@@ -487,6 +488,13 @@ export function SupervisorCard() {
           </span>
         ))}
       </div>
+      {conflicts.length ? (
+        <ul className="mb-3 space-y-1 rounded-md bg-amber-50 p-2 text-[12.5px] text-amber-800 ring-1 ring-amber-200">
+          {conflicts.map((c) => (
+            <li key={c.place}><b>Conflict at {c.place}:</b> more water: {c.more.join('; ')} | less water: {c.less.join('; ')}. Check {c.check_first} first; engineer decides.</li>
+          ))}
+        </ul>
+      ) : <p className="mb-3 text-[12px] text-slate-500">Conflict check: no opposite flags or advice found.</p>}
       {advice?.summary && <p className="mb-2 text-[13.5px] font-medium text-ink">{advice.summary}</p>}
       {!!advice?.actions.length && (
         <ol className="mb-3 list-decimal space-y-1 pl-5 text-[12.5px] text-slate-600">
