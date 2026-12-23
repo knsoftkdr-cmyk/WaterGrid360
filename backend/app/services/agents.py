@@ -18,6 +18,7 @@ from typing import Any, Callable
 
 from psycopg.types.json import Jsonb
 
+from .messages import agent_messages
 from .agent_tools import DECLARATIONS, FLAG, AgentTools, dispatch, ist
 from .verify import check_numbers
 
@@ -213,9 +214,22 @@ class Agent:
         self.fns = dispatch(self.tools)
 
     # ---------------------------------------------------------------- core loop
-    def _system(self) -> str:
+    def _messages_for(self, area: str | None) -> str:
+        """What other agents found at the same places as this agent's own findings."""
+        if not area:
+            return ""
+        try:
+            with self.conn.transaction():
+                items = self.tools.supervisor_status()["items"]
+        except Exception:
+            log.exception("agent messages could not be read")
+            return ""
+        got = [m for m in agent_messages(items) if m["to"] == area]
+        return "\n\nMessages from other agents about the same places:\n" + json.dumps(got)[:4000] if got else ""
+
+    def _system(self, area: str | None = None) -> str:
         """The strict rules plus shared memory, for the advice agents."""
-        rules = RULES.format(now=ist(self.tools.data_now()))
+        rules = RULES.format(now=ist(self.tools.data_now())) + self._messages_for(area)
         try:
             with self.conn.transaction():
                 memory = self.tools.shared_memory()
@@ -405,7 +419,7 @@ class Agent:
             raise AgentError("No tank needs attention now")
         usage = {"in": 0, "out": 0}
         try:
-            resp = self.llm({"systemInstruction": {"parts": [{"text": self._system()}]},
+            resp = self.llm({"systemInstruction": {"parts": [{"text": self._system("Tanks")}]},
                              "contents": [{"role": "user", "parts": [{"text": TANK_TASK + json.dumps(watch, default=str)}]}],
                              "generationConfig": {"temperature": 0.2, "responseMimeType": "application/json"}})
             meta = resp.get("usageMetadata") or {}
@@ -429,7 +443,7 @@ class Agent:
         status = self.tools.water_quality_status()
         usage = {"in": 0, "out": 0}
         try:
-            resp = self.llm({"systemInstruction": {"parts": [{"text": self._system()}]},
+            resp = self.llm({"systemInstruction": {"parts": [{"text": self._system("Water quality")}]},
                              "contents": [{"role": "user", "parts": [{"text": QUALITY_TASK + json.dumps(status["readings"], default=str)}]}],
                              "generationConfig": {"temperature": 0.2, "responseMimeType": "application/json"}})
             meta = resp.get("usageMetadata") or {}
@@ -453,7 +467,7 @@ class Agent:
         status = self.tools.treatment_status()
         usage = {"in": 0, "out": 0}
         try:
-            resp = self.llm({"systemInstruction": {"parts": [{"text": self._system()}]},
+            resp = self.llm({"systemInstruction": {"parts": [{"text": self._system("Treatment")}]},
                              "contents": [{"role": "user", "parts": [{"text": TREATMENT_TASK + json.dumps(status["checks"])}]}],
                              "generationConfig": {"temperature": 0.2, "responseMimeType": "application/json"}})
             meta = resp.get("usageMetadata") or {}
@@ -478,7 +492,7 @@ class Agent:
             raise AgentError("No station has real energy meter data")
         usage = {"in": 0, "out": 0}
         try:
-            resp = self.llm({"systemInstruction": {"parts": [{"text": self._system()}]},
+            resp = self.llm({"systemInstruction": {"parts": [{"text": self._system("Energy")}]},
                              "contents": [{"role": "user", "parts": [{"text": ENERGY_TASK + json.dumps(status["stations"])}]}],
                              "generationConfig": {"temperature": 0.2, "responseMimeType": "application/json"}})
             meta = resp.get("usageMetadata") or {}
@@ -503,7 +517,7 @@ class Agent:
             raise AgentError("No metered supply points found")
         usage = {"in": 0, "out": 0}
         try:
-            resp = self.llm({"systemInstruction": {"parts": [{"text": self._system()}]},
+            resp = self.llm({"systemInstruction": {"parts": [{"text": self._system("Distribution")}]},
                              "contents": [{"role": "user", "parts": [{"text": DISTRIBUTION_TASK + json.dumps(status["points"])}]}],
                              "generationConfig": {"temperature": 0.2, "responseMimeType": "application/json"}})
             meta = resp.get("usageMetadata") or {}
@@ -526,7 +540,7 @@ class Agent:
         status = self.tools.leakage_status()
         usage = {"in": 0, "out": 0}
         try:
-            resp = self.llm({"systemInstruction": {"parts": [{"text": self._system()}]},
+            resp = self.llm({"systemInstruction": {"parts": [{"text": self._system("Leakage")}]},
                              "contents": [{"role": "user", "parts": [{"text": LEAKAGE_TASK + json.dumps(status["items"])}]}],
                              "generationConfig": {"temperature": 0.2, "responseMimeType": "application/json"}})
             meta = resp.get("usageMetadata") or {}
@@ -551,7 +565,7 @@ class Agent:
             raise AgentError("No pressure sensors found")
         usage = {"in": 0, "out": 0}
         try:
-            resp = self.llm({"systemInstruction": {"parts": [{"text": self._system()}]},
+            resp = self.llm({"systemInstruction": {"parts": [{"text": self._system("Pressure")}]},
                              "contents": [{"role": "user", "parts": [{"text": PRESSURE_TASK + json.dumps(status["sensors"])}]}],
                              "generationConfig": {"temperature": 0.2, "responseMimeType": "application/json"}})
             meta = resp.get("usageMetadata") or {}

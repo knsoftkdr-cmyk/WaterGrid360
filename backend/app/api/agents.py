@@ -3,6 +3,7 @@ from pydantic import BaseModel, Field
 
 from ..config import get_settings
 from ..services.conflicts import find_conflicts
+from ..services.messages import agent_messages
 from ..services.agent_tools import AgentTools
 from ..services.agents import Agent, AgentError, SuggestionRepo, latest_run
 from ..services.ai_gateway import gateway_caller, stats as gateway_stats
@@ -233,7 +234,7 @@ def supervisor(conn=Depends(get_conn)) -> dict:
     advice = {area: (latest_run(conn, agent) or {}).get("actions", []) for area, agent in (
         ("Water quality", "water_quality"), ("Tanks", "tank"), ("Distribution", "distribution"), ("Pressure", "pressure"),
         ("Leakage", "leakage"), ("Treatment", "treatment"), ("Energy", "energy"))}
-    return {**status, "conflicts": find_conflicts(status["items"], advice), "advice": latest_run(conn, "supervisor")}
+    return {**status, "messages": agent_messages(status["items"]), "conflicts": find_conflicts(status["items"], advice), "advice": latest_run(conn, "supervisor")}
 
 
 @router.post("/agents/supervisor")

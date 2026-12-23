@@ -488,6 +488,13 @@ export function SupervisorCard() {
           </span>
         ))}
       </div>
+      {d.messages?.length ? (
+        <ul className="mb-3 max-h-32 space-y-0.5 overflow-y-auto text-[12px] text-slate-600">
+          {d.messages.map((m) => (
+            <li key={`${m.from}-${m.to}-${m.place}`}><b className="font-semibold text-ink">{m.from} → {m.to}</b> ({m.place}): {m.text}</li>
+          ))}
+        </ul>
+      ) : <p className="mb-3 text-[12px] text-slate-500">Agent messages: no place is flagged by two agents.</p>}
       {conflicts.length ? (
         <ul className="mb-3 space-y-1 rounded-md bg-amber-50 p-2 text-[12.5px] text-amber-800 ring-1 ring-amber-200">
           {conflicts.map((c) => (
