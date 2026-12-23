@@ -1,4 +1,5 @@
 import { AccuracyCard } from '../components/AccuracyCard'
+import { ShadowCard } from '../components/ShadowCard'
 import { ForecastCard } from '../components/ForecastCard'
 import { ReplayCard } from '../components/ReplayCard'
 import { AlertTriangle, BarChart3, Download, Droplets, Gauge, Info, Zap } from 'lucide-react'
@@ -155,6 +156,7 @@ function Body({ d }: { d: Operations }) {
       <PressureCard />
       <ForecastCard />
       <AccuracyCard />
+      <ShadowCard />
       <ReplayCard />
       <Card title="Pump stations, day by day">
         <StationTable stations={real} />

@@ -617,6 +617,7 @@ export const agents = {
   newQualityAdvice: () => send<QualityAdvice>('POST', '/api/v1/agents/water-quality'),
   forecast: () => get<Forecast>('/api/v1/analytics/forecast'),
   accuracy: () => get<Accuracy>('/api/v1/agents/accuracy'),
+  shadow: () => get<Shadow>('/api/v1/agents/shadow'),
   replay: (days: number) => get<Replay>(`/api/v1/agents/replay?days=${days}`),
   tanks: () => get<Tanks>('/api/v1/agents/tanks'),
   newTankAdvice: () => send<TankAdvice>('POST', '/api/v1/agents/tanks'),
@@ -754,6 +755,7 @@ export type Leakage = { data_as_of: string; day: string; items: LeakItem[]; advi
 export type PressureSensor = { id: string; name: string; sensor: string; state: 'low' | 'high' | 'no_data' | 'normal'; bar: number | null; usual: number | null; change_pct: number | null; note: string | null }
 export type PressureAdvice = { run_id: string; summary: string; actions: { id: string; action: string }[]; data_as_of: string; model: string; created_by: string; created_at?: string }
 export type Pressure = { data_as_of: string; day: string; sensors: PressureSensor[]; advice: PressureAdvice | null }
+export type Shadow = { total: number; agreed: number; disagreed: number; waiting: number; with_outcome: number; cases: { ref: string; incident_status: string; ai: string; decision: 'pending' | 'accepted' | 'rejected'; note: string | null; actual: string | null }[] }
 export type SupervisorItem = { id: string; priority: number; area: string; name: string; detail: string }
 export type SupervisorAdvice = { run_id: string; summary: string; actions: { title: string; action: string }[]; data_as_of: string; model: string; created_by: string; created_at?: string }
 export type Supervisor = { messages: { from: string; to: string; place: string; text: string }[]; conflicts: { place: string; more: string[]; less: string[]; check_first: string }[]; data_as_of: string; items: SupervisorItem[]; areas: { area: string; failed: boolean; flagged: number; unknown: number; urgent?: number | null }[]; plan: string[]; plan_why?: Record<string, string>; advice: SupervisorAdvice | null }

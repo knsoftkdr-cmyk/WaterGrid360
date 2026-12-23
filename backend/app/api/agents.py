@@ -4,6 +4,7 @@ from pydantic import BaseModel, Field
 from ..config import get_settings
 from ..services.conflicts import find_conflicts
 from ..services.messages import agent_messages
+from ..services.shadow import shadow
 from ..services.agent_tools import AgentTools
 from ..services.agents import Agent, AgentError, SuggestionRepo, latest_run
 from ..services.ai_gateway import gateway_caller, stats as gateway_stats
@@ -263,6 +264,12 @@ def scenario_replay(days: int = Query(7, ge=1, le=30), conn=Depends(get_conn)) -
 def ai_accuracy(conn=Depends(get_conn)) -> dict:
     """AI accuracy monitoring: read-only."""
     return accuracy(conn)
+
+
+@router.get("/agents/shadow")
+def shadow_mode(conn=Depends(get_conn)) -> dict:
+    """AI shadow mode: read-only."""
+    return shadow(conn)
 
 
 @router.get("/agents/memory")
