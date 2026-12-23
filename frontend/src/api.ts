@@ -572,7 +572,8 @@ export const gis = {
 // ---------------------------------------------------------------- AI agents
 
 export type ToolCall = { tool: string; args: Record<string, unknown>; ok: boolean; chars: number; ms: number }
-export type AskAnswer = { run_id: string; answer: string; tools: ToolCall[]; model: string; data_as_of: string; verification?: { checked: number; not_found: string[] } }
+export type AskAnswer = { run_id: string; answer: string; tools: ToolCall[]; model: string; data_as_of: string; verification?: { checked: number; not_found: string[] }; second_model?: SecondCheck | null }
+export type SecondCheck = { model: string; verdict: 'agree' | 'disagree' | 'unsure' | 'unavailable'; reason: string }
 export type Suggestion = {
   id: string
   status: 'pending' | 'accepted' | 'rejected'

@@ -2,11 +2,11 @@ import { Bot, ChevronDown, Loader2, SendHorizontal, Sparkles, X } from 'lucide-r
 import { useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { useNavigate } from 'react-router-dom'
-import { agents, type ToolCall } from '../api'
+import { agents, type SecondCheck, type ToolCall } from '../api'
 import { useLoad } from '../hooks'
 import { getLang, tr } from '../i18n'
 
-type Msg = { role: 'user' | 'assistant'; text: string; tools?: ToolCall[]; error?: boolean; check?: { checked: number; not_found: string[] } }
+type Msg = { role: 'user' | 'assistant'; text: string; tools?: ToolCall[]; error?: boolean; check?: { checked: number; not_found: string[] }; second?: SecondCheck | null }
 
 const EXAMPLES_TE = [
   'గత 7 రోజుల్లో యాడికి పంప్ హౌస్ ఒక్క m³ కు ఎంత విద్యుత్ వాడింది?',
@@ -23,6 +23,11 @@ const EXAMPLES = [
 const TOOL_LABEL: Record<string, string> = {
   list_sites: 'site list', site_status: 'latest readings', tag_history: 'reading history', daily_operations: 'daily operations',
   list_alerts: 'alerts', list_incidents: 'incidents', incident_detail: 'incident', quality_issues: 'data-quality issues',
+}
+
+const SECOND_LABEL: Record<SecondCheck['verdict'], string> = {
+  agree: 'Second model agrees', disagree: 'Second model disagrees. Verify before acting',
+  unsure: 'Second model is not sure', unavailable: 'Second model check not available',
 }
 
 /** Floating "Ask WaterGrid" assistant. Answers come only from WaterGrid data through read-only tools. */
@@ -46,7 +51,7 @@ export function AskWaterGrid() {
     try {
       const r = await agents.ask(question, history, getLang())
       const tools = r?.tools ?? []
-      setMsgs((m) => [...m, { role: 'assistant', text: r?.answer || tr('No answer came back. Please ask again.'), tools, check: r?.verification }])
+      setMsgs((m) => [...m, { role: 'assistant', text: r?.answer || tr('No answer came back. Please ask again.'), tools, check: r?.verification, second: r?.second_model }])
       const opened = tools.find((t) => t.tool === 'open_page' && t.ok)
       if (opened) navigate(opened.args.page === 'overview' ? '/' : `/${opened.args.page}`)
     } catch (e) {
@@ -102,6 +107,11 @@ export function AskWaterGrid() {
                       {m.check.not_found.length
                         ? `Number check: not found in the data: ${m.check.not_found.join(', ')}. Verify before acting.`
                         : `Number check: all ${m.check.checked} numbers are in the data checked.`}
+                    </p>
+                  )}
+                  {m.second && (
+                    <p className={`mt-1 text-[11px] ${m.second.verdict === 'agree' ? 'text-emerald-700' : m.second.verdict === 'disagree' ? 'text-amber-700' : 'text-slate-500'}`}>
+                      {SECOND_LABEL[m.second.verdict]} ({m.second.model}){m.second.verdict !== 'agree' && m.second.reason ? `: ${m.second.reason}` : ''}
                     </p>
                   )}
                   {m.tools && m.tools.length > 0 && <Sources tools={m.tools} />}

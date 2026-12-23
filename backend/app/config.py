@@ -25,6 +25,8 @@ class Settings(BaseSettings):
     # AI agents (Gemini). The key stays in .env / the server environment and is never sent to the browser.
     gemini_api_key: str = ""
     gemini_model: str = "gemini-3.5-flash-lite"
+    # Task 50: a second model checks Ask WaterGrid answers. Empty = off. Uses one extra call per question.
+    gemini_verify_model: str = ""
     # E-mail for password reset links (SMTP; e.g. smtp.gmail.com, 587, a Gmail app password)
     smtp_host: str = ""
     smtp_port: int = 587

@@ -43,6 +43,15 @@ def get_llm():
     return gateway_caller(s.gemini_api_key.strip(), s.gemini_model), s.gemini_model
 
 
+def get_verifier():
+    """The second model (Task 50), or None when not set up or the same as the first model."""
+    s = get_settings()
+    model = s.gemini_verify_model.strip()
+    if not s.gemini_api_key.strip() or not model or model == s.gemini_model:
+        return None
+    return gateway_caller(s.gemini_api_key.strip(), model, timeout=30), model
+
+
 def get_conn(request: Request):
     with tenant_conn(request) as conn:
         yield conn
@@ -55,11 +64,12 @@ def status() -> dict:
 
 
 @router.post("/agents/ask")
-def ask(body: Ask, user: User = Depends(active_user), llm=Depends(get_llm), conn=Depends(get_conn)) -> dict:
+def ask(body: Ask, user: User = Depends(active_user), llm=Depends(get_llm), conn=Depends(get_conn),
+        verifier=Depends(get_verifier)) -> dict:
     """Ask WaterGrid: questions answered from WaterGrid data through read-only tools."""
     call, model = llm
     try:
-        return Agent(conn, call, model, get_settings().data_mode).ask(
+        return Agent(conn, call, model, get_settings().data_mode, verifier).ask(
             user.username, body.question.strip(), [h.model_dump() for h in body.history], body.language)
     except AgentError as exc:
         raise HTTPException(502, str(exc)) from exc

@@ -20,6 +20,7 @@ from psycopg.types.json import Jsonb
 
 from .messages import agent_messages
 from .agent_tools import DECLARATIONS, FLAG, AgentTools, dispatch, ist
+from .second_model import check_answer
 from .verify import check_numbers
 
 MAX_STEPS = 8
@@ -197,7 +198,9 @@ SHARED MEMORY:
 
 
 class Agent:
-    def __init__(self, conn, llm: Callable[[dict], dict], model: str, mode: str = "export"):
+    def __init__(self, conn, llm: Callable[[dict], dict], model: str, mode: str = "export",
+                 verifier: tuple | None = None):
+        self.verifier = verifier  # (caller, model name) of the second model, Task 50
         self.conn = conn
         self.sent: list[str] = []  # everything given to the model, for the number check
 
@@ -329,10 +332,14 @@ class Agent:
         except AgentError as exc:
             self._record("ask", actor, question, None, calls, usage, started, error=str(exc))
             raise
-        run_id = self._record("ask", actor, question, answer, calls, usage, started)
+        second = check_answer(*self.verifier, question, answer, self.seen) if self.verifier else None
+        saved = calls + ([{"tool": "second_model", "args": {}, "ok": second["verdict"] == "agree", "chars": 0,
+                           "ms": 0, **second}] if second else [])
+        run_id = self._record("ask", actor, question, answer, saved, usage, started)
         return {"run_id": run_id, "answer": answer, "tools": calls, "model": self.model,
                 "tokens": usage, "data_as_of": ist(self.tools.data_now()),
-                "verification": check_numbers(answer, self.seen)}
+                "verification": check_numbers(answer, self.seen),
+                "second_model": second}
 
     # ---------------------------------------------------------------- Incident Investigator
     def investigate(self, actor: str, ref: str) -> dict:
