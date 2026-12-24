@@ -10,10 +10,12 @@ Rules the agents are given and that the code enforces:
 
 from __future__ import annotations
 
+import hashlib
 import json
 import logging
 import re
 import time
+from pathlib import Path
 from typing import Any, Callable
 
 from psycopg.types.json import Jsonb
@@ -205,6 +207,18 @@ SHARED MEMORY:
 """
 
 
+def code_version(*names: str) -> str:
+    """Task 72: a short fingerprint of these files; it changes when any of them changes."""
+    digest = hashlib.sha256()
+    for name in names:
+        digest.update((Path(__file__).parent / name).read_bytes().replace(b"\r", b""))
+    return digest.hexdigest()[:8]
+
+
+VERSIONS = {"rules": code_version("agent_tools.py", "messages.py", "network_graph.py", "verify.py"),
+            "prompts": code_version("agents.py")}
+
+
 def explain_result(result: Any) -> dict:
     """Task 53: what a tool found, in a form the page can show."""
     if not isinstance(result, dict):
@@ -337,6 +351,7 @@ class Agent:
 
     def _record(self, agent: str, actor: str, question: str, output: str | None, calls: list, usage: dict,
                 started: float, error: str | None = None, incident_id=None) -> str:
+        calls = calls + [{"tool": "versions", "args": {}, "ok": True, "chars": 0, "ms": 0, **VERSIONS}]  # Task 72
         if output and not error:  # Task 49: every agent's answer is checked by code and the result kept
             chk = check_numbers(output, self.sent)
             calls = calls + [{"tool": "number_check", "args": {}, "ok": not chk["not_found"], "chars": 0, "ms": 0, **chk}]
@@ -381,6 +396,7 @@ class Agent:
         return {"run_id": run_id, "answer": answer, "tools": calls, "model": self.model,
                 "tokens": usage, "data_as_of": ist(self.tools.data_now()),
                 "verification": check_numbers(answer, self.seen),
+                "versions": VERSIONS,
                 "second_model": second}
 
     # ---------------------------------------------------------------- Incident Investigator
