@@ -38,7 +38,7 @@ def agent(llm):
 def test_loop_calls_tools_then_answers():
     llm = FakeLLM(model({"functionCall": {"name": "site_status", "args": {"site_code": "PH-EKKALURU"}}}),
                   model({"text": "Flow is 0. Sources: site_status"}))
-    text, calls, usage = agent(llm)._loop("ask", "task", [{"role": "user", "parts": [{"text": "flow?"}]}])
+    text, calls, usage = agent(llm)._loop("task", [{"role": "user", "parts": [{"text": "flow?"}]}])
     assert text.startswith("Flow is 0")
     assert calls[0]["tool"] == "site_status" and calls[0]["ok"]
     assert usage == {"in": 20, "out": 10}
@@ -55,7 +55,7 @@ def test_unknown_tool_and_bad_args_are_reported_to_the_model():
     llm = FakeLLM(model({"functionCall": {"name": "open_valve", "args": {}}},
                         {"functionCall": {"name": "site_status", "args": {"wrong": 1}}}),
                   model({"text": "I cannot do that."}))
-    _, calls, _ = agent(llm)._loop("ask", "task", [{"role": "user", "parts": [{"text": "open valve"}]}])
+    _, calls, _ = agent(llm)._loop("task", [{"role": "user", "parts": [{"text": "open valve"}]}])
     assert [c["ok"] for c in calls] == [False, False]
     parts = llm.payloads[1]["contents"][-2]["parts"]
     assert "Unknown tool" in parts[0]["functionResponse"]["response"]["result"]["error"]
@@ -64,7 +64,7 @@ def test_unknown_tool_and_bad_args_are_reported_to_the_model():
 def test_empty_answer_is_an_error():
     with pytest.raises(AgentError):
         agent(FakeLLM({"candidates": [{"finishReason": "SAFETY", "content": {}}]}))._loop(
-            "ask", "t", [{"role": "user", "parts": [{"text": "x"}]}])
+            "t", [{"role": "user", "parts": [{"text": "x"}]}])
 
 
 def test_suggestion_is_parsed_and_trimmed():
