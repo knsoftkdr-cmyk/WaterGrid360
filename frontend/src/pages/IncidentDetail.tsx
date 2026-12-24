@@ -106,6 +106,8 @@ export function IncidentDetail() {
 
           <EvidenceCheck i={i} />
 
+          <SimilarIncidents i={i} />
+
           <Card title={`Evidence (${i.evidence?.length ?? 0})`}>
             <ul className="space-y-2.5">
               {(i.evidence ?? []).map((e) => (
@@ -220,6 +222,33 @@ export function IncidentDetail() {
         </div>
       </div>
     </>
+  )
+}
+
+type PastIncident = {
+  ref: string; title: string; resolution: string | null; approved_by: string; closed_at: string | null
+  site_name: string | null; same_site: boolean; same_type: boolean; evidence_count: number
+}
+
+/** Task 67: approved and closed incidents like this one. */
+function SimilarIncidents({ i }: { i: Incident }) {
+  const { nameOf } = usePeople()
+  const list = (i as Incident & { similar?: PastIncident[] }).similar ?? []
+  return (
+    <Card title={`Similar past incidents (${list.length})`}>
+      <ul className="space-y-2.5">
+        {list.map((p) => (
+          <li key={p.ref} className="rounded-lg border border-slate-100 bg-slate-50/60 p-3 text-[13px]">
+            <Link to={`/incidents/${p.ref}`} className="font-semibold text-water-600 hover:underline">{p.ref} · {p.title}</Link>
+            <div className="mt-1 whitespace-pre-wrap text-ink">What fixed it: {p.resolution ?? 'not recorded'}</div>
+            <div className="mt-0.5 text-[11px] text-slate-400">
+              {[p.same_site && 'same site', p.same_type && 'same type'].filter(Boolean).join(', ')} · {p.site_name ?? 'no site'} · {p.evidence_count} evidence · approved by {nameOf(p.approved_by)}{p.closed_at && ` · ${formatIST(p.closed_at)}`}
+            </div>
+          </li>
+        ))}
+        {!list.length && <li className="text-[13px] text-slate-400">No approved past incident for this site or type yet.</li>}
+      </ul>
+    </Card>
   )
 }
 

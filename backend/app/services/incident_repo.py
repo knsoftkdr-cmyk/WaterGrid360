@@ -73,10 +73,25 @@ class IncidentRepo:
             (row["id"],),
         ).fetchall()
         row["check"] = self._check(row)
+        row["similar"] = self._similar(row)
         row["work_orders"] = self.conn.execute(
             "select id, ref, task, assigned_to, due_at, status, created_by, created_at, done_by, done_at, done_note "
             "from wg.work_order where incident_id = %s order by created_at, ref", (row["id"],)).fetchall()
         return row
+
+    def _similar(self, row: dict):
+        """Task 67: verified knowledge = closed incidents approved by a second person, same site or same type."""
+        return self.conn.execute(
+            """select i.ref, i.title, i.resolution, i.approved_by, i.closed_at, s.name as site_name,
+                      coalesce(s.code = %(site)s::text, false) as same_site, i.category = %(cat)s::text as same_type,
+                      (select count(*) from wg.incident_evidence e where e.incident_id = i.id) as evidence_count
+               from wg.incident i left join wg.site s on s.id = i.site_id
+               where i.id <> %(id)s and i.status = 'closed' and i.approved_by is not null
+                 and (s.code = %(site)s::text or i.category = %(cat)s::text)
+               order by coalesce(s.code = %(site)s::text, false) desc, (i.category = %(cat)s::text) desc,
+                        i.closed_at desc
+               limit 5""",
+            {"id": row["id"], "site": row["site_code"], "cat": row["category"]}).fetchall()
 
     def _check(self, row: dict) -> dict:
         """Task 51: read-only comparison of an incident's evidence with the stored data."""
