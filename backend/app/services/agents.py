@@ -19,7 +19,8 @@ from typing import Any, Callable
 from psycopg.types.json import Jsonb
 
 from .messages import agent_messages
-from .agent_tools import DECLARATIONS, FLAG, AgentTools, dispatch, ist
+from .agent_permissions import allowed, declarations
+from .agent_tools import FLAG, AgentTools, dispatch, ist
 from .network_graph import network
 from .second_model import check_answer, second_call
 from .verify import check_numbers
@@ -252,7 +253,7 @@ class Agent:
             return rules
         return rules + MEMORY_NOTE + json.dumps(memory, default=str)[:8000]
 
-    def _loop(self, task: str, contents: list[dict], json_out: bool = False) -> tuple[str, list[dict], dict]:
+    def _loop(self, agent: str, task: str, contents: list[dict], json_out: bool = False) -> tuple[str, list[dict], dict]:
         system = RULES.format(now=ist(self.tools.data_now())) + "\n\n" + task
         calls: list[dict] = []
         self.seen: list[str] = []  # full tool results, for verification
@@ -264,7 +265,7 @@ class Agent:
                 "generationConfig": {"temperature": 0.2},
             }
             if step < MAX_STEPS:
-                payload["tools"] = [{"functionDeclarations": DECLARATIONS}]
+                payload["tools"] = [{"functionDeclarations": declarations(agent)}]
             else:  # out of steps: ask for the answer with what it has
                 contents.append({"role": "user", "parts": [{"text": "Stop calling tools and give your final answer now."}]})
             resp = self.llm(payload)
@@ -290,6 +291,8 @@ class Agent:
                 try:
                     if name not in self.fns:
                         raise LookupError(f"Unknown tool {name}")
+                    if name not in allowed(agent):  # Task 47: enforced here, not only by what the model is shown
+                        raise LookupError(f"The {agent} agent is not allowed to use {name}")
                     result = self.fns[name](**args)
                     ok = True
                 except (LookupError, TypeError, ValueError) as exc:
@@ -341,7 +344,7 @@ class Agent:
             else:
                 reply_in = "English"
             task = ASK_TASK + f"\nWrite this answer only in {reply_in}, whatever language earlier replies used."
-            answer, calls, usage = self._loop(task, contents)
+            answer, calls, usage = self._loop("ask", task, contents)
         except AgentError as exc:
             self._record("ask", actor, question, None, calls, usage, started, error=str(exc))
             raise
@@ -364,7 +367,7 @@ class Agent:
         calls: list = []
         usage: dict = {}
         try:
-            text, calls, usage = self._loop(INVESTIGATE_TASK.format(ref=inc["ref"]), contents)
+            text, calls, usage = self._loop("investigator", INVESTIGATE_TASK.format(ref=inc["ref"]), contents)
             content = parse_json(text)
             if content is None:  # one retry asking only for the JSON
                 fix = self.llm({"contents": [{"role": "user", "parts": [{"text":
@@ -632,7 +635,7 @@ class Agent:
         calls: list = []
         usage: dict = {}
         try:
-            text, calls, usage = self._loop(TRIAGE_TASK, contents)
+            text, calls, usage = self._loop("triage", TRIAGE_TASK, contents)
             c = parse_json(text)
             groups = []
             for g in (c or {}).get("groups") or []:
