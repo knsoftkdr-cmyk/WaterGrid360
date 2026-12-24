@@ -205,6 +205,23 @@ SHARED MEMORY:
 """
 
 
+def explain_result(result: Any) -> dict:
+    """Task 53: what a tool found, in a form the page can show."""
+    if not isinstance(result, dict):
+        return {}
+    lists = [(k, v) for k, v in result.items() if isinstance(v, list)]
+    if not lists:
+        return {}
+    name, rows = max(lists, key=lambda kv: len(kv[1]))
+    sites: list[str] = []
+    for row in rows:
+        if isinstance(row, dict):
+            site = row.get("site_name") or row.get("site") or row.get("site_code")
+            if isinstance(site, str) and site not in sites:
+                sites.append(site)
+    return {"found": f"{len(rows)} {name.replace('_', ' ')}", "sites": sites[:20]}
+
+
 class Agent:
     def __init__(self, conn, llm: Callable[[dict], dict], model: str, mode: str = "export",
                  verifier: tuple | None = None):
@@ -310,6 +327,7 @@ class Agent:
                 if len(text) > MAX_TOOL_CHARS:
                     result = {"truncated": True, "partial_json": text[:MAX_TOOL_CHARS]}
                 calls.append({"tool": name, "args": args, "ok": ok, "chars": len(text),
+                              **(explain_result(json.loads(text)) if ok else {}),  # Task 53
                               "ms": int((time.monotonic() - started) * 1000),
                               **({"flagged_text": True} if FLAG in text else {})})  # audit: suspicious user text seen
                 replies.append({"functionResponse": {"name": name, "response": {"result": result}}})

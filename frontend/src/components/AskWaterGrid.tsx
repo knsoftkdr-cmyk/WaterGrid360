@@ -6,7 +6,7 @@ import { agents, type SecondCheck, type ToolCall } from '../api'
 import { useLoad } from '../hooks'
 import { getLang, tr } from '../i18n'
 
-type Msg = { role: 'user' | 'assistant'; text: string; tools?: ToolCall[]; error?: boolean; check?: { checked: number; not_found: string[] }; second?: SecondCheck | null }
+type Msg = { role: 'user' | 'assistant'; text: string; tools?: ToolCall[]; error?: boolean; check?: { checked: number; not_found: string[] }; second?: SecondCheck | null; asOf?: string }
 
 const EXAMPLES_TE = [
   'గత 7 రోజుల్లో యాడికి పంప్ హౌస్ ఒక్క m³ కు ఎంత విద్యుత్ వాడింది?',
@@ -51,7 +51,7 @@ export function AskWaterGrid() {
     try {
       const r = await agents.ask(question, history, getLang())
       const tools = r?.tools ?? []
-      setMsgs((m) => [...m, { role: 'assistant', text: r?.answer || tr('No answer came back. Please ask again.'), tools, check: r?.verification, second: r?.second_model }])
+      setMsgs((m) => [...m, { role: 'assistant', text: r?.answer || tr('No answer came back. Please ask again.'), tools, check: r?.verification, second: r?.second_model, asOf: (r as { data_as_of?: string })?.data_as_of }])
       const opened = tools.find((t) => t.tool === 'open_page' && t.ok)
       if (opened) navigate(opened.args.page === 'overview' ? '/' : `/${opened.args.page}`)
     } catch (e) {
@@ -114,7 +114,7 @@ export function AskWaterGrid() {
                       {SECOND_LABEL[m.second.verdict]} ({m.second.model}){m.second.verdict !== 'agree' && m.second.reason ? `: ${m.second.reason}` : ''}
                     </p>
                   )}
-                  {m.tools && m.tools.length > 0 && <Sources tools={m.tools} />}
+                  {m.tools && m.tools.length > 0 && <Sources tools={m.tools} asOf={m.asOf} />}
                 </div>
               </div>
             ))}
@@ -144,7 +144,7 @@ function argText(args: ToolCall['args'] | null | undefined): string {
   return vals.length ? ` · ${vals.join(', ')}` : ''
 }
 
-function Sources({ tools }: { tools: ToolCall[] }) {
+function Sources({ tools, asOf }: { tools: ToolCall[]; asOf?: string }) {
   const [open, setOpen] = useState(false)
   return (
     <div className="mt-2 border-t border-slate-100 pt-1.5">
@@ -153,9 +153,17 @@ function Sources({ tools }: { tools: ToolCall[] }) {
       </button>
       {open && (
         <ul className="mt-1 space-y-0.5 text-[11px] text-slate-500">
-          {tools.map((t, i) => (
-            <li key={i}>{t.ok ? '✓' : '✗'} {TOOL_LABEL[t.tool] ?? t.tool}{argText(t.args)}</li>
-          ))}
+          {asOf && <li>Data up to: {asOf}</li>}
+          {tools.map((t, i) => {
+            const x = t as ToolCall & { found?: string; sites?: string[]; repeat?: boolean }
+            return (
+              <li key={i}>
+                {x.repeat ? '↺ already checked:' : t.ok ? '✓' : '✗'} {TOOL_LABEL[t.tool] ?? t.tool}{argText(t.args)}
+                {x.found && <div className="pl-3">Found: {x.found}</div>}
+                {x.sites && x.sites.length > 0 && <div className="pl-3">Sites: {x.sites.join(', ')}</div>}
+              </li>
+            )
+          })}
         </ul>
       )}
     </div>
