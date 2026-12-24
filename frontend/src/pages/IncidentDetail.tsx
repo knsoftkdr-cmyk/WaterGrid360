@@ -104,6 +104,8 @@ export function IncidentDetail() {
 
           <WorkOrders i={i} busy={busy} run={run} working={working} />
 
+          <EvidenceCheck i={i} />
+
           <Card title={`Evidence (${i.evidence?.length ?? 0})`}>
             <ul className="space-y-2.5">
               {(i.evidence ?? []).map((e) => (
@@ -218,6 +220,38 @@ export function IncidentDetail() {
         </div>
       </div>
     </>
+  )
+}
+
+type CheckResult = {
+  files: number; changed: string[]; linked: boolean; single_tag: boolean
+  reading: { tag: string; unit: string | null; value: number; ts: string } | null
+}
+
+/** Task 51: does the evidence agree with what is stored? */
+function EvidenceCheck({ i }: { i: Incident }) {
+  const c = (i as Incident & { check?: CheckResult }).check
+  if (!c) return null
+  const has = (kind: string) => (i.evidence?.some((e) => e.kind === kind) ? 'added' : 'missing')
+  const r = c.reading
+  return (
+    <Card title="Evidence check">
+      <ul className="space-y-1.5 text-[13px]">
+        <li>
+          Alert reading: {r
+            ? <>found. {r.tag} was {r.value} {r.unit ?? ''} (saved {formatIST(r.ts)})</>
+            : !c.linked ? 'no alert is linked to this incident'
+            : !c.single_tag ? 'not checked, the alert is not for a single tag'
+            : 'not found in the stored data'}
+        </li>
+        <li>
+          Uploaded files: {!c.files ? 'none'
+            : c.changed.length ? <span className="text-red-700">changed since upload: {c.changed.join(', ')}</span>
+            : `${c.files} unchanged since upload`}
+        </li>
+        <li>Photo: {has('photo')}. Field note: {has('note')}. Manual reading: {has('reading')}.</li>
+      </ul>
+    </Card>
   )
 }
 

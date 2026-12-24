@@ -1,5 +1,7 @@
 """Storage for incidents, their timeline and evidence. Every change also goes to wg.audit_log."""
 
+import hashlib
+
 from psycopg.types.json import Jsonb
 
 from .incident_flow import SEVERITY_FROM_QUALITY, WorkflowError, plan
@@ -70,10 +72,38 @@ class IncidentRepo:
             "where e.incident_id = %s order by e.at, e.id",
             (row["id"],),
         ).fetchall()
+        row["check"] = self._check(row)
         row["work_orders"] = self.conn.execute(
             "select id, ref, task, assigned_to, due_at, status, created_by, created_at, done_by, done_at, done_note "
             "from wg.work_order where incident_id = %s order by created_at, ref", (row["id"],)).fetchall()
         return row
+
+    def _check(self, row: dict) -> dict:
+        """Task 51: read-only comparison of an incident's evidence with the stored data."""
+        files = self.conn.execute(
+            "select f.filename, f.sha256, f.data from wg.evidence_file f "
+            "join wg.incident_evidence e on e.id = f.evidence_id where e.incident_id = %s", (row["id"],)
+        ).fetchall()
+        changed = [f["filename"] for f in files
+                   if hashlib.sha256(bytes(f["data"])).hexdigest() != (f["sha256"] or "").strip().lower()]
+        alert = reading = None
+        if row["quality_issue_id"]:
+            alert = self.conn.execute(
+                "select t.num, t.name, t.unit, i.started_at from wg.quality_issue i "
+                "left join wg.tag t on t.id = i.tag_id where i.id = %s", (row["quality_issue_id"],)).fetchone()
+        if alert is None:
+            alert = self.conn.execute(
+                "select t.num, t.name, t.unit, a.started_at from wg.alert a "
+                "left join wg.tag t on t.id = a.tag_id where a.incident_id = %s order by a.started_at limit 1",
+                (row["id"],)).fetchone()
+        if alert and alert["num"] is not None:
+            r = self.conn.execute(
+                "select ts, value from wg.observation where tag_num = %s and ts <= %s order by ts desc limit 1",
+                (alert["num"], alert["started_at"])).fetchone()
+            if r:
+                reading = {"tag": alert["name"], "unit": alert["unit"], "value": r["value"], "ts": r["ts"].isoformat()}
+        return {"files": len(files), "changed": changed, "linked": alert is not None,
+                "single_tag": bool(alert and alert["num"] is not None), "reading": reading}
 
     def create(self, *, title: str, severity: str, category: str, actor: str, description: str | None = None,
                site_code: str | None = None, device_code: str | None = None, quality_issue_id: str | None = None,
