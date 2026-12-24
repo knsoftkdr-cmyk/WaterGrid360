@@ -81,6 +81,19 @@ def acknowledge(alert_id: str, body: Ack, user: User = Depends(require("alerts.a
     return row
 
 
+class Verdict(BaseModel):
+    false_alarm: bool
+
+
+@router.post("/alerts/{alert_id}/verdict")
+def verdict(alert_id: str, body: Verdict, user: User = Depends(require("alerts.acknowledge")),
+            repo: AlertRepo = Depends(get_alert_repo)) -> dict:
+    row = repo.verdict(alert_id, user.username, body.false_alarm)
+    if row is None:
+        raise HTTPException(404, "Alert not found")
+    return row
+
+
 @router.post("/alerts/{alert_id}/incident")
 def open_incident(alert_id: str, user: User = Depends(require("incident.create")),
                   repo: AlertRepo = Depends(get_alert_repo)) -> dict:

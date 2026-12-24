@@ -304,11 +304,15 @@ def _fmt(v: float | None, digits: int = 2) -> str:
 
 
 # ================================================================== API storage
+VERDICT = ("(select e.action from wg.alert_event e where e.alert_id = a.id "
+           "and e.action in ('marked real', 'marked false alarm') order by e.at desc, e.id desc limit 1)")
+
 ALERT_SELECT = """
     select a.id, a.rule_code, r.name rule_name, a.severity, a.status, a.message, a.value, a.worst_value,
            a.started_at, a.raised_at, a.cleared_at, a.acknowledged_by, a.acknowledged_at, a.detail,
            a.last_evaluated_at, s.code site_code, s.name site_name, d.code device_code, t.code tag_code,
-           i.id incident_id, i.ref incident_ref, i.status incident_status
+           i.id incident_id, i.ref incident_ref, i.status incident_status,
+           """ + VERDICT + """ verdict
     from wg.alert a join wg.alert_rule r on r.code = a.rule_code
     left join wg.site s on s.id = a.site_id left join wg.device d on d.id = a.device_id
     left join wg.tag t on t.id = a.tag_id left join wg.incident i on i.id = a.incident_id
@@ -358,6 +362,18 @@ class AlertRepo:
             self._audit(actor, "acknowledge", str(row["id"]), {"note": note})
         return self.get(alert_id)
 
+    def verdict(self, alert_id: str, actor: str, false_alarm: bool) -> dict | None:
+        """Task 55: record what a person found. The latest mark counts; nothing else changes."""
+        with self.conn.transaction():
+            row = self.conn.execute("select id from wg.alert where id::text = %s", (alert_id,)).fetchone()
+            if row is None:
+                return None
+            action = "marked false alarm" if false_alarm else "marked real"
+            self.conn.execute("insert into wg.alert_event(alert_id, actor, action, note) values (%s, %s, %s, null)",
+                              (row["id"], actor, action))
+            self._audit(actor, action, str(row["id"]), {})
+        return self.get(alert_id)
+
     def open_incident(self, alert_id: str, actor: str) -> dict | None:
         a = self.conn.execute(
             "select a.id, a.incident_id, a.severity, a.message, a.rule_code, r.name, r.kind, r.quantity, "
@@ -385,7 +401,8 @@ class AlertRepo:
 
     def rules(self) -> list[dict]:
         return self.conn.execute(
-            "select r.*, (select count(*) from wg.alert a where a.rule_code = r.code and a.status <> 'cleared') open_alerts "
+            "select r.*, (select count(*) from wg.alert a where a.rule_code = r.code and a.status <> 'cleared') open_alerts, "
+            f"(select count(*) from wg.alert a where a.rule_code = r.code and {VERDICT} = 'marked false alarm') false_alarms "
             "from wg.alert_rule r order by case r.severity when 'critical' then 0 when 'warning' then 1 else 2 end, r.name"
         ).fetchall()
 

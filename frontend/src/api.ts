@@ -537,6 +537,7 @@ export const alerts = {
   list: (status = 'open') => get<AlertRow[]>(`/api/v1/alerts${qs({ status })}`),
   get: (id: string) => get<AlertRow>(`/api/v1/alerts/${enc(id)}`),
   acknowledge: (id: string, note?: string) => send<AlertRow>('POST', `/api/v1/alerts/${enc(id)}/acknowledge`, { note }),
+  verdict: (id: string, false_alarm: boolean) => send<AlertRow>('POST', `/api/v1/alerts/${enc(id)}/verdict`, { false_alarm }),
   openIncident: (id: string) => send<AlertRow>('POST', `/api/v1/alerts/${enc(id)}/incident`),
   rules: () => get<AlertRule[]>('/api/v1/alerts/rules'),
   updateRule: (code: string, body: Partial<AlertRule>) => send<AlertRule>('PATCH', `/api/v1/alerts/rules/${enc(code)}`, body),

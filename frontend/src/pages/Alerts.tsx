@@ -127,6 +127,18 @@ function AlertList() {
                     <td className="pr-3">
                       <span className={`${chip} ${STATUS[a.status]}`}>{a.status}</span>
                       {a.acknowledged_by && <p className="mt-0.5 text-[11px] text-slate-400">by {nameOf(a.acknowledged_by)}</p>}
+                      {(() => {
+                        const v = (a as AlertRow & { verdict?: string | null }).verdict
+                        return (
+                          <div className="mt-1 flex gap-1">
+                            {([['Real', false, 'marked real'], ['False alarm', true, 'marked false alarm']] as const).map(([label, isFalse, mark]) => (
+                              <button key={label} type="button" aria-pressed={v === mark} disabled={!can('alerts.acknowledge') || busy === a.id + 'v'}
+                                onClick={() => run(a.id + 'v', async () => { await alerts.verdict(a.id, isFalse) }, `Marked: ${label}`)}
+                                className={`whitespace-nowrap rounded-md border px-1.5 py-0.5 text-[11px] ${v === mark ? 'border-navy bg-navy text-white' : 'border-slate-200 text-slate-600 hover:bg-slate-50'}`}>{label}</button>
+                            ))}
+                          </div>
+                        )
+                      })()}
                     </td>
                     <td className="pr-3">
                       {a.incident_ref
@@ -252,6 +264,9 @@ function RuleRow({ rule, editable, onSaved }: { rule: AlertRule; editable: boole
           <p className="font-medium text-ink">{rule.name}</p>
           <p className="max-w-xs text-[11px] text-slate-500">{rule.description}</p>
           {rule.open_alerts > 0 && <p className="mt-0.5 inline-flex items-center gap-1 text-[11px] text-red-600"><Bell size={11} />{rule.open_alerts} open</p>}
+          {((rule as AlertRule & { false_alarms?: number }).false_alarms ?? 0) > 0 && (
+            <p className="mt-0.5 text-[11px] text-amber-700">{(rule as AlertRule & { false_alarms?: number }).false_alarms} marked false alarm. Check the limit.</p>
+          )}
         </td>
         <td className="pr-3 text-slate-600">{KIND_TEXT[rule.kind]}{rule.quantity && rule.kind !== 'state_on' ? ` (${rule.quantity})` : ''}</td>
         <td className="pr-3">{numeric ? <input type="number" step="any" disabled={!editable} value={d.threshold ?? ''} onChange={(e) => set('threshold', num(e.target.value))} className={input} /> : <span className="text-slate-400">on</span>}</td>
