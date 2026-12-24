@@ -257,13 +257,16 @@ class Agent:
         calls: list[dict] = []
         self.seen: list[str] = []  # full tool results, for verification
         usage = {"in": 0, "out": 0}
+        asked: set[str] = set()  # Task 46: tool calls already made in this run
+        stuck = False  # Task 46: the last step asked only for things it already had
+        repeat_note = {"note": "You already made this exact call. Use the earlier result; do not call it again."}
         for step in range(MAX_STEPS + 1):
             payload: dict[str, Any] = {
                 "systemInstruction": {"parts": [{"text": system}]},
                 "contents": contents,
                 "generationConfig": {"temperature": 0.2},
             }
-            if step < MAX_STEPS:
+            if step < MAX_STEPS and not stuck:
                 payload["tools"] = [{"functionDeclarations": DECLARATIONS}]
             else:  # out of steps: ask for the answer with what it has
                 contents.append({"role": "user", "parts": [{"text": "Stop calling tools and give your final answer now."}]})
@@ -284,8 +287,16 @@ class Agent:
                 text = "".join(p.get("text", "") for p in content["parts"] if not p.get("thought")).strip()
                 return text, calls, usage
             replies = []
+            fresh = 0
             for fc in fcalls:
                 name, args = fc.get("name"), fc.get("args") or {}
+                key = json.dumps([name, args], sort_keys=True, default=str)
+                if key in asked:  # Task 46: do not run it again
+                    calls.append({"tool": name, "args": args, "ok": False, "chars": 0, "ms": 0, "repeat": True})
+                    replies.append({"functionResponse": {"name": name, "response": {"result": repeat_note}}})
+                    continue
+                asked.add(key)
+                fresh += 1
                 started = time.monotonic()
                 try:
                     if name not in self.fns:
@@ -303,6 +314,7 @@ class Agent:
                               **({"flagged_text": True} if FLAG in text else {})})  # audit: suspicious user text seen
                 replies.append({"functionResponse": {"name": name, "response": {"result": result}}})
             contents.append({"role": "user", "parts": replies})
+            stuck = fresh == 0
         raise AgentError("The agent did not finish")
 
     def _record(self, agent: str, actor: str, question: str, output: str | None, calls: list, usage: dict,
