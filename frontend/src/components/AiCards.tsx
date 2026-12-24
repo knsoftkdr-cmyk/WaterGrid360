@@ -23,6 +23,25 @@ function Md({ text }: { text: string }) {
   )
 }
 
+/** Task 53: what data an agent card used, the fixed rule behind it, and what the AI adds. */
+function Why({ data, rule, upTo }: { data: string; rule: string; upTo?: string }) {
+  const [open, setOpen] = useState(false)
+  return (
+    <div className="mb-2 text-[11.5px] text-slate-500">
+      <button type="button" onClick={() => setOpen(!open)} className="flex items-center gap-1 text-slate-400 hover:text-slate-600">
+        <ChevronDown size={12} className={open ? 'rotate-180' : ''} /> How was this decided?
+      </button>
+      {open && (
+        <ul className="mt-1 list-disc space-y-0.5 pl-5">
+          <li>Data used: {data}{upTo ? ` (up to ${upTo})` : ''}</li>
+          <li>Rule: {rule}</li>
+          <li>The AI only writes the summary and suggested actions. It does not change the states.</li>
+        </ul>
+      )}
+    </div>
+  )
+}
+
 function useAgentRun<T>(load: () => Promise<T | null>, make: () => Promise<unknown>) {
   const [tick, setTick] = useState(0)
   const res = useLoad(load, tick)
@@ -117,6 +136,7 @@ export function TankCard() {
       action={a.enabled && can('incident.work') && attention.length ? <RunButton busy={a.busy} has={!!advice} onClick={a.run} label="Get AI advice" /> : null}>
       {a.err && <Notice kind="error">{a.err}</Notice>}
       <p className="mb-2 text-[12.5px] text-slate-600">{attention.length} of {d.tanks.length} tanks need attention · data up to {d.data_as_of}</p>
+      <Why data="tank and sump level readings" rule="Fixed rules set each tank state. A tank needs attention if it is not OK or may run low within 12 hours." upTo={d.data_as_of} />
       {advice?.summary && <p className="mb-2 text-[13.5px] font-medium text-ink">{advice.summary}</p>}
       <ul className="divide-y divide-slate-100">
         {shown.map((t) => {
@@ -165,6 +185,7 @@ export function QualityCard() {
       action={a.enabled && can('incident.work') ? <RunButton busy={a.busy} has={!!advice} onClick={a.run} label="Get AI advice" /> : null}>
       {a.err && <Notice kind="error">{a.err}</Notice>}
       <p className="mb-2 text-[12.5px] text-slate-600">{attention.length} of {d.readings.length} readings need attention · data up to {d.data_as_of}</p>
+      <Why data="water quality readings" rule="Fixed rules check each reading against its limit and mark suspect or old readings." upTo={d.data_as_of} />
       {advice?.summary && <p className="mb-2 text-[13.5px] font-medium text-ink">{advice.summary}</p>}
       <ul className="divide-y divide-slate-100">
         {d.readings.map((r) => {
@@ -209,6 +230,7 @@ export function TreatmentCard() {
       action={a.enabled && can('incident.work') ? <RunButton busy={a.busy} has={!!advice} onClick={a.run} label="Get AI advice" /> : null}>
       {a.err && <Notice kind="error">{a.err}</Notice>}
       <p className="mb-2 text-[12.5px] text-slate-600">{d.checks.filter((c) => c.state !== 'ok').length} of {d.checks.length} checks need attention · data up to {d.data_as_of}</p>
+      <Why data="treatment plant readings" rule="Fixed rules mark each plant check as OK, attention or not enough data." upTo={d.data_as_of} />
       {advice?.summary && <p className="mb-2 text-[13.5px] font-medium text-ink">{advice.summary}</p>}
       <ul className="divide-y divide-slate-100">
         {d.checks.map((c) => {
@@ -249,6 +271,7 @@ export function EnergyCard() {
       action={a.enabled && can('incident.work') && d.stations.length ? <RunButton busy={a.busy} has={!!advice} onClick={a.run} label="Get AI advice" /> : null}>
       {a.err && <Notice kind="error">{a.err}</Notice>}
       <p className="mb-2 text-[12.5px] text-slate-600">{d.stations.filter((s) => s.state === 'high').length} of {d.stations.length} stations use more than {d.high_pct}% above their usual energy per m³ (last 14 days)</p>
+      <Why data="energy used and water pumped at each station" rule={`A station is compared with its own usual energy per m³. High means more than ${d.high_pct}% above usual.`} upTo={d.data_as_of} />
       {advice?.summary && <p className="mb-2 text-[13.5px] font-medium text-ink">{advice.summary}</p>}
       <ul className="divide-y divide-slate-100">
         {d.stations.map((s) => {
@@ -294,6 +317,7 @@ export function DistributionCard() {
       action={a.enabled && can('incident.work') && d.points.length ? <RunButton busy={a.busy} has={!!advice} onClick={a.run} label="Get AI advice" /> : null}>
       {a.err && <Notice kind="error">{a.err}</Notice>}
       <p className="mb-2 text-[12.5px] text-slate-600">{flagged} of {d.points.length} supply points had zero or low supply on {d.day}</p>
+      <Why data="daily volume at each supply point" rule="The latest full day is compared with the same point's usual daily volume." upTo={d.day} />
       {advice?.summary && <p className="mb-2 text-[13.5px] font-medium text-ink">{advice.summary}</p>}
       <ul className="divide-y divide-slate-100">
         {d.points.map((p) => {
@@ -336,6 +360,7 @@ export function LeakageCard() {
       action={a.enabled && can('incident.work') && d.items.length ? <RunButton busy={a.busy} has={!!advice} onClick={a.run} label="Get AI advice" /> : null}>
       {a.err && <Notice kind="error">{a.err}</Notice>}
       <p className="mb-2 text-[12.5px] text-slate-600">{d.items.filter((x) => x.state === 'investigate').length} of {d.items.length} checks need investigation (data up to {d.day}). No leak is confirmed.</p>
+      <Why data="water balance between meters and night flow" rule="Fixed rules mark each check as investigate, insufficient evidence or normal. No leak is confirmed." upTo={d.day} />
       {advice?.summary && <p className="mb-2 text-[13.5px] font-medium text-ink">{advice.summary}</p>}
       <ul className="divide-y divide-slate-100">
         {d.items.map((x) => {
@@ -378,6 +403,7 @@ export function PressureCard() {
       action={a.enabled && can('incident.work') && d.sensors.length ? <RunButton busy={a.busy} has={!!advice} onClick={a.run} label="Get AI advice" /> : null}>
       {a.err && <Notice kind="error">{a.err}</Notice>}
       <p className="mb-2 text-[12.5px] text-slate-600">{d.sensors.filter((s) => s.state === 'low' || s.state === 'high').length} of {d.sensors.length} sensors are away from their usual pressure on {d.day}. Pumps and plant only, not the village network.</p>
+      <Why data="pressure sensors at pumps and the plant" rule="The latest full day is compared with the same sensor's usual pressure." upTo={d.day} />
       {advice?.summary && <p className="mb-2 text-[13.5px] font-medium text-ink">{advice.summary}</p>}
       <ul className="divide-y divide-slate-100">
         {d.sensors.map((s) => {
@@ -502,6 +528,7 @@ export function SupervisorCard() {
           ))}
         </ul>
       ) : <p className="mb-3 text-[12px] text-slate-500">Conflict check: no opposite flags or advice found.</p>}
+      <Why data="findings of the other agents" rule="Each finding comes from fixed rules with a priority; priority 1 is most urgent." />
       {advice?.summary && <p className="mb-2 text-[13.5px] font-medium text-ink">{advice.summary}</p>}
       {!!advice?.actions.length && (
         <ol className="mb-3 list-decimal space-y-1 pl-5 text-[12.5px] text-slate-600">
