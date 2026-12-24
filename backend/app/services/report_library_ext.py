@@ -1045,6 +1045,9 @@ def r_pump_risk(d: Data, p: dict) -> dict:
             d._seen(r["q"])
             press[r["tag_num"]] = r
     hours = _pump_hours(d)
+    prev_end = d.days[0] - timedelta(days=1)   # the same number of days just before this period
+    prev_hours = _pump_hours(Data(d.conn, prev_end - timedelta(days=len(d.days) - 1), prev_end,
+                                  d.include_sample, d.data_end))
     rows = []
     for key in pumps:
         s, x = key
@@ -1081,6 +1084,17 @@ def r_pump_risk(d: Data, p: dict) -> dict:
         if avg_h == 0 and any((_avg(hours.get(k) or []) or 0) > 0 for k in pumps if k[0] == s and k != key):
             score += 5
             why.append("standby pump not exercised")
+        todo = []
+        before = _avg(prev_hours.get(key) or [])
+        if before is not None and avg_h is not None and avg_h - before >= 2 and avg_h > before * 1.5:
+            score += 10
+            why.append(f"run hours up from {before:.1f} to {avg_h:.1f} h/day")
+            todo.append("Check why run hours rose (leak, demand, pump wear)")
+        if "standby pump not exercised" in why:
+            todo.append("Run the standby pump for a short test")
+        if not starts and avg_h is not None and 1 <= avg_h < 23:
+            why.append("run hours recorded but no start seen")
+            todo.append("Check the pump status signal")
         if not sp and not hours.get(key):
             risk = "No readings"
         else:
@@ -1089,7 +1103,7 @@ def r_pump_risk(d: Data, p: dict) -> dict:
                      "trips": trips, "cv": _r(cv, 1), "score": score, "risk": risk,
                      "why": "; ".join(why) or "No warning signs", "action":
                      "Inspect before next run: check protection relay, motor insulation, bearings" if risk == "High" else
-                     "Schedule inspection; review run pattern" if risk == "Medium" else ""})
+                     "Schedule inspection; review run pattern" if risk == "Medium" else "; ".join(todo)})
     order = {"High": 0, "Medium": 1, "Low": 2}
     rows.sort(key=lambda r: (order.get(r["risk"], 3), -r["score"]))
     return {"kpis": [kpi("Pumps assessed", sum(1 for r in rows if r["risk"] != "No readings"), f"of {len(rows)}"),
@@ -1108,7 +1122,7 @@ def r_pump_risk(d: Data, p: dict) -> dict:
                                                    col("why", "Warning signs"), col("action", "Recommended action")], rows)],
             "notes": ["Method: rule-based early warning. Points: trips 25 each (max 50), more than 6 starts a day 20, "
                       "more than 20 running hours a day 20, discharge pressure varying more than 15 % 15, standby not "
-                      "run 5. High ≥ 50, Medium ≥ 25.",
+                      "run 5, run hours up by half and 2 h a day against the previous period 10. High ≥ 50, Medium ≥ 25.",
                       "Vibration, winding temperature and motor current are not metered; a trained failure model needs "
                       "them and at least a year of history with recorded failures."]}
 
