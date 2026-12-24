@@ -1027,6 +1027,46 @@ def r_depletion(d: Data, p: dict) -> dict:
                       "Storage volumes need tank dimensions (not recorded); levels are compared in metres."]}
 
 
+def _site_risk_table(d: Data, pump_rows: list[dict]) -> dict:
+    """Rule-based risk score per site: open alerts + open incidents + highest pump risk score."""
+    alerts = d.conn.execute(
+        """select s.name site, a.severity, count(*) n from wg.alert a join wg.site s on s.id = a.site_id
+           where a.status <> 'cleared' and s.merged_into is null group by 1, 2""").fetchall()
+    incs = d.conn.execute(
+        """select s.name site, i.severity, count(*) n from wg.incident i join wg.site s on s.id = i.site_id
+           where i.closed_at is null and s.merged_into is null group by 1, 2""").fetchall()
+    sites = defaultdict(lambda: {"a": 0, "i": 0, "ap": 0, "ip": 0, "pump": 0})
+    for a in alerts:
+        x = sites[a["site"]]
+        x["a"] += a["n"]
+        x["ap"] += {"critical": 30, "warning": 15}.get(a["severity"], 5) * a["n"]
+    for i in incs:
+        x = sites[i["site"]]
+        x["i"] += i["n"]
+        x["ip"] += {"critical": 30, "high": 25, "medium": 15}.get(i["severity"], 5) * i["n"]
+    for r in pump_rows:
+        if r["score"]:
+            x = sites[r["site"]]
+            x["pump"] = max(x["pump"], r["score"])
+    rows = []
+    for name, x in sites.items():
+        score = min(100, min(50, x["ap"]) + min(40, x["ip"]) + min(30, x["pump"]))
+        why = []
+        if x["a"]:
+            why.append(f"{x['a']} open alert(s)")
+        if x["i"]:
+            why.append(f"{x['i']} open incident(s)")
+        if x["pump"]:
+            why.append(f"pump risk score {x['pump']}")
+        rows.append({"site": name, "alerts": x["a"], "incidents": x["i"], "pump": x["pump"], "score": score,
+                     "risk": "High" if score >= 50 else "Medium" if score >= 25 else "Low", "why": "; ".join(why)})
+    rows.sort(key=lambda r: (-r["score"], r["site"]))
+    return table("Site risk ranking (open alerts and incidents now, pump risk for the period)", [
+        col("site", "Site"), col("alerts", "Open alerts", num=True), col("incidents", "Open incidents", num=True),
+        col("pump", "Pump score", num=True), col("score", "Site risk score", num=True), col("risk", "Risk"),
+        col("why", "Reason")], rows, None if rows else "No site has a risk sign now.")
+
+
 @report(112, 14, "AI Predictive Pump Failure Report", "Identify equipment failure risks before breakdowns")
 def r_pump_risk(d: Data, p: dict) -> dict:
     pumps = _pumps(d)
@@ -1119,7 +1159,8 @@ def r_pump_risk(d: Data, p: dict) -> dict:
                                                    col("starts", "Starts / day", num=True), col("trips", "Trips", num=True),
                                                    col("cv", "Pressure variation", "%", True),
                                                    col("score", "Risk score", num=True), col("risk", "Risk"),
-                                                   col("why", "Warning signs"), col("action", "Recommended action")], rows)],
+                                                   col("why", "Warning signs"), col("action", "Recommended action")], rows),
+                       _site_risk_table(d, rows)],
             "notes": ["Method: rule-based early warning. Points: trips 25 each (max 50), more than 6 starts a day 20, "
                       "more than 20 running hours a day 20, discharge pressure varying more than 15 % 15, standby not "
                       "run 5, run hours up by half and 2 h a day against the previous period 10. High ≥ 50, Medium ≥ 25.",
