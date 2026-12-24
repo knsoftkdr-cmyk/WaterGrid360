@@ -10,7 +10,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from . import __version__
 from .api import (
     activity, agents, alerts, analytics, auth, certificates, health,
-    incidents, monitoring, quality, registry, reports, telemetry,
+    complaints, incidents, maintenance, monitoring, public, sla, quality, registry, reports, telemetry,
 )
 from .api.deps import active_user
 from .config import get_settings
@@ -24,6 +24,10 @@ async def lifespan(_app: FastAPI):
     tasks = []
     if settings.database_configured and settings.alert_interval_minutes > 0:
         tasks.append(asyncio.create_task(_alert_loop(settings.alert_interval_minutes * 60, settings.data_mode)))
+    if settings.database_configured and settings.sla_interval_minutes > 0:
+        tasks.append(asyncio.create_task(_sla_loop(settings.sla_interval_minutes * 60)))
+    if settings.database_configured and settings.maintenance_interval_minutes > 0:
+        tasks.append(asyncio.create_task(_maintenance_loop(settings.maintenance_interval_minutes * 60)))
     if settings.database_configured and 0 <= settings.daily_report_hour <= 23:
         tasks.append(asyncio.create_task(_daily_report_loop(settings.daily_report_hour, settings.data_mode)))
     yield
@@ -54,6 +58,47 @@ async def _alert_loop(every: float, mode: str) -> None:
         except Exception as exc:  # keep checking even if one run fails
             log.exception("alert check failed")
             record_run("alerts", False, f"{type(exc).__name__}: {exc}")
+        await asyncio.sleep(every)
+
+
+def _check_maintenance() -> dict:
+    from .services.maintenance import run_due, send_emails
+
+    with get_pool().connection() as conn:
+        from .services.complaints import housekeeping
+
+        done = run_due(conn)
+        return {**done, "emails": send_emails(conn), **housekeeping(conn)}
+
+
+async def _maintenance_loop(every: float) -> None:
+    await asyncio.sleep(30)
+    while True:
+        try:
+            log.info("maintenance checked: %s", await asyncio.to_thread(_check_maintenance))
+            record_run("maintenance", True)
+        except Exception as exc:  # keep checking even if one run fails
+            log.exception("maintenance check failed")
+            record_run("maintenance", False, f"{type(exc).__name__}: {exc}")
+        await asyncio.sleep(every)
+
+
+def _check_sla() -> dict:
+    from .services.sla import SlaRepo
+
+    with get_pool().connection() as conn:
+        return SlaRepo(conn).run()
+
+
+async def _sla_loop(every: float) -> None:
+    await asyncio.sleep(45)
+    while True:
+        try:
+            log.info("sla checked: %s", await asyncio.to_thread(_check_sla))
+            record_run("sla", True)
+        except Exception as exc:  # keep checking even if one run fails
+            log.exception("sla check failed")
+            record_run("sla", False, f"{type(exc).__name__}: {exc}")
         await asyncio.sleep(every)
 
 
@@ -103,9 +148,10 @@ def create_app() -> FastAPI:
     )
     app.include_router(health.router)
     app.include_router(auth.router)
+    app.include_router(public.router)   # citizens: no sign-in, own checks and rate limits
     # Every data endpoint needs a signed-in user; write endpoints check the role's permissions as well.
     signed_in = [Depends(active_user)]
-    for module in (activity, registry, telemetry, quality, incidents, analytics, alerts, agents, reports, certificates, monitoring):
+    for module in (activity, registry, telemetry, quality, incidents, analytics, alerts, agents, reports, certificates, monitoring, maintenance, sla, complaints):
         app.include_router(module.router, dependencies=signed_in)
     return app
 

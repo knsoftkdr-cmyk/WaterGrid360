@@ -1,0 +1,197 @@
+diff --git a/backend/app/api/agents.py b/backend/app/api/agents.py
+index 4890198..3362d15 100644
+--- a/backend/app/api/agents.py
++++ b/backend/app/api/agents.py
+@@ -6,7 +6,7 @@ from ..services.conflicts import find_conflicts
+ from ..services.messages import agent_messages
+ from ..services.shadow import shadow
+ from ..services.agent_tools import AgentTools
+-from ..services.agents import Agent, AgentError, SuggestionRepo, latest_run
++from ..services.agents import Agent, AgentError, SuggestionRepo, latest_run, link_devices
+ from ..services.ai_gateway import gateway_caller, stats as gateway_stats
+ from ..services.ai_accuracy import accuracy
+ from ..services.auth import User
+@@ -307,7 +307,10 @@ def new_data_quality_advice(user: User = Depends(require("quality.acknowledge"))
+ 
+ @router.get("/agents/triage")
+ def latest_triage(conn=Depends(get_conn)) -> dict | None:
+-    return latest_run(conn, "triage")
++    run = latest_run(conn, "triage")
++    if run:  # relink on every load, so older analyses get links and resolved issues lose them
++        run["groups"] = link_devices(run["groups"], AgentTools(conn, get_settings().data_mode).issue_records())
++    return run
+ 
+ 
+ @router.post("/agents/triage")
+diff --git a/backend/app/services/agent_tools.py b/backend/app/services/agent_tools.py
+index 4c9b91c..432ab89 100644
+--- a/backend/app/services/agent_tools.py
++++ b/backend/app/services/agent_tools.py
+@@ -631,6 +631,15 @@ class AgentTools:
+         sensors.sort(key=lambda x: (order.index(x["state"]), x["name"], x["sensor"]))
+         return {"data_as_of": ist(now), "day": str(end), "sensors": sensors}
+ 
++    def issue_records(self) -> list[dict]:
++        """Every open quality issue with the device and site it belongs to."""
++        return self.conn.execute(
++            """select q.rule_code, r.name rule, s.code site_code, s.name site, d.code device, t.code tag
++               from wg.quality_issue q join wg.quality_rule r on r.code = q.rule_code
++               left join wg.tag t on t.id = q.tag_id
++               join wg.device d on d.id = coalesce(t.device_id, q.device_id) join wg.site s on s.id = d.site_id
++               where q.status <> 'resolved' and d.merged_into is null""").fetchall()
++
+     def data_quality_status(self) -> dict:
+         """Every device's data trust state, from the open issues and completeness of the last quality check."""
+         devices = self.conn.execute(
+diff --git a/backend/app/services/agents.py b/backend/app/services/agents.py
+index 7fe38ec..ca57fa8 100644
+--- a/backend/app/services/agents.py
++++ b/backend/app/services/agents.py
+@@ -98,7 +98,8 @@ Your final message must be ONLY a JSON object:
+  "groups": [{"title": "short name", "kind": "sensor_fault|communication|power|real_process|configuration|unknown",
+              "root_cause": "...", "confidence": "high|medium|low",
+              "issues": ["RULE_CODE site tag", "..."], "evidence": ["fact from a tool with value and time"],
+-             "action": "what a technician or engineer should do", "water_quality_risk": true|false}]}
++             "action": "what a technician or engineer should do", "water_quality_risk": true|false,
++             "devices": ["device code from the DEVICES list, if one is given"]}]}
+ Most important group first; at most 14 groups."""
+ 
+ TANK_TASK = """You are the tank management agent. DATA lists tanks and sumps that need attention; their state was
+@@ -671,6 +672,14 @@ class Agent:
+             log.exception("data quality status could not be read")
+             return []
+ 
++    def _issue_records(self) -> list[dict]:
++        try:
++            with self.conn.transaction():
++                return self.tools.issue_records()
++        except Exception:
++            log.exception("open quality issues could not be read")
++            return []
++
+     # ---------------------------------------------------------------- Data Quality Triage
+     def triage(self, actor: str) -> dict:
+         started = time.monotonic()
+@@ -698,11 +707,11 @@ class Agent:
+                                "evidence": [str(x)[:300] for x in (g.get("evidence") or [])[:5]],
+                                "action": str(g.get("action", ""))[:500],
+                                "water_quality_risk": bool(g.get("water_quality_risk")),
+-                               # only codes that exist; names and affected agents come from the rules, not the model
+-                               "devices": [x for x in dict.fromkeys(map(str, g.get("devices") or [])) if x in devices]})
++                               "devices": [str(x) for x in (g.get("devices") or [])]})  # checked by link_devices
+             if not groups:
+                 raise AgentError("The AI answer could not be read as a triage")
+-            content = {"summary": str((c or {}).get("summary", ""))[:800], "groups": groups[:14],
++            content = {"summary": str((c or {}).get("summary", ""))[:800],
++                       "groups": link_devices(groups[:14], self._issue_records()),
+                        "data_as_of": ist(self.tools.data_now())}
+         except AgentError as exc:
+             self._record("triage", actor, "data quality triage", None, calls, usage, started, error=str(exc))
+@@ -711,6 +720,36 @@ class Agent:
+         return {"run_id": run_id, **content, "model": self.model, "created_by": actor, "tools": calls}
+ 
+ 
++def _has(text: str, word: str | None, flags: int = re.I) -> bool:
++    return bool(word) and re.search(rf"(?<![\w-]){re.escape(word)}(?![\w-])", text, flags) is not None
++
++
++def link_devices(groups: list[dict], records: list[dict]) -> list[dict]:
++    """Set each triage group's "devices" from the real open issue records, not from what the model claims.
++    A record is linked when one of the group's issue lines names its rule, its site and (if the line names one) its
++    tag. A code the model gave is also kept if that device has a named rule open at a site the group mentions."""
++    tags = {r["tag"] for r in records if r["tag"]}
++    out = []
++    for g in groups:
++        lines = [str(x) for x in g.get("issues") or []]
++        text = " ".join([str(g.get("title", "")), *lines])
++        found: dict[str, None] = {}
++        for line in lines:
++            named = {t for t in tags if _has(line, t, 0)}  # tag codes are upper case; "level" in a sentence is not one
++            for r in records:
++                if ((_has(line, r["rule_code"]) or _has(line, r["rule"]))
++                        and (_has(line, r["site_code"]) or _has(line, r["site"]))
++                        and (not named or r["tag"] in named)):
++                    found[r["device"]] = None
++        claimed = set(g.get("devices") or [])
++        for r in records:
++            if (r["device"] in claimed and (_has(text, r["rule_code"]) or _has(text, r["rule"]))
++                    and (_has(text, r["site_code"]) or _has(text, r["site"]))):
++                found[r["device"]] = None
++        out.append({**g, "devices": list(found)})
++    return out
++
++
+ def latest_run(conn, agent: str) -> dict | None:
+     """The newest successful briefing / triage, so the page shows it without paying for a new one."""
+     r = conn.execute("select id, output, model, actor, created_at from wg.agent_run where agent = %s and status = 'ok' "
+diff --git a/backend/tests/test_data_quality_agent.py b/backend/tests/test_data_quality_agent.py
+index 7b73004..b4ef811 100644
+--- a/backend/tests/test_data_quality_agent.py
++++ b/backend/tests/test_data_quality_agent.py
+@@ -6,7 +6,7 @@ from datetime import datetime, timezone
+ import pytest
+ 
+ from app.services.agent_tools import data_trust_state
+-from app.services.agents import Agent, AgentError
++from app.services.agents import Agent, AgentError, link_devices
+ 
+ 
+ def test_trust_state_rules():
+@@ -44,10 +44,11 @@ def test_no_ai_call_when_everything_is_trusted():
+ 
+ 
+ def test_triage_links_causes_to_known_devices_in_one_call():
+-    group = {"title": "Probe fault", "devices": ["D1", "D1", "made-up"]}
++    group = {"title": "Probe fault", "issues": ["FLATLINE INTAKE P1_PRESSURE"], "devices": ["made-up"]}
+     a = fake_agent([{"code": "D1", "name": "n", "state": "silent", "detail": ""}], {"summary": "s", "groups": [group]})
+     a.conn = type("C", (), {"transaction": lambda self: contextlib.nullcontext()})()
+     a.tools.data_now = lambda: datetime(2026, 12, 24, tzinfo=timezone.utc)
++    a.tools.issue_records = lambda: [rec("D1", "P1_PRESSURE")]
+     seen = []
+     llm = a.llm
+     a.llm = lambda payload: seen.append(payload) or llm(payload)
+@@ -56,6 +57,22 @@ def test_triage_links_causes_to_known_devices_in_one_call():
+     assert "DEVICES" in seen[0]["contents"][0]["parts"][0]["text"]
+ 
+ 
++def rec(device, tag, rule="FLATLINE", site="INTAKE", name="Intake Well"):
++    return {"device": device, "tag": tag, "rule_code": rule, "rule": "Flatline", "site_code": site, "site": name}
++
++
++def test_links_come_from_issue_records():
++    records = [rec("D1", "P1_PRESSURE"), rec("D2", "LEVEL"), rec("D3", "LEVEL", site="PH-X", name="X Pump House")]
++
++    def linked(issues, devices=(), title="t"):
++        return link_devices([{"title": title, "issues": issues, "devices": list(devices)}], records)[0]["devices"]
++
++    assert linked(["FLATLINE Intake Well P1_PRESSURE"]) == ["D1"]  # site by name, no code from the model
++    assert linked(["FLATLINE INTAKE"]) == ["D1", "D2"]             # no tag named: every match at the site
++    assert linked(["OUT_OF_RANGE INTAKE P1_PRESSURE"]) == []       # no such open issue
++    assert linked(["FLATLINE INTAKE P1_PRESSURE"], ["D3", "nope"]) == ["D1"]  # unsupported claims are dropped
++
++
+ URL = os.getenv("TEST_DATABASE_URL")
+ 
+ 
+diff --git a/frontend/src/components/AiCards.tsx b/frontend/src/components/AiCards.tsx
+index b34ec7f..ef9eba3 100644
+--- a/frontend/src/components/AiCards.tsx
++++ b/frontend/src/components/AiCards.tsx
+@@ -613,7 +613,7 @@ export function DataQualityCard({ refreshKey }: { refreshKey: number }) {
+                 {x.detail && <p className="mt-1 text-[11.5px] text-slate-500">{x.detail}</p>}
+                 {!!x.affects.length && <p className="text-[11.5px] text-slate-400">Affects: {x.affects.join(', ')}</p>}
+                 {causes.map((c) => (
+-                  <button key={c.n} type="button" onClick={() => setView('causes')} className="block text-left text-[12px] text-water-700 hover:underline">Cause {c.n}: {c.title}</button>
++                  <button key={c.n} type="button" onClick={() => { setView('causes'); setTimeout(() => document.getElementById(`cause-${c.n}`)?.scrollIntoView({ behavior: 'smooth', block: 'center' })) }} className="block text-left text-[12px] text-water-700 hover:underline">Cause {c.n}: {c.title}</button>
+                 ))}
+               </li>
+             )
+@@ -643,7 +643,7 @@ function Group({ n, g, devices }: { n: number; g: TriageGroup; devices: DataTrus
+   const [label, cls] = KIND[g.kind]
+   const affects = [...new Set(devices.flatMap((x) => x.affects))]
+   return (
+-    <div className={`rounded-lg border p-3.5 ${g.water_quality_risk ? 'border-red-200 bg-red-50/40' : 'border-slate-200'}`}>
++    <div id={`cause-${n}`} className={`rounded-lg border p-3.5 ${g.water_quality_risk ? 'border-red-200 bg-red-50/40' : 'border-slate-200'}`}>
+       <div className="flex flex-wrap items-center gap-1.5">
+         <span className={`rounded-full px-2 py-0.5 text-[10.5px] font-semibold ring-1 ${cls}`}>{label}</span>
+         <span className="text-[10.5px] text-slate-400">{g.confidence} confidence · {g.issues.length} issue{g.issues.length === 1 ? '' : 's'}</span>

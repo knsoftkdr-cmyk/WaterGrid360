@@ -20,6 +20,8 @@ class Settings(BaseSettings):
     data_mode: str = "export"
     # Alert rules are checked this often in the background; 0 turns the background check off.
     alert_interval_minutes: int = 5
+    sla_interval_minutes: int = 5            # SLA warnings and escalations; 0 = off
+    maintenance_interval_minutes: int = 15   # due work orders and notifications; 0 = off
     # Hour (IST, 0-23) to save the daily Operations report in the report history; -1 turns it off.
     daily_report_hour: int = -1
     # AI agents (Gemini). The key stays in .env / the server environment and is never sent to the browser.
@@ -39,6 +41,18 @@ class Settings(BaseSettings):
     # WTP report R025: a raw-vs-treated difference up to this share of the raw volume is treated as meter tolerance.
     # Engineering must approve the value for this plant; 5 is a provisional default.
     wtp_meter_tolerance_pct: float = 5.0
+    # ---- citizen complaint portal (WG-033)
+    # Fernet key(s) that encrypt citizens' names and mobile numbers. Generate one with
+    # `python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"`. To rotate, put the new key
+    # first and keep the old ones after it. Without a key the public portal is switched off.
+    complaint_data_key: str = ""
+    public_tenant: str = ""                   # tenant code that receives complaints; blank = the only tenant
+    complaint_retention_days: int = 365       # personal data is removed this long after a complaint is closed; 0 = keep
+    trusted_proxy_hops: int = 1               # proxies in front of the API that add X-Forwarded-For (Render = 1)
+    sms_provider: str = ""                    # "" = off, "twilio", or "log" (development only: codes go to the server log)
+    twilio_account_sid: str = ""
+    twilio_auth_token: str = ""
+    twilio_from: str = ""                     # your Twilio number or sender id
     # Each signed-in request sees only its user's tenant (row-level security, migration 0023). Off only for local test databases.
     tenant_isolation: bool = True
 

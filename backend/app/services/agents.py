@@ -100,7 +100,8 @@ Your final message must be ONLY a JSON object:
  "groups": [{"title": "short name", "kind": "sensor_fault|communication|power|real_process|configuration|unknown",
              "root_cause": "...", "confidence": "high|medium|low",
              "issues": ["RULE_CODE site tag", "..."], "evidence": ["fact from a tool with value and time"],
-             "action": "what a technician or engineer should do", "water_quality_risk": true|false}]}
+             "action": "what a technician or engineer should do", "water_quality_risk": true|false,
+             "devices": ["device code from the DEVICES list, if one is given"]}]}
 Most important group first; at most 14 groups."""
 
 TANK_TASK = """You are the tank management agent. DATA lists tanks and sumps that need attention; their state was
@@ -234,6 +235,16 @@ def explain_result(result: Any) -> dict:
             if isinstance(site, str) and site not in sites:
                 sites.append(site)
     return {"found": f"{len(rows)} {name.replace('_', ' ')}", "sites": sites[:20]}
+DATA_QUALITY_TASK = """You are the data quality agent. DATA lists devices whose data cannot be fully trusted; the
+state of each was already decided by fixed rules, so do not change it. silent = the device sends nothing; unreliable =
+a critical fault; doubtful = a warning fault or too many missing samples; not_checked = never evaluated. For each one
+give one short, practical corrective action for a technician or engineer. An open issue may be about past readings, so
+do not say a fault is happening now unless DATA says so, and do not state a cause as certain. Use only numbers from DATA.
+Never say you fixed, resolved or assigned anything.
+Return ONLY JSON: {"summary": "2 sentences", "actions": [{"code": "device code", "action": "..."}]}
+
+DATA:
+"""
 
 
 class Agent:
@@ -671,10 +682,58 @@ class Agent:
         run_id = self._record("supervisor", actor, "supervisor advice", json.dumps(content), [], usage, started)
         return {"run_id": run_id, **content, "model": self.model, "created_by": actor}
 
+    # ---------------------------------------------------------------- Data quality agent
+    def data_quality_advice(self, actor: str) -> dict:
+        started = time.monotonic()
+        status = self.tools.data_quality_status()
+        watch = [d for d in status["devices"] if d["state"] != "trusted"]
+        if not watch:
+            raise AgentError("All device data is trusted now")
+        usage = {"in": 0, "out": 0}
+        try:
+            resp = self.llm({"systemInstruction": {"parts": [{"text": self._system()}]},
+                             "contents": [{"role": "user", "parts": [{"text": DATA_QUALITY_TASK + json.dumps(watch[:60])}]}],
+                             "generationConfig": {"temperature": 0.2, "responseMimeType": "application/json"}})
+            meta = resp.get("usageMetadata") or {}
+            usage = {"in": meta.get("promptTokenCount") or 0, "out": meta.get("candidatesTokenCount") or 0}
+            c = parse_json(_text(resp))
+            if not c or not isinstance(c.get("actions"), list):
+                raise AgentError("The AI answer could not be read as data quality advice")
+            content = {"summary": str(c.get("summary", ""))[:600], "data_as_of": status["data_as_of"],
+                       "actions": [{"code": str(a.get("code", "")), "action": str(a.get("action", ""))[:300]}
+                                   for a in c["actions"] if isinstance(a, dict)][:60]}
+        except AgentError as exc:
+            self._record("data_quality", actor, "data quality advice", None, [], usage, started, error=str(exc))
+            raise
+        run_id = self._record("data_quality", actor, "data quality advice", json.dumps(content), [], usage, started)
+        return {"run_id": run_id, **content, "model": self.model, "created_by": actor}
+
+    def _untrusted_devices(self) -> list[dict]:
+        try:
+            with self.conn.transaction():
+                return [d for d in self.tools.data_quality_status()["devices"] if d["state"] != "trusted"]
+        except Exception:  # the triage still works without the device links
+            log.exception("data quality status could not be read")
+            return []
+
+    def _issue_records(self) -> list[dict]:
+        try:
+            with self.conn.transaction():
+                return self.tools.issue_records()
+        except Exception:
+            log.exception("open quality issues could not be read")
+            return []
+
     # ---------------------------------------------------------------- Data Quality Triage
     def triage(self, actor: str) -> dict:
         started = time.monotonic()
-        contents = [{"role": "user", "parts": [{"text": "Triage the open data-quality issues."}]}]
+        request = "Triage the open data-quality issues."
+        devices = {d["code"]: d for d in self._untrusted_devices()}
+        if devices:  # link each cause to devices in this same call, so the page needs no second AI request
+            listed = [{k: d[k] for k in ("code", "name", "state", "detail")} for d in list(devices.values())[:60]]
+            request += ('\nIn every group also give "devices": the codes, from the DEVICES list, of the devices it explains.'
+                        ' Try to cover every listed device.\nDEVICES:\n' + json.dumps(listed))
+        contents = [{"role": "user", "parts": [{"text": request}]}]
         calls: list = []
         usage: dict = {}
         try:
@@ -691,16 +750,48 @@ class Agent:
                                "issues": [str(x)[:200] for x in (g.get("issues") or [])[:15]],
                                "evidence": [str(x)[:300] for x in (g.get("evidence") or [])[:5]],
                                "action": str(g.get("action", ""))[:500],
-                               "water_quality_risk": bool(g.get("water_quality_risk"))})
+                               "water_quality_risk": bool(g.get("water_quality_risk")),
+                               "devices": [str(x) for x in (g.get("devices") or [])]})  # checked by link_devices
             if not groups:
                 raise AgentError("The AI answer could not be read as a triage")
-            content = {"summary": str((c or {}).get("summary", ""))[:800], "groups": groups[:14],
+            content = {"summary": str((c or {}).get("summary", ""))[:800],
+                       "groups": link_devices(groups[:14], self._issue_records()),
                        "data_as_of": ist(self.tools.data_now())}
         except AgentError as exc:
             self._record("triage", actor, "data quality triage", None, calls, usage, started, error=str(exc))
             raise
         run_id = self._record("triage", actor, "data quality triage", json.dumps(content), calls, usage, started)
         return {"run_id": run_id, **content, "model": self.model, "created_by": actor, "tools": calls}
+
+
+def _has(text: str, word: str | None, flags: int = re.I) -> bool:
+    return bool(word) and re.search(rf"(?<![\w-]){re.escape(word)}(?![\w-])", text, flags) is not None
+
+
+def link_devices(groups: list[dict], records: list[dict]) -> list[dict]:
+    """Set each triage group's "devices" from the real open issue records, not from what the model claims.
+    A record is linked when one of the group's issue lines names its rule, its site and (if the line names one) its
+    tag. A code the model gave is also kept if that device has a named rule open at a site the group mentions."""
+    tags = {r["tag"] for r in records if r["tag"]}
+    out = []
+    for g in groups:
+        lines = [str(x) for x in g.get("issues") or []]
+        text = " ".join([str(g.get("title", "")), *lines])
+        found: dict[str, None] = {}
+        for line in lines:
+            named = {t for t in tags if _has(line, t, 0)}  # tag codes are upper case; "level" in a sentence is not one
+            for r in records:
+                if ((_has(line, r["rule_code"]) or _has(line, r["rule"]))
+                        and (_has(line, r["site_code"]) or _has(line, r["site"]))
+                        and (not named or r["tag"] in named)):
+                    found[r["device"]] = None
+        claimed = set(g.get("devices") or [])
+        for r in records:
+            if (r["device"] in claimed and (_has(text, r["rule_code"]) or _has(text, r["rule"]))
+                    and (_has(text, r["site_code"]) or _has(text, r["site"]))):
+                found[r["device"]] = None
+        out.append({**g, "devices": list(found)})
+    return out
 
 
 def latest_run(conn, agent: str) -> dict | None:

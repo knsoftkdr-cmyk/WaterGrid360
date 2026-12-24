@@ -61,6 +61,34 @@ def get_quality_repo(request: Request):
         yield QualityRepo(conn)
 
 
+def get_complaint_service(request: Request):
+    from ..services.complaints import ComplaintService
+
+    with tenant_conn(request) as conn:
+        yield ComplaintService(conn)
+
+
+def public_conn():
+    """Full-access connection for the public complaint API. It only ever reads one complaint, after the citizen
+    has proved the mobile number; see api/public.py."""
+    with _conn() as conn:
+        yield conn
+
+
+def get_sla_repo(request: Request):
+    from ..services.sla import SlaRepo
+
+    with tenant_conn(request) as conn:
+        yield SlaRepo(conn)
+
+
+def get_maintenance_repo(request: Request):
+    from ..services.maintenance import MaintenanceRepo
+
+    with tenant_conn(request) as conn:
+        yield MaintenanceRepo(conn)
+
+
 def get_incident_repo(request: Request):
     from ..services.incident_repo import IncidentRepo
 

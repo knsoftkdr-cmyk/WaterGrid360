@@ -7,7 +7,7 @@ import {
 import { useEffect, useState, type FormEvent, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import { Link, NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom'
-import { alerts as alertApi, api, qa } from '../api'
+import { alerts as alertApi, api, maintenance, qa } from '../api'
 import { useAuth, useMe } from '../auth'
 import { ChangePassword } from '../pages/Login'
 import { AskWaterGrid } from './AskWaterGrid'
@@ -132,6 +132,7 @@ export function Layout() {
     return () => window.removeEventListener('wg:alerts-changed', bump)
   }, [])
   const alertSum = useLoad(alertApi.summary, `${pathname}-${alertTick}`, 60_000)
+  const notices = useLoad(maintenance.notifications, pathname, 60_000)
   const [open, setOpen] = useState(() => localStorage.getItem('wg.sidebar') !== 'closed')
   const [menuQ, setMenuQ] = useState('')
   const [q, setQ] = useState('')
@@ -197,6 +198,7 @@ export function Layout() {
           <TopIcon to="/alerts" title={tr('Alerts needing attention')} count={newAlerts} tone="bg-red-500"><Bell size={19} /></TopIcon>
           <TopIcon to="/quality?severity=critical" title={tr('Critical data issues')} count={critical} tone="bg-red-500"><AlertOctagon size={19} /></TopIcon>
           <TopIcon to="/quality?severity=warning" title={tr('Warnings')} count={warnings} tone="bg-amber-500"><AlertTriangle size={19} /></TopIcon>
+          <TopIcon to="/incidents?view=sla" title={tr('Maintenance and SLA notifications')} count={notices.data?.length ?? 0} tone="bg-red-500"><ClipboardList size={19} /></TopIcon>
           <TopIcon to="/devices" title={tr('Devices not reporting')} count={silent} tone="bg-water-500"><WifiOff size={19} /></TopIcon>
         </div>
 

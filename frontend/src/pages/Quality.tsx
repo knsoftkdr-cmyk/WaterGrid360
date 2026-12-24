@@ -1,4 +1,4 @@
-import { TriageCard } from '../components/AiCards'
+import { DataQualityCard } from '../components/AiCards'
 import { AlertOctagon, AlertTriangle, CheckCircle2, Download, FileWarning, Gauge, Info, X } from 'lucide-react'
 import { useEffect, useMemo, useState } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
@@ -421,7 +421,7 @@ export function Quality() {
         </div>
       )}
 
-      <TriageCard />
+      <DataQualityCard refreshKey={refreshKey} />
 
       <div className="mb-5 flex gap-1 border-b border-slate-200">
         {TABS.map((t) => (

@@ -134,13 +134,8 @@ FILE_TYPES = {  # content type -> file signature it must start with
 }
 
 
-@router.post("/incidents/{incident_id}/evidence/file", status_code=201)
-async def evidence_file(incident_id: str, request: Request,
-                        description: str = Query(min_length=3, max_length=2000),
-                        filename: str = Query(min_length=1, max_length=200),
-                        kind: str = Query("photo", pattern="^(photo|document|reading)$"),
-                        user: User = Depends(active_user), repo: IncidentRepo = Depends(get_incident_repo)) -> dict:
-    """Upload a photo or PDF as evidence. The request body is the file itself."""
+async def read_upload(request: Request, filename: str) -> dict:
+    """A validated photo or PDF sent as the request body."""
     content_type = (request.headers.get("content-type") or "").split(";")[0].strip().lower()
     if content_type not in FILE_TYPES:
         raise HTTPException(415, "Upload a JPG, PNG or WebP photo, or a PDF")
@@ -151,12 +146,22 @@ async def evidence_file(incident_id: str, request: Request,
         raise HTTPException(413, "The file is larger than 8 MB")
     if not data.startswith(FILE_TYPES[content_type]):
         raise HTTPException(415, "The file content does not match its type")
+    name = filename.replace("\\", "/").split("/")[-1][:200]
+    return {"filename": name, "content_type": content_type, "data": data, "sha256": hashlib.sha256(data).hexdigest()}
+
+
+@router.post("/incidents/{incident_id}/evidence/file", status_code=201)
+async def evidence_file(incident_id: str, request: Request,
+                        description: str = Query(min_length=3, max_length=2000),
+                        filename: str = Query(min_length=1, max_length=200),
+                        kind: str = Query("photo", pattern="^(photo|document|reading)$"),
+                        user: User = Depends(active_user), repo: IncidentRepo = Depends(get_incident_repo)) -> dict:
+    """Upload a photo or PDF as evidence. The request body is the file itself."""
+    file = await read_upload(request, filename)
     cur = repo.get(incident_id)
     if cur is None:
         raise HTTPException(404, "Incident not found")
     _allow(user, "evidence", cur)
-    name = filename.replace("\\", "/").split("/")[-1][:200]
-    file = {"filename": name, "content_type": content_type, "data": data, "sha256": hashlib.sha256(data).hexdigest()}
     try:
         return repo.add_evidence(incident_id, user.username, kind, description.strip(), None, file=file)
     except WorkflowError as exc:

@@ -1,11 +1,11 @@
-import { ArrowLeft, CheckCircle2, Eye, EyeOff, KeyRound, Loader2, Lock, LogOut, Mail, ShieldCheck, User } from 'lucide-react'
+import { ArrowLeft, CheckCircle2, ClipboardList, Eye, EyeOff, KeyRound, Loader2, Lock, LogOut, Mail, Search, ShieldCheck, User } from 'lucide-react'
 import { useEffect, useState, type FormEvent, type ReactNode } from 'react'
 import { auth } from '../api'
 import { LanguageMenu } from '../components/LanguageMenu'
 import { tr } from '../i18n'
 import { useAuth } from '../auth'
 
-function Shell({ children }: { children: ReactNode }) {
+export function Shell({ children, wide = false, note }: { children: ReactNode; wide?: boolean; note?: string }) {
   return (
     <div className="relative flex min-h-screen items-center justify-center overflow-hidden bg-gradient-to-br from-navy via-[#1d4370] to-water-600 p-4">
       {/* soft animated water behind the card */}
@@ -14,7 +14,7 @@ function Shell({ children }: { children: ReactNode }) {
         <path className="svg-wave" style={{ animationDelay: '-3s' }} fill="#A0E0EF" opacity=".5" d="M0 150 Q 180 115 360 150 T 720 150 T 1080 150 T 1440 150 V200 H0Z" />
       </svg>
       <div className="absolute right-4 top-4"><LanguageMenu /></div>
-      <div className="fade-up relative w-full max-w-sm rounded-2xl bg-white p-7 shadow-2xl ring-1 ring-white/20">
+      <div className={`fade-up relative w-full ${wide ? 'max-w-xl' : 'max-w-sm'} rounded-2xl bg-white p-7 shadow-2xl ring-1 ring-white/20`}>
         <div className="mb-6 flex flex-col items-center text-center">
           <img src="/brand/logo-mark.png" alt="" className="h-16 w-16" />
           <div className="mt-2 text-2xl font-extrabold tracking-tight text-navy">
@@ -24,7 +24,7 @@ function Shell({ children }: { children: ReactNode }) {
         </div>
         {children}
         <p className="mt-6 flex items-center justify-center gap-1.5 text-[11px] text-slate-400">
-          <ShieldCheck size={12} /> {tr('Monitoring only · every action is recorded')}
+          <ShieldCheck size={12} /> {tr(note ?? 'Monitoring only · every action is recorded')}
         </p>
       </div>
     </div>
@@ -83,6 +83,17 @@ export function Login() {
         </button>
         <button type="button" onClick={() => setForgot(true)} className="block w-full text-center text-[12px] font-medium text-water-600 hover:underline">{tr('Forgot password?')}</button>
       </form>
+      <div className="mt-5 border-t border-slate-100 pt-4">
+        <p className="mb-2 text-center text-[11px] font-medium uppercase tracking-wide text-slate-400">{tr('For citizens')}</p>
+        <div className="grid grid-cols-2 gap-2">
+          <a href="/complaint/register" className="flex items-center justify-center gap-1.5 rounded-lg border border-water-400 bg-water-50 px-2 py-2.5 text-center text-[12px] font-semibold text-water-700 transition hover:bg-water-100">
+            <ClipboardList size={14} /> {tr('Register a Complaint')}
+          </a>
+          <a href="/complaint/track" className="flex items-center justify-center gap-1.5 rounded-lg border border-slate-200 bg-white px-2 py-2.5 text-center text-[12px] font-semibold text-slate-700 transition hover:bg-slate-50">
+            <Search size={14} /> {tr('Track Complaint')}
+          </a>
+        </div>
+      </div>
     </Shell>
   )
 }

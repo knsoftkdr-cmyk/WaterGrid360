@@ -1,8 +1,11 @@
 import { ClipboardList, Plus, X } from 'lucide-react'
 import { useEffect, useState, type FormEvent } from 'react'
 import { useNavigate, useSearchParams } from 'react-router-dom'
-import { api, incidents, qa, type Incident, type IncidentSeverity } from '../api'
+import { api, incidents, qa, sla, type Incident, type IncidentSeverity, type SlaItem } from '../api'
 import { ago, CATEGORY_LABEL, field, SeverityPill, STATUS_LABEL, STATUS_ORDER, StatusPill } from '../components/incidentUi'
+import { Maintenance } from '../components/Maintenance'
+import { Complaints } from '../components/Complaints'
+import { SlaBadge, SlaDashboard } from '../components/Sla'
 import { Kpi, Loading, Notice, PageHeader } from '../components/ui'
 import { useAuth, useMe, usePeople } from '../auth'
 import { useLoad } from '../hooks'
@@ -20,6 +23,8 @@ export function Incidents() {
   const { can } = useAuth()
   const [creating, setCreating] = useState(can('incident.create') && (!!issueId || params.get('new') === '1'))
   const all = useLoad(() => incidents.list({ status: '' }), `all|${creating}`, 60_000)
+  const slaOpen = useLoad(() => sla.items({ kind: 'incident' }), null, 60_000)
+  const slaOf = (ref: string) => slaOpen.data?.find((x) => x.ref === ref)
   const rows = (all.data ?? []).filter((i) =>
     (status === 'active' ? i.status !== 'closed' : !status || i.status === status) &&
     (!mine || (i.assigned_to ?? '').toLowerCase() === me.username.toLowerCase()))
@@ -31,6 +36,48 @@ export function Incidents() {
     setParams(p, { replace: true })
   }
 
+  const view = (['maintenance', 'sla', 'complaints'] as const).find((v) => v === params.get('view')) ?? 'incidents'
+  const views = (
+    <div className="mb-5 inline-flex gap-1 rounded-xl bg-slate-50 p-1 ring-1 ring-slate-200">
+      {([['incidents', 'Incidents'], ['maintenance', 'Preventive maintenance'], ['sla', 'SLA'], ['complaints', 'Complaints']] as const).map(([k, label]) => (
+        <button key={k} type="button" aria-pressed={view === k} onClick={() => set('view', k === 'incidents' ? null : k)}
+          className={`rounded-lg px-4 py-2 text-sm font-medium transition ${view === k ? 'bg-water-400 text-navy shadow-sm' : 'text-slate-500 hover:bg-white'}`}>
+          {label}
+        </button>
+      ))}
+    </div>
+  )
+
+  if (view === 'complaints') {
+    return (
+      <>
+        <PageHeader title="Citizen complaints" subtitle="Complaints sent through the public complaint page: assign them, update the citizen and close them." />
+        {views}
+        <Complaints />
+      </>
+    )
+  }
+
+  if (view === 'sla') {
+    return (
+      <>
+        <PageHeader title="SLA and escalation" subtitle="Deadlines for incidents, work orders and maintenance, and what happens when they are missed." />
+        {views}
+        <SlaDashboard />
+      </>
+    )
+  }
+
+  if (view === 'maintenance') {
+    return (
+      <>
+        <PageHeader title="Preventive maintenance" subtitle="Planned work for sites and devices, and what was done on each." />
+        {views}
+        <Maintenance />
+      </>
+    )
+  }
+
   return (
     <>
       <PageHeader title="Incidents" subtitle="Raise → assign → fix → add evidence → approval by a second person → closed, with every step in the audit trail.">
@@ -39,6 +86,7 @@ export function Incidents() {
           <Plus size={15} /> New incident
         </button>}
       </PageHeader>
+      {views}
 
       <div className="mb-5 grid grid-cols-2 gap-4 lg:grid-cols-4">
         <Kpi label="Open" value={count('open')} tone={count('open') ? 'bad' : 'good'} hint="not yet assigned" />
@@ -68,11 +116,11 @@ export function Incidents() {
               <tr>
                 <th className="px-4 py-2.5 font-semibold">Incident</th><th className="px-3 py-2.5 font-semibold">Severity</th>
                 <th className="px-3 py-2.5 font-semibold">Status</th><th className="px-3 py-2.5 font-semibold">Site</th>
-                <th className="px-3 py-2.5 font-semibold">Owner</th><th className="px-3 py-2.5 text-right font-semibold">Updated</th>
+                <th className="px-3 py-2.5 font-semibold">Owner</th><th className="px-3 py-2.5 font-semibold">SLA</th><th className="px-3 py-2.5 text-right font-semibold">Updated</th>
               </tr>
             </thead>
             <tbody>
-              {rows.map((i, n) => <Row key={i.id} i={i} n={n} onOpen={() => nav(`/incidents/${i.ref}`)} />)}
+              {rows.map((i, n) => <Row key={i.id} i={i} n={n} sla={slaOf(i.ref)} onOpen={() => nav(`/incidents/${i.ref}`)} />)}
             </tbody>
           </table>
           {rows.length === 0 && (
@@ -92,7 +140,7 @@ export function Incidents() {
   )
 }
 
-function Row({ i, n, onOpen }: { i: Incident; n: number; onOpen: () => void }) {
+function Row({ i, n, sla, onOpen }: { i: Incident; n: number; sla?: SlaItem; onOpen: () => void }) {
   const { nameOf } = usePeople()
   return (
     <tr onClick={onOpen} style={{ animationDelay: `${Math.min(n, 12) * 30}ms` }}
@@ -106,6 +154,7 @@ function Row({ i, n, onOpen }: { i: Incident; n: number; onOpen: () => void }) {
       <td className="px-3 py-3"><StatusPill status={i.status} /></td>
       <td className="px-3 py-3 text-slate-600">{i.site_name ?? '—'}</td>
       <td className="px-3 py-3 text-slate-600">{i.assigned_to ? nameOf(i.assigned_to) : <span className="text-slate-400">unassigned</span>}</td>
+      <td className="px-3 py-3">{sla ? <SlaBadge status={sla.status} /> : <span className="text-slate-300">—</span>}</td>
       <td className="px-3 py-3 text-right text-slate-500">{ago(i.updated_at)}</td>
     </tr>
   )

@@ -20,7 +20,7 @@ from .services.sample_data import clear_sample, load_sample
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="python -m app.cli")
-    parser.add_argument("command", choices=["migrate", "seed", "setup", "import", "import-live", "quality", "retention", "reconcile", "sample", "adduser", "passwd", "alerts", "backup", "verify-restore", "monitor", "connections"])
+    parser.add_argument("command", choices=["migrate", "seed", "setup", "import", "import-live", "quality", "retention", "reconcile", "sample", "adduser", "passwd", "alerts", "backup", "verify-restore", "monitor", "connections", "maintenance", "sla", "complaints"])
     parser.add_argument("path", nargs="?", help="export folder for 'import' (default: MIRRANT_EXPORT_DIR)")
     parser.add_argument("--replace-staging", action="store_true", help="verify-restore: overwrite the STAGING database")
     parser.add_argument("--dry-run", action="store_true", help="import-live: check every file, change nothing")
@@ -75,6 +75,24 @@ def main(argv: list[str] | None = None) -> int:
             settings.database_url, row_factory=dict_row, prepare_threshold=None, autocommit=True
         ) as conn:
             print(QualityEngine(conn).run())
+    if args.command == "complaints":
+        from .services.complaints import housekeeping
+
+        with psycopg.connect(settings.database_url, row_factory=dict_row, prepare_threshold=None,
+                             autocommit=True) as conn:
+            print(housekeeping(conn))
+    if args.command == "sla":
+        from .services.sla import SlaRepo
+
+        with psycopg.connect(settings.database_url, row_factory=dict_row, prepare_threshold=None,
+                             autocommit=True) as conn:
+            print(SlaRepo(conn).run())
+    if args.command == "maintenance":
+        from .services.maintenance import run_due, send_emails
+
+        with psycopg.connect(settings.database_url, row_factory=dict_row, prepare_threshold=None,
+                             autocommit=True) as conn:
+            print({**run_due(conn), "emails": send_emails(conn)})
     if args.command == "alerts":
         from .services.alerts import AlertEngine
 

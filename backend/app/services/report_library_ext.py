@@ -279,7 +279,7 @@ def r_engineers(d: Data, p: dict) -> dict:
         (d.t1, d.t0)).fetchall()
     wos = d.conn.execute(
         """select assigned_to, created_at, done_at, due_at, status from wg.work_order
-           where created_at < %s and (done_at is null or done_at >= %s)""", (d.t1, d.t0)).fetchall()
+           where incident_id is not null and created_at < %s and (done_at is null or done_at >= %s)""", (d.t1, d.t0)).fetchall()
     rows = []
     names = sorted({u for u, x in users.items() if x["active"]} | {i["assigned_to"] for i in incs}
                    | {w["assigned_to"] for w in wos if w["assigned_to"]})

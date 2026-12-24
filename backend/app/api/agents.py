@@ -6,7 +6,7 @@ from ..services.conflicts import find_conflicts
 from ..services.messages import agent_messages
 from ..services.shadow import shadow
 from ..services.agent_tools import AgentTools
-from ..services.agents import Agent, AgentError, SuggestionRepo, latest_run
+from ..services.agents import Agent, AgentError, SuggestionRepo, latest_run, link_devices
 from ..services.ai_gateway import gateway_caller, stats as gateway_stats
 from ..services.ai_accuracy import accuracy
 from ..services.auth import User
@@ -288,9 +288,29 @@ def shared_memory(conn=Depends(get_conn)) -> dict:
     return AgentTools(conn, get_settings().data_mode).shared_memory()
 
 
+@router.get("/agents/data-quality")
+def data_quality(conn=Depends(get_conn)) -> dict:
+    """Data quality agent: each device's data trust state from fixed rules, and the latest saved AI advice."""
+    return {**AgentTools(conn, get_settings().data_mode).data_quality_status(),
+            "advice": latest_run(conn, "data_quality")}
+
+
+@router.post("/agents/data-quality")
+def new_data_quality_advice(user: User = Depends(require("quality.acknowledge")), llm=Depends(get_llm),
+                            conn=Depends(get_conn)) -> dict:
+    call, model = llm
+    try:
+        return Agent(conn, call, model, get_settings().data_mode, get_verifier()).data_quality_advice(user.username)
+    except AgentError as exc:
+        raise HTTPException(502, str(exc)) from exc
+
+
 @router.get("/agents/triage")
 def latest_triage(conn=Depends(get_conn)) -> dict | None:
-    return latest_run(conn, "triage")
+    run = latest_run(conn, "triage")
+    if run:  # relink on every load, so older analyses get links and resolved issues lose them
+        run["groups"] = link_devices(run["groups"], AgentTools(conn, get_settings().data_mode).issue_records())
+    return run
 
 
 @router.post("/agents/triage")

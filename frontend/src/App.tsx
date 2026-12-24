@@ -23,6 +23,7 @@ import { SiteDetail } from './pages/SiteDetail'
 import { Sites } from './pages/Sites'
 import { Users } from './pages/Users'
 import { Wtp } from './pages/Wtp'
+import { ComplaintRegister, ComplaintTrack } from './pages/CitizenPortal'
 
 export default function App() {
   return (
@@ -42,6 +43,9 @@ function Gate() {
   const { user, loading, can } = useAuth()
   // the e-mailed reset link works whether or not someone is signed in on this browser
   if (window.location.pathname === '/reset-password') return <ResetPassword />
+  // the citizen portal is public: no sign-in, and nothing from the staff app is reachable from it
+  if (window.location.pathname === '/complaint/register') return <ComplaintRegister />
+  if (window.location.pathname === '/complaint/track') return <ComplaintTrack />
   if (loading) {
     return <div className="flex min-h-screen items-center justify-center bg-navy text-water-200"><Loader2 className="animate-spin" /></div>
   }

@@ -1,4 +1,5 @@
 import { useSyncExternalStore } from 'react'
+import { TE_COMPLAINTS } from './i18n-te-complaints'
 import { TE_MORE } from './i18n-te-more'
 
 /**
@@ -108,7 +109,7 @@ const TE: Record<string, string> = {
 
   // ---- AI
   'Ask WaterGrid': 'WaterGrid ని అడగండి', 'AI daily briefing': 'AI రోజువారీ సారాంశం', 'AI investigation': 'AI పరిశోధన',
-  'AI triage of open issues': 'తెరిచి ఉన్న సమస్యల AI విశ్లేషణ', "Make today's briefing": 'ఈరోజు సారాంశం తయారు చేయండి',
+  'Data quality agent': 'డేటా నాణ్యత ఏజెంట్', 'AI triage of open issues': 'తెరిచి ఉన్న సమస్యల AI విశ్లేషణ', "Make today's briefing": 'ఈరోజు సారాంశం తయారు చేయండి',
   'Triage with AI': 'AI తో విశ్లేషించండి', 'Investigate with AI': 'AI తో పరిశోధించండి', Refresh: 'తాజా చేయండి',
   'Ask in English or Telugu…': 'తెలుగు లేదా ఇంగ్లీష్‌లో అడగండి…', 'Checking the data…': 'డేటా పరిశీలిస్తోంది…',
   'AI assistant · answers from scheme data · read-only': 'AI సహాయకుడు · పథకం డేటా నుండి జవాబులు · చదవడం మాత్రమే',
@@ -118,6 +119,7 @@ const TE: Record<string, string> = {
   Clear: 'తుడిచివేయి', Close: 'మూసివేయి', Send: 'పంపండి',
 }
 Object.assign(TE, TE_MORE)
+for (const [k, v] of Object.entries(TE_COMPLAINTS)) TE[k] ??= v   // earlier wording wins
 
 const ATTRS = ['placeholder', 'title', 'aria-label']
 const SKIP = new Set(['SCRIPT', 'STYLE', 'TEXTAREA', 'CODE', 'PRE'])

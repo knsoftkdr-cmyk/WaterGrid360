@@ -920,7 +920,7 @@ def _state_scorecard(d: Data, h: dict, counts: dict) -> list[dict]:
            from wg.incident where created_at >= %s and created_at < %s""", (d.t1, d.t0, d.t1)).fetchone()
     wo = d.conn.execute(
         """select count(*) n, count(*) filter (where status = 'done') done from wg.work_order
-           where created_at >= %s and created_at < %s""", (d.t0, d.t1)).fetchone()
+           where incident_id is not null and created_at >= %s and created_at < %s""", (d.t0, d.t1)).fetchone()
     storages = d.conn.execute(
         """select count(*) n from wg.site where site_type in ('glbr', 'glsr', 'sump') and merged_into is null""").fetchone()["n"]
     low = d.conn.execute(

@@ -245,6 +245,26 @@ def pressure_state(by_day: dict, latest) -> dict:
     return out
 
 
+TRUST_ORDER = ("silent", "unreliable", "doubtful", "not_checked", "trusted")
+TRUST_MIN_COMPLETENESS = 95  # percent; the same line the Data quality page uses
+# which agents' checks rest on a signal
+SIGNAL_USERS = {"level": ("Tanks",), "ph": ("Water quality",), "turbidity": ("Water quality",),
+                "chlorine": ("Water quality",), "flow_rate": ("Distribution", "Leakage"),
+                "volume": ("Distribution", "Leakage"), "pressure": ("Pressure",), "energy": ("Energy",)}
+
+
+def data_trust_state(issues: list, completeness, checked: bool) -> str:
+    """Can one device's data be trusted? issues is its open (rule_code, severity) pairs. Fixed rules."""
+    if any(rule == "COMM_LOSS" for rule, _ in issues):
+        return "silent"
+    if any(severity == "critical" for _, severity in issues):
+        return "unreliable"
+    if any(severity == "warning" for _, severity in issues) or (
+            completeness is not None and completeness < TRUST_MIN_COMPLETENESS):
+        return "doubtful"
+    return "trusted" if checked else "not_checked"
+
+
 # area, status method, list key, states that need attention -> priority (1 first), states meaning "cannot tell"
 SUPERVISOR_AREAS = (
     ("Water quality", "water_quality_status", "readings", {"outside": 1, "check_sensor": 3}, ("no_recent_data",)),
@@ -610,6 +630,63 @@ class AgentTools:
         order = ["low", "high", "no_data", "normal"]
         sensors.sort(key=lambda x: (order.index(x["state"]), x["name"], x["sensor"]))
         return {"data_as_of": ist(now), "day": str(end), "sensors": sensors}
+
+    def issue_records(self) -> list[dict]:
+        """Every open quality issue with the device and site it belongs to."""
+        return self.conn.execute(
+            """select q.rule_code, r.name rule, s.code site_code, s.name site, d.code device, t.code tag
+               from wg.quality_issue q join wg.quality_rule r on r.code = q.rule_code
+               left join wg.tag t on t.id = q.tag_id
+               join wg.device d on d.id = coalesce(t.device_id, q.device_id) join wg.site s on s.id = d.site_id
+               where q.status <> 'resolved' and d.merged_into is null""").fetchall()
+
+    def data_quality_status(self) -> dict:
+        """Every device's data trust state, from the open issues and completeness of the last quality check."""
+        devices = self.conn.execute(
+            """select d.id, d.code, d.name, s.name site,
+                      (select min(q.completeness) from wg.tag_quality_summary q join wg.tag t on t.id = q.tag_id
+                        where t.device_id = d.id) completeness,
+                      (select array_agg(distinct t.quantity) from wg.tag t where t.device_id = d.id) quantities
+               from wg.device d join wg.site s on s.id = d.site_id
+               where d.merged_into is null""").fetchall()
+        rows = self.conn.execute(
+            """select coalesce(t.device_id, q.device_id) device_id, q.rule_code, r.name rule, q.severity,
+                      q.assigned_to, q.started_at, t.code tag, t.quantity
+               from wg.quality_issue q join wg.quality_rule r on r.code = q.rule_code
+               left join wg.tag t on t.id = q.tag_id
+               where q.status <> 'resolved'
+               order by case q.severity when 'critical' then 0 when 'warning' then 1 else 2 end, r.name, t.code""").fetchall()
+        by_device: dict = {}
+        for r in rows:
+            by_device.setdefault(r["device_id"], []).append(r)
+        checked_at = self.conn.execute("select max(as_of) t from wg.tag_quality_summary").fetchone()["t"]
+        out = []
+        for d in devices:
+            issues = by_device.get(d["id"], [])
+            done = None if d["completeness"] is None else float(d["completeness"])
+            state = data_trust_state([(i["rule_code"], i["severity"]) for i in issues], done, done is not None)
+            # info issues (missing samples, calibration unknown) are listed but do not by themselves lower trust
+            bad = [i for i in issues if i["severity"] != "info"]
+            problems: dict[str, list] = {}
+            for i in issues:
+                problems.setdefault(i["rule"], []).append(i["tag"])
+            parts = []
+            for rule, tags in problems.items():
+                named = [t for t in tags if t]
+                more = f" +{len(named) - 4}" if len(named) > 4 else ""
+                parts.append(f"{rule} ({', '.join(named[:4])}{more})" if named else rule)
+            if done is not None and done < TRUST_MIN_COMPLETENESS:
+                parts.append(f"lowest signal completeness {done:g}%")
+            # a silent device, or a device-level fault, puts every signal of the device in question
+            whole = state == "silent" or any(i["tag"] is None for i in bad)
+            quantities = (d["quantities"] or []) if whole else [i["quantity"] for i in bad]
+            affects = sorted({a for q in quantities for a in SIGNAL_USERS.get(q, ())}) if state != "trusted" else []
+            out.append({"code": d["code"], "name": f"{d['site']}: {d['name']}", "state": state,
+                        "open": len(issues), "unassigned": sum(not i["assigned_to"] for i in issues),
+                        "completeness": done, "since": ist(min((i["started_at"] for i in bad), default=None)),
+                        "affects": affects, "detail": "; ".join(parts)})
+        out.sort(key=lambda x: (TRUST_ORDER.index(x["state"]), x["name"]))
+        return {"data_as_of": ist(self.data_now()), "checked_up_to": ist(checked_at), "devices": out}
 
     def supervisor_status(self) -> dict:
         results = {}

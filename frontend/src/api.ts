@@ -367,10 +367,139 @@ export const incidents = {
     send<Incident>('POST', `/api/v1/work-orders/${enc(woId)}/finish`, { status, note }),
 }
 
+// ---------------------------------------------------------------- citizen complaints
+export type ComplaintCategory = 'no_supply' | 'low_pressure' | 'water_quality' | 'leakage' | 'pipe_damage' | 'overflow' | 'other'
+export type ComplaintStatus = 'new' | 'assigned' | 'in_progress' | 'resolved' | 'rejected'
+
+/** Public (citizen) calls. They send no staff sign-in and never touch the staff session, even on a 401. */
+async function pub<T>(method: string, path: string, body?: unknown, headers: Record<string, string> = {}): Promise<T> {
+  const res = await fetch(path, {
+    method, headers: body === undefined ? headers : { 'Content-Type': 'application/json', ...headers },
+    body: body === undefined ? undefined : JSON.stringify(body),
+  })
+  const data = await res.json().catch(() => ({}))
+  if (!res.ok) throw new Error(typeof data.detail === 'string' ? data.detail : Array.isArray(data.detail) ? 'Please check the details you entered.' : `${res.status}`)
+  return data as T
+}
+export type PublicForm = { enabled: boolean; token: string; max_photos: number; max_photo_mb: number; categories: ComplaintCategory[] }
+export type NewComplaint = {
+  name: string; mobile: string; village: string; category: ComplaintCategory; description: string
+  latitude?: number; longitude?: number; consent: boolean; language: 'en' | 'te'; form_token: string; website: string
+}
+export type PublicComplaint = {
+  ref: string; category: ComplaintCategory; village: string; description: string; status: ComplaintStatus
+  created_at: string; updated_at: string; resolution_note: string | null; photos: number
+  events: { at: string; code: string; note: string | null }[]
+}
+export const citizen = {
+  form: () => pub<PublicForm>('GET', '/api/v1/public/form'),
+  submit: (body: NewComplaint) => pub<{ ref: string; upload_token: string; max_photos: number }>('POST', '/api/v1/public/complaints', body),
+  photo: async (ref: string, token: string, file: File) => {
+    const res = await fetch(`/api/v1/public/complaints/${enc(ref)}/photos`, { method: 'POST', headers: { 'X-Upload-Token': token, 'Content-Type': file.type }, body: file })
+    if (!res.ok) throw new Error((await res.json().catch(() => ({}))).detail ?? `${res.status}`)
+  },
+  track: (ref: string, mobile: string) => pub<PublicComplaint>('POST', '/api/v1/public/track', { ref, mobile }),
+}
+
+export type Complaint = {
+  ref: string; category: ComplaintCategory; village: string; status: ComplaintStatus; priority: SlaLevel
+  assigned_to: string | null; created_at: string; updated_at: string; site_name: string | null
+  incident_ref: string | null; photos: number; name: string; mobile_masked: string
+}
+export type ComplaintDetail = Omit<Complaint, 'mobile_masked' | 'photos'> & {
+  mobile: string | null; description: string; latitude: number | null; longitude: number | null; language: 'en' | 'te'
+  site_code: string | null; resolution_note: string | null; resolved_at: string | null
+  photos: { id: string; created_at: string; size_bytes: number }[]
+  events: { at: string; actor: string; action: string; from_status: string | null; to_status: string | null; note: string | null; public: boolean }[]
+}
+export const complaints = {
+  list: (f: { status?: string; mine?: boolean } = {}) => get<Complaint[]>(`/api/v1/complaints${qs({ status: f.status, mine: f.mine ? 'true' : undefined })}`),
+  get: (ref: string) => get<ComplaintDetail>(`/api/v1/complaints/${enc(ref)}`),
+  triage: (ref: string, body: { assigned_to: string; priority?: SlaLevel; site_code?: string; note?: string }) =>
+    send<ComplaintDetail>('POST', `/api/v1/complaints/${enc(ref)}/triage`, body),
+  progress: (ref: string, note?: string) => send<ComplaintDetail>('POST', `/api/v1/complaints/${enc(ref)}/progress`, { note }),
+  note: (ref: string, text: string, isPublic: boolean) => send<ComplaintDetail>('POST', `/api/v1/complaints/${enc(ref)}/notes`, { text, public: isPublic }),
+  resolve: (ref: string, note: string) => send<ComplaintDetail>('POST', `/api/v1/complaints/${enc(ref)}/resolve`, { note }),
+  reject: (ref: string, note: string) => send<ComplaintDetail>('POST', `/api/v1/complaints/${enc(ref)}/reject`, { note }),
+  openIncident: (ref: string) => send<ComplaintDetail>('POST', `/api/v1/complaints/${enc(ref)}/incident`, {}),
+  photoUrl: async (id: string) => URL.createObjectURL(await (await check(await fetch(`/api/v1/complaints/photos/${enc(id)}`, { headers: authHeaders() }))).blob()),
+}
+
+// ---------------------------------------------------------------- SLA and escalation
+export type SlaLevel = 'low' | 'medium' | 'high' | 'critical'
+export type SlaKind = 'incident' | 'work_order' | 'maintenance' | 'complaint'
+export type SlaStatus = 'on_track' | 'due_soon' | 'overdue' | 'breached'
+export type SlaItem = {
+  kind: SlaKind; item_id: string; ref: string; title: string; level: SlaLevel; assigned_to: string | null
+  site_name: string | null; started_at: string; resolution_due: string; response_due: string | null
+  status: SlaStatus; deadline_kind: 'response' | 'resolution'; deadline_at: string; escalation_level: number | null
+}
+export type SlaPolicy = {
+  kind: SlaKind; level: SlaLevel; response_minutes: number | null; resolution_minutes: number; warn_minutes: number
+  escalate_after_minutes: number; escalate_admin_after_minutes: number; updated_by: string | null; updated_at: string
+}
+export type SlaKindStats = { met: number; late: number; open_late: number; open: number; compliance_pct: number | null }
+export type SlaSummary = { days: number; counts: Record<SlaStatus, number>; by_kind: Record<SlaKind, SlaKindStats>; compliance_pct: number | null }
+export type SlaEscalation = {
+  id: number; item_kind: SlaKind; item_ref: string; title: string; level: 1 | 2; reason: 'response' | 'resolution'
+  notified: string[]; created_at: string; site_name: string | null
+}
+export const sla = {
+  items: (f: { kind?: SlaKind; status?: SlaStatus; assigned_to?: string } = {}) => get<SlaItem[]>(`/api/v1/sla/items${qs(f)}`),
+  summary: (days: number) => get<SlaSummary>(`/api/v1/sla/summary?days=${days}`),
+  escalations: () => get<SlaEscalation[]>('/api/v1/sla/escalations'),
+  policies: () => get<SlaPolicy[]>('/api/v1/sla/policies'),
+  setPolicy: (p: SlaPolicy) => send<SlaPolicy>('PUT', `/api/v1/sla/policies/${p.kind}/${p.level}`, {
+    response_minutes: p.response_minutes, resolution_minutes: p.resolution_minutes, warn_minutes: p.warn_minutes,
+    escalate_after_minutes: p.escalate_after_minutes, escalate_admin_after_minutes: p.escalate_admin_after_minutes,
+  }),
+}
+
+// ---------------------------------------------------------------- preventive maintenance
+export type MaintenanceOutcome = 'completed' | 'partial' | 'not_possible'
+type AssetRef = { site_code: string; site_name: string; device_code: string | null; device_name: string | null; component: string | null }
+export type MaintenanceSchedule = AssetRef & {
+  id: string; ref: string; title: string; instructions: string | null; interval_days: number; next_due: string
+  last_done_on: string | null; assigned_to: string | null; active: boolean
+  state: 'overdue' | 'due_soon' | 'scheduled' | 'paused'; priority: SlaLevel
+  work_order_ref: string | null; pending_ref: string | null
+}
+export type MaintenanceHistory = AssetRef & {
+  source: 'maintenance' | 'work_order'; ref: string; schedule_ref: string | null; incident_ref: string | null
+  title: string; due_on: string | null; performed_on: string; performed_by: string; outcome: MaintenanceOutcome; notes: string | null
+  review_status: 'submitted' | 'approved' | 'returned'; reviewed_by: string | null; review_note: string | null
+  files: { id: string; filename: string }[]
+}
+export type MaintenanceNotice = { id: number; kind: string; title: string; created_at: string }
+type AssetInput = { site_code?: string; device_code?: string; component?: string; title: string }
+export type ScheduleFields = { priority: SlaLevel; title: string; component: string | null; instructions: string | null; interval_days: number; next_due: string; assigned_to: string | null }
+type WorkDone = { performed_on: string; outcome: MaintenanceOutcome; notes: string }
+
+export const maintenance = {
+  schedules: (f: { device?: string } = {}) => get<MaintenanceSchedule[]>(`/api/v1/maintenance/schedules${qs(f)}`),
+  history: (f: { device?: string; review?: string } = {}) => get<MaintenanceHistory[]>(`/api/v1/maintenance/history${qs(f)}`),
+  create: (body: ScheduleFields & { site_code?: string; device_code?: string }) => send<MaintenanceSchedule>('POST', '/api/v1/maintenance/schedules', body),
+  update: (id: string, body: Partial<ScheduleFields & { active: boolean }>) =>
+    send<MaintenanceSchedule>('PATCH', `/api/v1/maintenance/schedules/${enc(id)}`, body),
+  complete: (id: string, body: WorkDone & { due_on: string }) =>
+    send<MaintenanceSchedule & { record_ref: string }>('POST', `/api/v1/maintenance/schedules/${enc(id)}/complete`, body),
+  record: (body: AssetInput & WorkDone) => send<{ ref: string }>('POST', '/api/v1/maintenance/records', body),
+  review: (ref: string, approve: boolean, note?: string) =>
+    send<{ ref: string }>('POST', `/api/v1/maintenance/records/${enc(ref)}/review`, { approve, note }),
+  addFile: async (ref: string, file: File) => {
+    await check(await fetch(`/api/v1/maintenance/records/${enc(ref)}/files?filename=${enc(file.name)}`, {
+      method: 'POST', headers: authHeaders({ 'Content-Type': file.type || 'application/octet-stream' }), body: file,
+    }))
+  },
+  openFile: (id: string, name: string) => download(`/api/v1/maintenance/files/${enc(id)}`, name),
+  notifications: () => get<MaintenanceNotice[]>('/api/v1/maintenance/notifications'),
+  markRead: () => send<{ ok: boolean }>('POST', '/api/v1/maintenance/notifications/read', {}),
+}
+
 // ---------------------------------------------------------------- login, users and roles
 
 export type Permission =
-  | 'incident.create' | 'incident.work' | 'incident.assign' | 'incident.approve'
+  | 'incident.create' | 'incident.work' | 'incident.assign' | 'incident.approve' | 'sla.manage'
   | 'quality.acknowledge' | 'quality.manage' | 'users.manage' | 'alerts.acknowledge' | 'alerts.manage' | 'assets.manage'
 
 export type Me = {
@@ -623,6 +752,8 @@ export const agents = {
   replay: (days: number) => get<Replay>(`/api/v1/agents/replay?days=${days}`),
   tanks: () => get<Tanks>('/api/v1/agents/tanks'),
   newTankAdvice: () => send<TankAdvice>('POST', '/api/v1/agents/tanks'),
+  dataQuality: () => get<DataQuality>('/api/v1/agents/data-quality'),
+  newDataQualityAdvice: () => send<DataQualityAdvice>('POST', '/api/v1/agents/data-quality'),
   triage: () => get<Triage | null>('/api/v1/agents/triage'),
   newTriage: () => send<Triage>('POST', '/api/v1/agents/triage'),
   decide: (id: string, body: { accept: boolean; note?: string; work_orders?: number[] }) =>
@@ -630,9 +761,16 @@ export const agents = {
 }
 
 export type Briefing = { run_id: string; english: string; telugu: string; data_as_of: string; model: string; created_by: string; created_at?: string }
+export type DataTrust = {
+  code: string; name: string; state: 'silent' | 'unreliable' | 'doubtful' | 'not_checked' | 'trusted'
+  open: number; unassigned: number; completeness: number | null; since: string | null; affects: string[]; detail: string
+}
+export type DataQualityAdvice = { run_id: string; summary: string; data_as_of: string; actions: { code: string; action: string }[]; model: string; created_by: string }
+export type DataQuality = { data_as_of: string; checked_up_to: string | null; devices: DataTrust[]; advice: DataQualityAdvice | null }
 export type TriageGroup = {
   title: string; kind: 'sensor_fault' | 'communication' | 'power' | 'real_process' | 'configuration' | 'unknown'
   root_cause: string; confidence: 'high' | 'medium' | 'low'; issues: string[]; evidence: string[]; action: string; water_quality_risk: boolean
+  devices?: string[]
 }
 export type Triage = { run_id: string; summary: string; groups: TriageGroup[]; data_as_of: string; model: string; created_by: string; created_at?: string }
 
