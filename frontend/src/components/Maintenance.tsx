@@ -4,6 +4,7 @@ import { api, maintenance, sla, type MaintenanceHistory, type MaintenanceOutcome
 import { useAuth, useMe, usePeople } from '../auth'
 import { useLoad } from '../hooks'
 import { field } from './incidentUi'
+import { MaintenanceIntelligence } from './MaintenanceIntelligence'
 import { Notifications } from './Notifications'
 import { SlaBadge } from './Sla'
 import { Badge, Card, Loading, Notice } from './ui'
@@ -78,12 +79,12 @@ export function Maintenance({ deviceCode }: { deviceCode?: string }) {
   return (
     <div className="space-y-5">
       {!deviceCode && <Notifications />}
+      {!deviceCode && <MaintenanceIntelligence refreshKey={version} />}
       <Card title="Maintenance schedules" action={
         <div className="flex flex-wrap justify-end gap-2">
-          {can('incident.work') && <button type="button" className={secondary} onClick={() => setOpen({ kind: 'adhoc' })}>Record unplanned work</button>}
           {can('incident.assign') && <button type="button" className={primary} onClick={() => setOpen({ kind: 'new' })}>New schedule</button>}
         </div>}>
-        {open && <MaintenanceForm key={open.kind + ('s' in open ? open.s.id : '')} open={open} deviceCode={deviceCode} onClose={() => setOpen(null)} onSaved={done} />}
+        {open && open.kind !== 'adhoc' && <MaintenanceForm key={open.kind + ('s' in open ? open.s.id : '')} open={open} deviceCode={deviceCode} onClose={() => setOpen(null)} onSaved={done} />}
         {error && <div className="mb-3"><Notice kind="error">{error}</Notice></div>}
         {schedules.error ? <Notice kind="error">{schedules.error}</Notice> : !schedules.data ? <Loading /> : rows.length === 0 ? (
           <p className="text-sm text-slate-500">No maintenance is scheduled{deviceCode ? ' for this device' : ''}.</p>
@@ -139,20 +140,60 @@ export function Maintenance({ deviceCode }: { deviceCode?: string }) {
         </Card>
       )}
 
-      <Card title="Maintenance history">
+      <Card title="Service history" action={can('incident.work') &&
+        <button type="button" className={secondary} onClick={() => setOpen({ kind: 'adhoc' })}>Record service</button>}>
+        {open?.kind === 'adhoc' && <MaintenanceForm key={open.from?.ref ?? 'adhoc'} open={open} deviceCode={deviceCode} onClose={() => setOpen(null)} onSaved={done} />}
         {history.error ? <Notice kind="error">{history.error}</Notice> : !history.data ? <Loading /> : history.data.every((h) => h.review_status === 'submitted') ? (
-          <p className="text-sm text-slate-500">No work has been recorded yet. Completed incident work orders also appear here.</p>
+          <p className="text-sm text-slate-500">Insufficient service history. No approved or returned work has been recorded yet.</p>
         ) : (
-          <ul className="divide-y divide-slate-100">
-            {history.data.filter((h) => h.review_status !== 'submitted').map((h) => (
-              <HistoryRow key={h.ref} h={h} who={nameOf(h.performed_by)}
-                onRedo={h.review_status === 'returned' && !h.schedule_ref && h.performed_by === me.username ? () => setOpen({ kind: 'adhoc', from: h }) : undefined} />
-            ))}
-          </ul>
+          <div className="overflow-x-auto">
+            <table className="w-full min-w-[720px] text-[13px]">
+              <thead className="text-left text-[11px] uppercase tracking-wide text-slate-500">
+                <tr><th className="py-2 pr-3">Device and date</th><th className="px-3">Work performed</th><th className="px-3">Technician</th><th className="px-3">Status</th><th className="px-3">Remarks</th></tr>
+              </thead>
+              <tbody>
+                {history.data.filter((h) => h.review_status !== 'submitted').map((h) => (
+                  <ServiceRow key={h.ref} h={h} who={nameOf(h.performed_by)}
+                    onRedo={h.review_status === 'returned' && !h.schedule_ref && h.performed_by === me.username ? () => setOpen({ kind: 'adhoc', from: h }) : undefined} />
+                ))}
+              </tbody>
+            </table>
+          </div>
         )}
         {history.data?.length === 200 && <p className="mt-2 text-xs text-slate-400">Showing the latest 200 records.</p>}
       </Card>
     </div>
+  )
+}
+
+function ServiceRow({ h, who, onRedo }: { h: MaintenanceHistory; who: string; onRedo?: () => void }) {
+  return (
+    <tr className="border-t border-slate-100 align-top">
+      <td className="py-2.5 pr-3">
+        <div className="font-semibold text-ink" data-notranslate>{h.device_name ?? h.site_name}</div>
+        <div className="text-[11px] text-slate-500">{day(h.performed_on)}</div>
+        <div className="text-[11px] text-slate-500" data-notranslate>{[h.device_name && h.site_name, h.component].filter(Boolean).join(', ')}</div>
+      </td>
+      <td className="px-3 py-2.5">
+        <div data-notranslate>{h.title}</div>
+        <div className="text-[11px] text-slate-500">
+          <span data-notranslate>{h.ref}</span>
+          {h.incident_ref ? <> · <Link className="text-water-600 hover:underline" to={`/incidents/${h.incident_ref}`}>{h.incident_ref}</Link></>
+            : <> · {h.schedule_ref ?? 'Unplanned'}{h.due_on ? `, was due ${day(h.due_on)}` : ''}</>}
+        </div>
+      </td>
+      <td className="px-3 py-2.5">{who}</td>
+      <td className="px-3 py-2.5">
+        <div>{OUTCOME[h.outcome]}</div>
+        {h.source === 'maintenance' && <Badge status={REVIEW[h.review_status][0]} label={REVIEW[h.review_status][1]} />}
+      </td>
+      <td className="max-w-xs px-3 py-2.5 text-slate-600">
+        <div data-notranslate>{h.notes}</div>
+        {h.review_note && <div className="text-[12px] text-slate-500">Review: <span data-notranslate>{h.review_note}</span></div>}
+        <Files h={h} />
+        {onRedo && <button type="button" className={`${secondary} mt-1`} onClick={onRedo}>Correct and resubmit</button>}
+      </td>
+    </tr>
   )
 }
 
@@ -209,7 +250,7 @@ function ReviewRow({ h, who, mine, canReview, canAttach, onDone }: {
   )
 }
 
-function HistoryRow({ h, who, children, onRedo }: { h: MaintenanceHistory; who: string; children?: ReactNode; onRedo?: () => void }) {
+function HistoryRow({ h, who, children }: { h: MaintenanceHistory; who: string; children?: ReactNode }) {
   return (
     <li className="py-2.5 text-[13px]">
       <div className="flex flex-wrap items-baseline justify-between gap-2">
@@ -225,7 +266,6 @@ function HistoryRow({ h, who, children, onRedo }: { h: MaintenanceHistory; who: 
       {h.source === 'maintenance' && <Badge status={REVIEW[h.review_status][0]} label={REVIEW[h.review_status][1]} />}
       {h.review_note && <span className="ml-2 text-[12px] text-slate-500" data-notranslate>{h.review_note}</span>}
       <Files h={h} />
-      {onRedo && <button type="button" className={`${secondary} mt-1`} onClick={onRedo}>Correct and resubmit</button>}
       {children}
     </li>
   )
@@ -274,7 +314,7 @@ function MaintenanceForm({ open, deviceCode, onClose, onSaved }: { open: NonNull
     }
   }
 
-  const heading = { new: 'New schedule', edit: 'Edit schedule', done: 'Record work', adhoc: 'Record unplanned work' }[open.kind]
+  const heading = { new: 'New schedule', edit: 'Edit schedule', done: 'Record work', adhoc: 'Record service' }[open.kind]
   return (
     <form onSubmit={submit} className="mb-5 grid gap-3 rounded-lg border border-slate-200 bg-slate-50/70 p-4 text-xs text-slate-500 sm:grid-cols-2">
       <h3 className="text-sm font-semibold text-ink sm:col-span-2">{heading}{open.kind === 'done' && `: ${open.s.title}`}</h3>

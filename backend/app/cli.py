@@ -26,7 +26,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--dry-run", action="store_true", help="import-live: check every file, change nothing")
     parser.add_argument("--clear", action="store_true", help="sample: remove all sample data")
     parser.add_argument("--name", help="adduser: full name")
-    parser.add_argument("--role", default="admin", help="adduser: viewer, operator, engineer or admin")
+    parser.add_argument("--role", default="admin", help="adduser: viewer, operator, engineer, supervisor, ops_manager or admin")
     args = parser.parse_args(argv)
 
     settings = get_settings()

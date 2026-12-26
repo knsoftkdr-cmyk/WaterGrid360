@@ -70,11 +70,15 @@ def env():
 
 
 def _incident(conn, device, severity, age, *, assigned=True, title="Pump fault"):
-    """An incident that was opened `age` ago. Assigned ones were assigned straight away."""
+    """An incident that was opened `age` ago. Assigned ones were assigned and acknowledged straight away."""
     from app.services.incident_repo import IncidentRepo
     inc = IncidentRepo(conn).create(title=title, severity=severity, category="equipment", actor="sla_eng",
                                     device_code=device, assigned_to="sla_tech" if assigned else None)
-    conn.execute("update wg.incident set created_at = now() - %s where ref = %s", (age, inc["ref"]))
+    conn.execute("update wg.incident set created_at = now() - %s, level_since = now() - %s where ref = %s",
+                 (age, age, inc["ref"]))
+    if assigned:
+        conn.execute("update wg.incident set acknowledged_by = 'sla_tech', acknowledged_at = created_at where ref = %s",
+                     (inc["ref"],))
     conn.execute("update wg.incident_event set at = now() - %s where incident_id = %s", (age, inc["id"]))
     return inc
 
@@ -94,26 +98,32 @@ def test_warning_overdue_and_escalation_happen_once(env):
     assert [(n["username"]) for n in _mine(conn, "sla_warning", soon["ref"])] == ["sla_tech"]
     assert not _mine(conn, "sla_overdue", soon["ref"])
 
-    # 6 h old: 2 h past the 4 h deadline, grace is 60 min, so breached and escalated to whoever assigned it
+    # 6 h old: 2 h past the 4 h deadline, grace is 60 min, so breached and escalated to the supervisor level
+    # (nobody has that role here, so its fallback, the engineer, is told)
     late = _incident(conn, device, "critical", timedelta(hours=6), title="Valve stuck")
     first = repo.run()
     assert first["escalations"] >= 1
     again = repo.run()
     assert again["escalations"] == 0
     rows = conn.execute("select level, notified from wg.sla_escalation where item_ref = %s", (late["ref"],)).fetchall()
-    assert [(r["level"], r["notified"]) for r in rows] == [(1, ["sla_eng"])]
-    assert len(_mine(conn, "escalated", late["ref"])) == 1 and len(_mine(conn, "sla_overdue", late["ref"])) == 1
-    events = conn.execute("select count(*) n from wg.incident_event where incident_id = %s and action like 'sla escalated%%'",
+    assert [r["level"] for r in rows] == [2] and "sla_eng" in rows[0]["notified"]
+    told = [n["username"] for n in _mine(conn, "escalated", late["ref"])]
+    assert "sla_eng" in told and len(told) == len(set(told))  # once each, however often the engine runs
+    assert len(_mine(conn, "sla_overdue", late["ref"])) == 1
+    events = conn.execute("select count(*) n from wg.incident_event where incident_id = %s and action like 'escalated to %%'",
                           (late["id"],)).fetchone()["n"]
     assert events == 1
 
-    # past the administrator step too (4 h + 1 h + 4 h = 9 h)
+    # the next step (operations manager, or an administrator) comes 4 h after the first, not in the same run
     older = _incident(conn, device, "critical", timedelta(hours=10), title="Tank leak")
+    repo.run()
+    repo.run()
+    conn.execute("update wg.incident set level_since = now() - interval '5 hours' where ref = %s", (older["ref"],))
     repo.run()
     repo.run()
     levels = conn.execute("select level, notified from wg.sla_escalation where item_ref = %s order by level",
                           (older["ref"],)).fetchall()
-    assert [r["level"] for r in levels] == [1, 2] and levels[1]["notified"] == ["sla_admin"]
+    assert [r["level"] for r in levels] == [2, 3] and "sla_admin" in levels[1]["notified"]
 
 
 def test_unanswered_incident_escalates_on_response_deadline(env):

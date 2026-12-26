@@ -9,6 +9,8 @@ const ROLE_TONE: Record<string, string> = {
   viewer: 'bg-slate-100 text-slate-700',
   operator: 'bg-water-200/60 text-navy',
   engineer: 'bg-water-600/15 text-water-700',
+  supervisor: 'bg-amber-100 text-amber-800',
+  ops_manager: 'bg-red-50 text-red-700',
   admin: 'bg-navy text-white',
 }
 const PERM_LABEL: Record<string, string> = {
@@ -16,6 +18,8 @@ const PERM_LABEL: Record<string, string> = {
   'incident.work': 'Work on assigned incidents',
   'incident.assign': 'Assign incidents',
   'incident.approve': 'Approve / send back fixes',
+  'incident.escalate': 'Escalate incidents',
+  'equipment.authorize': 'Authorise equipment work',
   'quality.acknowledge': 'Acknowledge data issues',
   'quality.manage': 'Assign & resolve data issues',
   'users.manage': 'Manage users',

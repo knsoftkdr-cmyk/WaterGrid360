@@ -11,6 +11,7 @@ import {
   reportLibrary, type LibraryCategory, type LibraryReport, type ReportCell, type ReportChart, type ReportFormat,
   type ReportLibrary, type ReportQuery, type ReportResult, type ReportTable,
 } from '../api'
+import { ComplianceIntelligence } from '../components/ComplianceIntelligence'
 import { ChartSkeleton, Loading, Notice, PageHeader } from '../components/ui'
 import { useLoad } from '../hooks'
 import { tr, useT } from '../i18n'
@@ -80,8 +81,33 @@ export function Reports() {
   if (report) {
     return <ReportView key={report.id} lib={data} report={report} onBack={() => setParams((p) => { p.delete('r'); return p })} />
   }
-  return <LibraryView lib={data} cat={Number(params.get('c')) || 1}
-    onCat={(c) => setParams({ c: String(c) })} onOpen={(r) => setParams({ c: String(r.category), r: r.id })} />
+  const view = params.get('view') === 'compliance' ? 'compliance' : 'library'
+  const tabs = (
+    <div className="mb-5 inline-flex gap-1 rounded-xl bg-slate-50 p-1 ring-1 ring-slate-200">
+      {([['library', 'Report library'], ['compliance', 'Compliance']] as const).map(([k, label]) => (
+        <button key={k} type="button" aria-pressed={view === k} onClick={() => setParams(k === 'library' ? {} : { view: k })}
+          className={`rounded-lg px-4 py-2 text-sm font-medium transition ${view === k ? 'bg-water-400 text-navy shadow-sm' : 'text-slate-500 hover:bg-white'}`}>
+          {tr(label)}
+        </button>
+      ))}
+    </div>
+  )
+  if (view === 'compliance') {
+    return (
+      <>
+        <PageHeader title="Reports" subtitle="What meets the standard, what does not, and what still needs evidence." />
+        {tabs}
+        <ComplianceIntelligence />
+      </>
+    )
+  }
+  return (
+    <>
+      {tabs}
+      <LibraryView lib={data} cat={Number(params.get('c')) || 1}
+        onCat={(c) => setParams({ c: String(c) })} onOpen={(r) => setParams({ c: String(r.category), r: r.id })} />
+    </>
+  )
 }
 
 // ================================================================================================ library

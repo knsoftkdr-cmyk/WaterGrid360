@@ -296,6 +296,17 @@ export type WorkOrder = {
   id: string; ref: string; task: string; assigned_to: string | null; due_at: string | null
   status: 'open' | 'done' | 'cancelled'; created_by: string; created_at: string
   done_by: string | null; done_at: string | null; done_note: string | null
+  equipment_control: boolean; approval_status: 'pending' | 'approved' | 'rejected' | null
+  approved_by: string | null; approved_at: string | null; approval_note: string | null
+}
+
+export type EscalationState = {
+  level: number; level_name: string; stopped: boolean; next_level_name: string | null; next_at: string | null
+  next_reason: 'response' | 'resolution' | null; can_escalate: boolean
+}
+export type EscalationStep = {
+  id: number; level: number; level_name: string | null; reason: 'response' | 'resolution' | 'manual'; cycle: number
+  escalated_by: string | null; owner: string | null; note: string | null; notified: string[]; created_at: string
 }
 
 export type Incident = {
@@ -331,6 +342,11 @@ export type Incident = {
     filename: string | null; content_type: string | null; size_bytes: number | null
   }[]
   work_orders?: WorkOrder[]
+  escalation_level: number
+  acknowledged_by: string | null
+  acknowledged_at: string | null
+  escalation?: EscalationState
+  escalations?: EscalationStep[]
 }
 
 export type NewIncident = {
@@ -371,7 +387,11 @@ export const incidents = {
     const res = await check(await fetch(`/api/v1/evidence/${evidenceId}/file`, { headers: authHeaders() }))
     return URL.createObjectURL(await res.blob())
   },
-  addWorkOrder: (id: string, body: { task: string; assigned_to?: string; due_at?: string }) =>
+  escalate: (id: string, from_level: number, note: string) =>
+    send<Incident>('POST', `/api/v1/incidents/${enc(id)}/escalate`, { from_level, note }),
+  decideEquipment: (woId: string, approve: boolean, note?: string) =>
+    send<Incident>('POST', `/api/v1/work-orders/${enc(woId)}/approval`, { approve, note }),
+  addWorkOrder: (id: string, body: { task: string; assigned_to?: string; due_at?: string; equipment_control?: boolean }) =>
     send<Incident>('POST', `/api/v1/incidents/${enc(id)}/work-orders`, body),
   finishWorkOrder: (woId: string, status: 'done' | 'cancelled', note?: string) =>
     send<Incident>('POST', `/api/v1/work-orders/${enc(woId)}/finish`, { status, note }),
@@ -451,8 +471,9 @@ export type SlaPolicy = {
 export type SlaKindStats = { met: number; late: number; open_late: number; open: number; compliance_pct: number | null }
 export type SlaSummary = { days: number; counts: Record<SlaStatus, number>; by_kind: Record<SlaKind, SlaKindStats>; compliance_pct: number | null }
 export type SlaEscalation = {
-  id: number; item_kind: SlaKind; item_ref: string; title: string; level: 1 | 2; reason: 'response' | 'resolution'
+  id: number; item_kind: SlaKind; item_ref: string; title: string; level: number; reason: 'response' | 'resolution' | 'manual'
   notified: string[]; created_at: string; site_name: string | null
+  level_name: string | null; escalated_by: string | null; owner: string | null; note: string | null
 }
 export const sla = {
   items: (f: { kind?: SlaKind; status?: SlaStatus; assigned_to?: string } = {}) => get<SlaItem[]>(`/api/v1/sla/items${qs(f)}`),
@@ -463,6 +484,31 @@ export const sla = {
     response_minutes: p.response_minutes, resolution_minutes: p.resolution_minutes, warn_minutes: p.warn_minutes,
     escalate_after_minutes: p.escalate_after_minutes, escalate_admin_after_minutes: p.escalate_admin_after_minutes,
   }),
+}
+
+export type EscalationLevel = { level: number; name: string; role: string; fallback_role: string }
+export type EscalationRule = {
+  severity: SlaLevel; start_level: number; max_level: number; level2_ack_minutes: number; notify_next_level: boolean
+  response_minutes: number; resolution_minutes: number
+}
+export const escalation = {
+  settings: () => get<{ levels: EscalationLevel[]; rules: EscalationRule[] }>('/api/v1/sla/escalation-settings'),
+  setLevel: (l: EscalationLevel) => send<EscalationLevel>('PUT', `/api/v1/sla/escalation-levels/${l.level}`,
+    { name: l.name, role: l.role, fallback_role: l.fallback_role }),
+  setRule: (r: EscalationRule) => send<EscalationRule>('PUT', `/api/v1/sla/escalation-rules/${r.severity}`, {
+    start_level: r.start_level, max_level: r.max_level, level2_ack_minutes: r.level2_ack_minutes, notify_next_level: r.notify_next_level,
+  }),
+}
+
+export type EmergencyAction = { action: string; why: string; priority: 'immediate' | 'soon'; equipment_control: boolean }
+export type Emergency = {
+  severity: IncidentSeverity; ai_enabled: boolean; actions: EmergencyAction[]
+  assets: {
+    site: string | null; device: string | null; downstream: string[]
+    readings: { device: string; tag: string; unit: string | null; value: number | null; ts: string; reliable: boolean }[]
+    open_alerts: { severity: string; message: string }[]; other_incidents: { ref: string; title: string }[]
+  }
+  ai: { summary: string; safety_note: string; actions: EmergencyAction[]; created_at: string } | null
 }
 
 // ---------------------------------------------------------------- preventive maintenance
@@ -485,7 +531,27 @@ type AssetInput = { site_code?: string; device_code?: string; component?: string
 export type ScheduleFields = { priority: SlaLevel; title: string; component: string | null; instructions: string | null; interval_days: number; next_due: string; assigned_to: string | null }
 type WorkDone = { performed_on: string; outcome: MaintenanceOutcome; notes: string }
 
+export type DeviceAssessment = {
+  code: string; name: string; site_name: string; priority: 'high' | 'medium' | 'low' | null; reasons: string[]
+  action: string; ai_action: string | null; records: number; last_service: string | null; has_facts: boolean
+}
+export type MaintenanceIntel = { devices: DeviceAssessment[]; window_days: number; ai: { model: string; created_at: string } | null }
+
+export type ComplianceStatus = 'compliant' | 'non_compliant' | 'needs_verification'
+export type ComplianceItem = {
+  id: string; requirement: string; standard: string; site: string; status: ComplianceStatus; evidence: string
+  risk: 'high' | 'medium' | null; action: string | null; report: string; ai: { risk: string; action: string } | null
+}
+export type Compliance = { start: string; end: string; items: ComplianceItem[] }
+const range = (start?: string, end?: string) => (start && end ? `?start=${start}&end=${end}` : '')
+export const compliance = {
+  get: (start?: string, end?: string) => get<Compliance>(`/api/v1/reports/compliance${range(start, end)}`),
+  advise: (start?: string, end?: string) => send<{ advised: number }>('POST', `/api/v1/reports/compliance${range(start, end)}`, {}),
+}
+
 export const maintenance = {
+  intelligence: () => get<MaintenanceIntel>('/api/v1/maintenance/intelligence'),
+  advise: () => send<{ advised: number }>('POST', '/api/v1/maintenance/intelligence', {}),
   schedules: (f: { device?: string } = {}) => get<MaintenanceSchedule[]>(`/api/v1/maintenance/schedules${qs(f)}`),
   history: (f: { device?: string; review?: string } = {}) => get<MaintenanceHistory[]>(`/api/v1/maintenance/history${qs(f)}`),
   create: (body: ScheduleFields & { site_code?: string; device_code?: string }) => send<MaintenanceSchedule>('POST', '/api/v1/maintenance/schedules', body),
@@ -510,6 +576,7 @@ export const maintenance = {
 
 export type Permission =
   | 'incident.create' | 'incident.work' | 'incident.assign' | 'incident.approve' | 'sla.manage'
+  | 'incident.escalate' | 'equipment.authorize'
   | 'quality.acknowledge' | 'quality.manage' | 'users.manage' | 'alerts.acknowledge' | 'alerts.manage' | 'assets.manage'
 
 export type Me = {
@@ -649,6 +716,8 @@ export type AlertRow = {
   incident_id: string | null
   incident_ref: string | null
   incident_status: string | null
+  incident_level: number | null
+  incident_acknowledged_at: string | null
   detail: Record<string, unknown>
   events?: { at: string; actor: string; action: string; note: string | null }[]
 }
@@ -742,6 +811,8 @@ export type Suggestion = {
 }
 
 export const agents = {
+  emergency: (ref: string) => get<Emergency>(`/api/v1/incidents/${enc(ref)}/emergency`),
+  emergencyAdvice: (ref: string) => send<unknown>('POST', `/api/v1/incidents/${enc(ref)}/emergency`, {}),
   status: () => get<{ enabled: boolean; model: string }>('/api/v1/agents/status'),
   ask: (question: string, history: { role: 'user' | 'assistant'; text: string }[], language: 'en' | 'te' = 'en') =>
     send<AskAnswer>('POST', '/api/v1/agents/ask', { question, history, language }),

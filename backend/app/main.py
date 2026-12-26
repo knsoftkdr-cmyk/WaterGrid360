@@ -86,8 +86,12 @@ async def _maintenance_loop(every: float) -> None:
 def _check_sla() -> dict:
     from .services.sla import SlaRepo
 
+    from .services.maintenance import send_emails
+
     with get_pool().connection() as conn:
-        return SlaRepo(conn).run()
+        done = SlaRepo(conn).run()
+        conn.commit()  # release the incident row locks before talking to the mail server
+        return {**done, "emails": send_emails(conn)}
 
 
 async def _sla_loop(every: float) -> None:

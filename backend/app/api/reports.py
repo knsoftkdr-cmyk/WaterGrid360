@@ -6,10 +6,13 @@ from pydantic import BaseModel, Field
 
 from ..config import get_settings
 from ..services.auth import User
+from ..services import compliance_intelligence as ci
 from ..services import report_library as lib
+from ..services.agents import Agent, AgentError
 from ..services.report_writers import write as write_report
 from ..services.reports import ReportError, ReportRepo, device_export
-from .deps import active_user, tenant_conn
+from .agents import get_llm
+from .deps import active_user, require, tenant_conn
 
 router = APIRouter(prefix="/api/v1", tags=["reports"])
 
@@ -54,6 +57,30 @@ def generate(body: ReportRequest, user: User = Depends(active_user), repo: Repor
 # ---------------------------------------------------------------------------------------------- report library
 # The Master Reports Module: predefined reports, previewed on screen and downloaded as PDF, Excel or CSV.
 # Nothing is stored; each download is built from the readings when asked.
+
+@router.get("/reports/compliance")
+def compliance(start: date | None = None, end: date | None = None, user: User = Depends(active_user),
+               repo: ReportRepo = Depends(get_repo)) -> dict:
+    try:
+        return ci.compliance(repo.conn, repo.mode, start, end)
+    except lib.ReportError as exc:
+        raise HTTPException(400, str(exc)) from exc
+
+
+@router.post("/reports/compliance")
+def compliance_advice(start: date | None = None, end: date | None = None,
+                      user: User = Depends(require("incident.assign")), llm=Depends(get_llm),
+                      repo: ReportRepo = Depends(get_repo)) -> dict:
+    call, model = llm
+    try:
+        return {"advised": ci.advise(Agent(repo.conn, call, model, repo.mode), user.username, repo.mode, start, end)}
+    except lib.ReportError as exc:
+        raise HTTPException(400, str(exc)) from exc
+    except LookupError as exc:
+        raise HTTPException(409, str(exc)) from exc
+    except AgentError as exc:
+        raise HTTPException(502, str(exc)) from exc
+
 
 @router.get("/reports/library")
 def report_library(repo: ReportRepo = Depends(get_repo)) -> dict:

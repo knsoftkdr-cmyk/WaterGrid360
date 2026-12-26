@@ -144,7 +144,7 @@ function AlertList() {
                       {a.incident_ref
                         ? <Link to={`/incidents/${a.incident_ref}`} className="inline-flex items-center gap-1 font-medium text-water-700 hover:underline"><ClipboardList size={13} />{a.incident_ref}</Link>
                         : <span className="text-slate-300">—</span>}
-                      {a.incident_status && <p className="text-[11px] text-slate-400">{a.incident_status.replace('_', ' ')}</p>}
+                      {a.incident_status && <p className="text-[11px] text-slate-400">{a.incident_status.replace('_', ' ')}{a.incident_status !== 'closed' && (a.incident_level ?? 1) > 1 ? ` · level ${a.incident_level}` : ''}{['open', 'assigned', 'in_progress'].includes(a.incident_status) && !a.incident_acknowledged_at ? ' · not acknowledged' : ''}</p>}
                     </td>
                     <td className="whitespace-nowrap text-right">
                       <div className="flex justify-end gap-1.5">

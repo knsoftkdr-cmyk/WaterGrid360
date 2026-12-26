@@ -6,6 +6,7 @@ import { ago, CATEGORY_LABEL, field, SeverityPill, StatusPill, Stepper } from '.
 import { Card, Loading, Notice } from '../components/ui'
 import { ClosureCheck } from '../components/ClosureCheck'
 import { AiInvestigation } from '../components/AiInvestigation'
+import { EmergencyCard, EscalationCard } from '../components/Escalation'
 import { useAuth, useMe, usePeople } from '../auth'
 import { formatIST, useLoad } from '../hooks'
 
@@ -18,7 +19,7 @@ const btn = 'rounded-lg px-3.5 py-2 text-sm font-semibold transition disabled:op
 export function IncidentDetail() {
   const { ref = '' } = useParams()
   const [version, setVersion] = useState(0)
-  const res = useLoad(() => incidents.get(ref), `${ref}|${version}`)
+  const res = useLoad(() => incidents.get(ref), `${ref}|${version}`, 60_000)  // escalation can move while the page is open
   const me = useMe()
   const { can } = useAuth()
   const { people, nameOf } = usePeople()
@@ -106,6 +107,8 @@ export function IncidentDetail() {
             </dl>
           </Card>
 
+          {i.status !== 'closed' && <EmergencyCard i={i} working={working} onChanged={() => setVersion((v) => v + 1)} />}
+
           <AiInvestigation incidentRef={i.ref} working={working} onChanged={() => setVersion((v) => v + 1)} />
 
           <WorkOrders i={i} busy={busy} run={run} working={working} />
@@ -159,6 +162,8 @@ export function IncidentDetail() {
         </div>
 
         <div className="space-y-5">
+          <EscalationCard i={i} onChanged={() => setVersion((v) => v + 1)} />
+
           <Card title="Actions">
             <p className="text-xs text-slate-500">Acting as <b className="text-navy">{me.full_name}</b> · {me.role_name}</p>
             {!can('incident.work') && <p className="mt-3 rounded-lg bg-slate-50 p-3 text-[12px] text-slate-600">Your role can view incidents but not change them.</p>}
@@ -354,6 +359,7 @@ function WorkOrders({ i, busy, run, working }: { i: Incident; busy: boolean; run
   const [task, setTask] = useState('')
   const [who, setWho] = useState('')
   const [due, setDue] = useState('')
+  const [equipment, setEquipment] = useState(false)
   const [notes, setNotes] = useState<Record<string, string>>({})
   const list = i.work_orders ?? []
   const engineer = can('incident.assign')
@@ -374,11 +380,26 @@ function WorkOrders({ i, busy, run, working }: { i: Incident; busy: boolean; run
               <span className="text-[12px] text-slate-500">{w.assigned_to ? `for ${nameOf(w.assigned_to)}` : 'not assigned'}{w.due_at && ` · due ${formatIST(w.due_at)}`}</span>
             </div>
             <div className="mt-1 whitespace-pre-wrap text-ink">{w.task}</div>
+            {w.equipment_control && (
+              <div className={`mt-1 text-[12px] ${w.approval_status === 'approved' ? 'text-emerald-700' : w.approval_status === 'rejected' ? 'text-red-700' : 'font-medium text-amber-700'}`}>
+                Equipment action: {w.approval_status === 'pending' ? (w.status === 'cancelled' ? 'cancelled before a decision' : 'waiting for approval') : <>{w.approval_status} by {nameOf(w.approved_by)} · {formatIST(w.approved_at)}{w.approval_note && <> — {w.approval_note}</>}</>}
+              </div>
+            )}
+            {w.approval_status === 'pending' && w.status === 'open' && working && can('equipment.authorize') && w.created_by.toLowerCase() !== me.username.toLowerCase() && (
+              <div className="mt-2 flex gap-2">
+                <input value={notes[`a${w.id}`] ?? ''} onChange={(e) => setNotes({ ...notes, [`a${w.id}`]: e.target.value })} placeholder="Note (required to refuse)" className={field} />
+                <button type="button" disabled={busy} onClick={() => run(() => incidents.decideEquipment(w.id, true, notes[`a${w.id}`]?.trim() || undefined))}
+                  className={`${btn} mt-1 shrink-0 bg-emerald-600 text-white hover:bg-emerald-700`}><ShieldCheck size={14} className="mr-1 inline" />Approve</button>
+                <button type="button" disabled={busy || (notes[`a${w.id}`] ?? '').trim().length < 5} onClick={() => run(() => incidents.decideEquipment(w.id, false, notes[`a${w.id}`]?.trim()))}
+                  className={`${btn} mt-1 shrink-0 border border-red-200 bg-white text-red-700 hover:bg-red-50`}>Refuse</button>
+              </div>
+            )}
             {w.done_by && <div className="mt-1 text-[12px] text-slate-500">{w.status === 'done' ? 'Done' : 'Cancelled'} by {nameOf(w.done_by)} · {formatIST(w.done_at)}{w.done_note && <> — {w.done_note}</>}</div>}
             {w.status === 'open' && working && canFinish(w) && (
               <div className="mt-2 flex gap-2">
                 <input value={notes[w.id] ?? ''} onChange={(e) => setNotes({ ...notes, [w.id]: e.target.value })} placeholder="What was done / found (required), e.g. Replaced loose cable, reading normal" className={field} />
-                <button type="button" disabled={busy || (notes[w.id] ?? '').trim().length < 10} title="Write what was done first (at least 10 characters)" onClick={() => run(() => incidents.finishWorkOrder(w.id, 'done', notes[w.id]?.trim() || undefined))}
+                <button type="button" disabled={busy || (w.equipment_control && w.approval_status !== 'approved') || (notes[w.id] ?? '').trim().length < 10}
+                  title={w.equipment_control && w.approval_status !== 'approved' ? 'Needs approval first' : 'Write what was done first (at least 10 characters)'} onClick={() => run(() => incidents.finishWorkOrder(w.id, 'done', notes[w.id]?.trim() || undefined))}
                   className={`${btn} mt-1 shrink-0 bg-emerald-600 text-white hover:bg-emerald-700`}><ClipboardCheck size={14} className="mr-1 inline" />Done</button>
                 {engineer && <button type="button" disabled={busy || (notes[w.id] ?? '').trim().length < 5} title="Write the reason for cancelling first" onClick={() => run(() => incidents.finishWorkOrder(w.id, 'cancelled', notes[w.id]?.trim() || undefined))}
                   className={`${btn} mt-1 shrink-0 border border-slate-200 bg-white text-slate-600 hover:bg-slate-50`}>Cancel</button>}
@@ -401,11 +422,16 @@ function WorkOrders({ i, busy, run, working }: { i: Incident; busy: boolean; run
             )}
             <input type="date" value={due} onChange={(e) => setDue(e.target.value)} className={`${field} sm:w-40`} title="Due date (optional)" />
           </div>
+          <span className="hidden sm:block" />
+          <label className="flex items-center gap-2 text-[12px] text-slate-600">
+            <input type="checkbox" checked={equipment} onChange={(e) => setEquipment(e.target.checked)} className="accent-water-600" />
+            Operates equipment (pump, valve, dosing, power): needs approval
+          </label>
           <button type="button" disabled={busy || task.trim().length < 3}
             onClick={() => run(() => incidents.addWorkOrder(i.ref, {
               task: task.trim(), assigned_to: engineer ? who || undefined : me.username,
-              due_at: due ? `${due}T18:00:00+05:30` : undefined,
-            }), () => { setTask(''); setWho(''); setDue('') })}
+              due_at: due ? `${due}T18:00:00+05:30` : undefined, equipment_control: equipment,
+            }), () => { setTask(''); setWho(''); setDue(''); setEquipment(false) })}
             className={`${btn} mt-1 bg-navy text-white hover:bg-water-600`}>Add work order</button>
         </div>
       )}

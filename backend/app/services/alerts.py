@@ -312,6 +312,7 @@ ALERT_SELECT = """
            a.started_at, a.raised_at, a.cleared_at, a.acknowledged_by, a.acknowledged_at, a.detail,
            a.last_evaluated_at, s.code site_code, s.name site_name, d.code device_code, t.code tag_code,
            i.id incident_id, i.ref incident_ref, i.status incident_status,
+           i.escalation_level incident_level, i.acknowledged_at incident_acknowledged_at,
            """ + VERDICT + """ verdict
     from wg.alert a join wg.alert_rule r on r.code = a.rule_code
     left join wg.site s on s.id = a.site_id left join wg.device d on d.id = a.device_id
