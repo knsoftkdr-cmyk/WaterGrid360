@@ -104,7 +104,7 @@ export function Maintenance({ deviceCode }: { deviceCode?: string }) {
                         {s.work_order_ref && <div className="text-[11px] text-slate-500">Work order <span data-notranslate>{s.work_order_ref}</span></div>}
                         {s.pending_ref && <Badge status="delayed" label="Awaiting review" />}
                         {returned(s) && <div className="text-[12px] text-amber-700">Returned for correction: <span data-notranslate>{(returned(s) as MaintenanceHistory).review_note}</span></div>}
-                        {s.instructions && <div className="mt-1 max-w-md text-[12px] text-slate-500" data-notranslate>{s.instructions}</div>}
+                        {s.instructions && <div className="mt-1 max-w-md whitespace-pre-wrap text-[12px] text-slate-500" data-notranslate>{s.instructions}</div>}
                       </td>
                       <td className="px-3 py-2.5 whitespace-nowrap">{day(s.next_due)}<div><Badge status={STATE[s.state][0]} label={STATE[s.state][1]} />
                         {slaItems.data?.find((x) => x.ref === s.ref) && <span className="ml-1"><SlaBadge status={slaItems.data.find((x) => x.ref === s.ref)!.status} /></span>}</div></td>
@@ -235,6 +235,7 @@ function MaintenanceForm({ open, deviceCode, onClose, onSaved }: { open: NonNull
   const from = open.kind === 'adhoc' ? open.from : undefined
   const { can } = useAuth()
   const { people } = usePeople()
+  const me = useMe()
   const s = 's' in open ? open.s : null
   const planning = open.kind === 'new' || open.kind === 'edit'
   const pickAsset = !deviceCode && (open.kind === 'new' || open.kind === 'adhoc')
@@ -317,6 +318,12 @@ function MaintenanceForm({ open, deviceCode, onClose, onSaved }: { open: NonNull
             {people.filter((p) => p.role !== 'viewer').map((p) => <option key={p.username} value={p.username}>{p.full_name} ({p.role})</option>)}
           </select>
         </label>}
+        {can('incident.assign') && f.instructions.includes('(DRAFT, engineer to check)') && (
+          <div className="sm:col-span-2">
+            <button type="button" className={secondary} onClick={() => setF((x) => ({ ...x, instructions: x.instructions.split('(DRAFT, engineer to check)').join(`(Approved by ${me.full_name}, ${todayIST()})`).slice(0, 2000) }))}>Approve checklist</button>
+            <span className="ml-2">Check every step first, then press Save.</span>
+          </div>
+        )}
         <label className="sm:col-span-2">Add a draft checklist (optional)
           <select value="" className={field} onChange={(e) => {
             const name = e.target.value
