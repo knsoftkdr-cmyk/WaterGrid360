@@ -23,6 +23,14 @@ type Open = { kind: 'new' } | { kind: 'edit' | 'done'; s: MaintenanceSchedule } 
 const REVIEW = { submitted: ['delayed', 'Awaiting review'], approved: ['ok', 'Approved'], returned: ['offline', 'Returned'] } as const
 const FILE_ACCEPT = 'image/jpeg,image/png,image/webp,application/pdf'
 
+/** Task 76: draft checklists. An engineer must check them against the maker's manual before use. */
+const CHECKLISTS: Record<string, string> = {
+  'Pump set': ['Isolate and lock off power before touching the pump', 'Check for leaks at gland or seal', 'Check bearing noise, vibration and heat', 'Check coupling and foundation bolts', 'Check cable, terminals and earthing', 'Restore power, note pressure and flow'].join('\n- '),
+  'Flow meter': ['Check display and error codes', 'Check cable and power supply', 'Check for leaks at the joints', 'Compare reading with the telemetry value', 'Note the totaliser reading'].join('\n- '),
+  'Level sensor': ['Clean the sensor face or probe', 'Check cable and mounting', 'Measure the level by hand and compare', 'Note both readings'].join('\n- '),
+  'Chlorine analyser': ['Clean the sample line and cell', 'Check sample flow', 'Do a hand test and compare', 'Calibrate as per the maker manual', 'Note both readings'].join('\n- '),
+}
+
 /** Uploads one by one; returns a message naming any that failed. */
 async function upload(ref: string, files: File[]): Promise<string | null> {
   const failed: string[] = []
@@ -309,6 +317,15 @@ function MaintenanceForm({ open, deviceCode, onClose, onSaved }: { open: NonNull
             {people.filter((p) => p.role !== 'viewer').map((p) => <option key={p.username} value={p.username}>{p.full_name} ({p.role})</option>)}
           </select>
         </label>}
+        <label className="sm:col-span-2">Add a draft checklist (optional)
+          <select value="" className={field} onChange={(e) => {
+            const name = e.target.value
+            if (name) setF((x) => ({ ...x, instructions: [x.instructions, `${name} checklist (DRAFT, engineer to check):\n- ${CHECKLISTS[name]}`].filter(Boolean).join('\n\n').slice(0, 2000) }))
+          }}>
+            <option value="">Choose asset type</option>
+            {Object.keys(CHECKLISTS).map((k) => <option key={k}>{k}</option>)}
+          </select>
+        </label>
         <label className="sm:col-span-2">Instructions (optional)
           <textarea rows={3} maxLength={2000} value={f.instructions} onChange={up('instructions')} className={field} />
         </label>
