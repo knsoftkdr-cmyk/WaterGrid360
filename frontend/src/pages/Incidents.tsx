@@ -5,6 +5,7 @@ import { api, incidents, qa, sla, type Incident, type IncidentSeverity, type Sla
 import { ago, CATEGORY_LABEL, field, SeverityPill, STATUS_LABEL, STATUS_ORDER, StatusPill } from '../components/incidentUi'
 import { Maintenance } from '../components/Maintenance'
 import { Complaints } from '../components/Complaints'
+import { Notifications } from '../components/Notifications'
 import { SlaBadge, SlaDashboard } from '../components/Sla'
 import { Kpi, Loading, Notice, PageHeader } from '../components/ui'
 import { useAuth, useMe, usePeople } from '../auth'
@@ -88,6 +89,8 @@ export function Incidents() {
       </PageHeader>
       {views}
 
+      <div className="mb-5 empty:hidden"><Notifications /></div>
+
       <div className="mb-5 grid grid-cols-2 gap-4 lg:grid-cols-4">
         <Kpi label="Open" value={count('open')} tone={count('open') ? 'bad' : 'good'} hint="not yet assigned" />
         <Kpi label="In progress" value={count('assigned') + count('in_progress')} tone="warn" hint="assigned or being worked on" />
@@ -147,7 +150,8 @@ function Row({ i, n, sla, onOpen }: { i: Incident; n: number; sla?: SlaItem; onO
       className="animate-fade-up cursor-pointer border-t border-slate-100 transition hover:bg-water-50/60">
       <td className="px-4 py-3">
         <div className="flex items-center gap-2"><span className="font-mono text-[11px] text-slate-400">{i.ref}</span>
-          <span className="text-[11px] text-slate-400">· {CATEGORY_LABEL[i.category] ?? i.category}</span></div>
+          <span className="text-[11px] text-slate-400">· {CATEGORY_LABEL[i.category] ?? i.category}</span>
+          {i.status !== 'closed' && i.escalation_level > 1 && <span className="rounded bg-red-50 px-1.5 text-[10px] font-semibold text-red-700 ring-1 ring-inset ring-red-200">Level {i.escalation_level}</span>}</div>
         <div className="font-semibold text-ink">{i.title}</div>
       </td>
       <td className="px-3 py-3"><SeverityPill severity={i.severity} /></td>

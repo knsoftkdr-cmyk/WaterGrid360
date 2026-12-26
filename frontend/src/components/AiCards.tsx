@@ -1,5 +1,5 @@
 import { Bot, ChevronDown, Loader2, RefreshCw, ShieldAlert } from 'lucide-react'
-import { useState, type ReactNode } from 'react'
+import { useEffect, useState, type ReactNode } from 'react'
 import { agents, type Briefing, type DataTrust, type MemoryText, type Tank, type Triage, type TriageGroup } from '../api'
 import { useAuth, usePeople } from '../auth'
 import { formatIST, useLoad } from '../hooks'
@@ -597,10 +597,23 @@ export function DataQualityCard({ refreshKey }: { refreshKey: number }) {
   const trust = useLoad(agents.dataQuality, refreshKey) // resolving or assigning an issue changes the states
   const ai = useAgentRun<Triage>(agents.triage, agents.newTriage)
   const [view, setView] = useState<'devices' | 'causes'>('devices')
+  // the cause opened from a device link; an object, so clicking the same link again restarts the highlight
+  const [focus, setFocus] = useState<{ n: number } | null>(null)
+  useEffect(() => {
+    if (!focus) return
+    document.getElementById(`cause-${focus.n}`)?.scrollIntoView({ behavior: 'smooth', block: 'center' })
+    const timer = setTimeout(() => setFocus(null), 4000)
+    return () => clearTimeout(timer)
+  }, [focus])
   const d = trust.data
   const t = ai.data
   const trusted = d?.devices.filter((x) => x.state === 'trusted').length ?? 0
   const byCode = new Map(d?.devices.map((x) => [x.code, x]))
+  const [showTrusted, setShowTrusted] = useState(false)
+  const attention = d?.devices.filter((x) => x.state !== 'trusted') ?? []
+  const healthy = d?.devices.filter((x) => x.state === 'trusted') ?? []
+  const causesOf = (code: string) => t?.groups.flatMap((g, n) => (g.devices?.includes(code) ? [{ n: n + 1, title: g.title }] : [])) ?? []
+  const openCause = (n: number) => { setView('causes'); setFocus({ n }) }
   return (
     <Card className="mb-6" title={<><Bot size={14} /> {tr('Data quality agent')}</>}
       action={ai.enabled && can('quality.acknowledge') ? <RunButton busy={ai.busy} has={!!t} onClick={ai.run} label="Analyse with AI" /> : null}>
@@ -608,88 +621,188 @@ export function DataQualityCard({ refreshKey }: { refreshKey: number }) {
       {ai.err && <Notice kind="error">{ai.err}</Notice>}
       {d && (
         <>
-          <div className="mb-3 grid grid-cols-3 gap-2 text-center">
-            {([['Total devices', d.devices.length, 'text-ink'], ['Trusted', trusted, 'text-emerald-700'], ['Untrusted', d.devices.length - trusted, 'text-amber-700']] as const).map(([label, n, cls]) => (
-              <div key={label} className="rounded-lg border border-slate-200 py-2">
-                <p className={`text-xl font-semibold ${cls}`}>{n}</p>
-                <p className="text-[11px] text-slate-500">{label}</p>
+          <dl className="mb-4 grid grid-cols-3 gap-3">
+            {([['Total devices', d.devices.length, 'text-ink', 'bg-slate-50'], ['Trusted', trusted, 'text-emerald-700', 'bg-emerald-50/60'], ['Untrusted', attention.length, attention.length ? 'text-amber-700' : 'text-ink', attention.length ? 'bg-amber-50/70' : 'bg-slate-50']] as const).map(([label, n, text, bg]) => (
+              <div key={label} className={`rounded-lg px-3 py-2.5 ${bg}`}>
+                <dt className="text-[11.5px] text-slate-500">{label}</dt>
+                <dd className={`text-2xl font-semibold tabular-nums ${text}`}>{n}</dd>
               </div>
             ))}
-          </div>
-          <div className="mb-2 flex flex-wrap items-center gap-1.5 text-[12px]">
+          </dl>
+          <div className="mb-3 flex flex-wrap items-end gap-x-5 border-b border-slate-200">
             {([['devices', 'Devices'], ['causes', t ? `Root causes (${t.groups.length})` : 'Root causes']] as const).map(([key, label]) => (
-              <button key={key} type="button" onClick={() => setView(key)}
-                className={`rounded-md border px-3 py-1 font-semibold ${view === key ? 'border-water-600 text-water-700' : 'border-slate-200 text-slate-500'}`}>{label}</button>
+              <button key={key} type="button" aria-pressed={view === key} onClick={() => setView(key)}
+                className={`-mb-px border-b-2 pb-2 text-[13px] font-semibold ${view === key ? 'border-water-600 text-water-700' : 'border-transparent text-slate-500 hover:text-slate-700'}`}>{label}</button>
             ))}
-            {d.checked_up_to && <span className="ml-auto text-[11px] text-slate-400">Checked up to {d.checked_up_to}</span>}
+            {d.checked_up_to && <span className="ml-auto pb-2 text-[11px] text-slate-400">Checked up to {d.checked_up_to}</span>}
           </div>
         </>
       )}
       {d && view === 'devices' && (
-        <ul className="max-h-96 divide-y divide-slate-100 overflow-y-auto">
-          {d.devices.map((x) => {
-            const [label, cls] = TRUST[x.state]
-            const causes = t?.groups.flatMap((g, n) => (g.devices?.includes(x.code) ? [{ n: n + 1, title: g.title }] : [])) ?? []
-            return (
-              <li key={x.code} className="py-2">
-                <div className="flex flex-wrap items-center gap-2 text-[12.5px]">
-                  <span className={`rounded-full px-2 py-0.5 text-[10.5px] font-semibold ring-1 ${cls}`}>{label}</span>
-                  <b className="font-semibold text-ink">{x.name}</b>
-                  <span className="ml-auto text-slate-400">{x.completeness === null ? 'completeness —' : `${x.completeness}% complete`} · {x.open} open</span>
-                </div>
-                {x.detail && <p className="mt-1 text-[11.5px] text-slate-500">{x.detail}</p>}
-                {!!x.affects.length && <p className="text-[11.5px] text-slate-400">Affects: {x.affects.join(', ')}</p>}
-                {causes.map((c) => (
-                  <button key={c.n} type="button" onClick={() => { setView('causes'); setTimeout(() => document.getElementById(`cause-${c.n}`)?.scrollIntoView({ behavior: 'smooth', block: 'center' })) }} className="block text-left text-[12px] text-water-700 hover:underline">Cause {c.n}: {c.title}</button>
-                ))}
-              </li>
-            )
-          })}
-        </ul>
+        <div className="max-h-[32rem] overflow-y-auto pr-1">
+          {attention.length ? (
+            <>
+              <h4 className="mb-2 text-[12.5px] font-semibold text-ink">Needs attention ({attention.length})</h4>
+              <ul className="space-y-2.5">
+                {attention.map((x) => <DeviceProblem key={x.code} x={x} causes={causesOf(x.code)} onCause={openCause} />)}
+              </ul>
+            </>
+          ) : <p className="text-[12.5px] text-slate-500">No device needs attention.</p>}
+          {!!healthy.length && (
+            <div className="mt-4">
+              <button type="button" aria-expanded={showTrusted} onClick={() => setShowTrusted(!showTrusted)}
+                className="flex items-center gap-1.5 text-[12.5px] font-semibold text-slate-600 hover:text-ink">
+                <ChevronDown size={14} className={showTrusted ? '' : '-rotate-90'} /> Trusted devices ({healthy.length})
+              </button>
+              {showTrusted && (
+                <ul className="mt-2 divide-y divide-slate-100 rounded-lg border border-slate-200">
+                  {healthy.map((x) => (
+                    <li key={x.code} className="px-3 py-2 text-[12.5px]">
+                      <div className="flex flex-wrap items-center justify-between gap-2" title={x.detail || undefined}>
+                        <span className="text-ink">{deviceName(x.name)}</span>
+                        <span className="text-[11.5px] text-slate-400">
+                          {x.completeness === null ? 'Completeness unknown' : `${x.completeness}% complete`}{x.open ? `, ${x.open} minor open` : ''}
+                        </span>
+                      </div>
+                      <CauseLinks causes={causesOf(x.code)} onCause={openCause} />
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </div>
+          )}
+        </div>
       )}
       {view === 'causes' && (t ? (
         <>
-          {t.summary && <p className="mb-3 text-[13.5px] font-medium text-ink">{t.summary}</p>}
-          <div className="grid gap-3 lg:grid-cols-2">
-            {t.groups.map((g, n) => <Group key={`${t.run_id}-${n}`} n={n + 1} g={g} devices={(g.devices ?? []).flatMap((c) => byCode.get(c) ?? [])} />)}
+          {t.summary && <p className="mb-3 max-w-3xl text-[13px] leading-relaxed text-slate-700">{t.summary}</p>}
+          <div className="grid items-start gap-3 lg:grid-cols-2">
+            {t.groups.map((g, n) => <Group key={`${t.run_id}-${n}`} n={n + 1} g={g} highlighted={focus?.n === n + 1} devices={(g.devices ?? []).flatMap((c) => byCode.get(c) ?? [])} />)}
           </div>
-          <Meta r={t}>Suggestions only: resolve or assign issues in the list below.</Meta>
+          <Meta r={t}>Suggestions only: resolve or assign issues in the list below.{' '}</Meta>
         </>
       ) : (
         <p className="text-[12.5px] text-slate-500">
-          {ai.enabled ? 'No AI analysis yet. It gives the root cause, confidence, evidence and corrective action for each problem.'
-            : 'AI analysis is not set up. Device trust above comes from fixed rules and does not need it.'}
+          {ai.enabled ? 'No AI analysis yet. Run it to see the root cause, evidence and recommended action for each problem.'
+            : 'AI analysis is not set up. Device trust comes from fixed rules and works without it.'}
         </p>
       ))}
     </Card>
   )
 }
 
-function Group({ n, g, devices }: { n: number; g: TriageGroup; devices: DataTrust[] }) {
+/** "Site: Device" without saying the site twice. */
+function deviceName(name: string): string {
+  const [site, ...rest] = name.split(': ')
+  const device = rest.join(': ')
+  return device.startsWith(site) ? device : name
+}
+
+type CauseRef = { n: number; title: string }
+
+function CauseLinks({ causes, onCause }: { causes: CauseRef[]; onCause: (n: number) => void }) {
+  if (!causes.length) return null
+  return (
+    <ul className="mt-1 space-y-1">
+      {causes.map((c) => (
+        <li key={c.n}>
+          <button type="button" onClick={() => onCause(c.n)} className="text-left text-[12px] font-medium text-water-700 hover:underline">Cause {c.n}: {c.title}</button>
+        </li>
+      ))}
+    </ul>
+  )
+}
+
+function AgentTags({ names }: { names: string[] }) {
+  return (
+    <div className="flex flex-wrap gap-1">
+      {names.map((a) => <span key={a} className="rounded-md bg-slate-100 px-2 py-0.5 text-[11px] font-medium text-slate-600">{a}</span>)}
+    </div>
+  )
+}
+
+function Section({ label, children }: { label: string; children: ReactNode }) {
+  return (
+    <div>
+      <p className="mb-1 text-[11px] font-semibold text-slate-400">{label}</p>
+      {children}
+    </div>
+  )
+}
+
+function DeviceProblem({ x, causes, onCause }: { x: DataTrust; causes: CauseRef[]; onCause: (n: number) => void }) {
+  const [label, cls] = TRUST[x.state]
+  // "Flatline (P1, P2); Calibration unknown (...)": one line per problem. Completeness has its own bar above.
+  const problems = x.detail.split('; ').filter((p) => p && !p.startsWith('lowest signal completeness'))
+    .map((p) => /^(.*?)(?: \((.*)\))?$/.exec(p) ?? [p, p, ''])
+  return (
+    <li className="rounded-lg border border-slate-200 p-3">
+      <div className="flex flex-wrap items-center gap-2">
+        <b className="text-[13px] font-semibold text-ink">{deviceName(x.name)}</b>
+        <span className={`rounded-full px-2 py-0.5 text-[10.5px] font-semibold ring-1 ${cls}`}>{label}</span>
+        <span className="ml-auto flex items-center gap-2 text-[11.5px] text-slate-500">
+          {x.completeness === null ? 'Completeness unknown' : (
+            <>
+              <span className="h-1.5 w-20 overflow-hidden rounded-full bg-slate-100" aria-hidden>
+                <span className={`block h-full ${x.completeness < 95 ? 'bg-amber-500' : 'bg-emerald-500'}`} style={{ width: `${Math.min(x.completeness, 100)}%` }} />
+              </span>
+              {x.completeness}% complete
+            </>
+          )}
+        </span>
+      </div>
+      <div className="mt-2.5 grid gap-3 sm:grid-cols-[1.4fr_1fr]">
+        <Section label={`Open issues (${x.open})`}>
+          {problems.length ? (
+            <ul className="space-y-0.5 text-[12px]">
+              {problems.map(([full, name, signals]) => (
+                <li key={full} className="break-words text-slate-700">{name}{signals && <span className="ml-1.5 text-[11px] text-slate-400">{signals}</span>}</li>
+              ))}
+            </ul>
+          ) : <p className="text-[12px] text-slate-500">None recorded</p>}
+        </Section>
+        {!!x.affects.length && <Section label="Affected agents"><AgentTags names={x.affects} /></Section>}
+      </div>
+      {!!causes.length && <div className="mt-2.5 border-t border-slate-100 pt-2"><Section label="Root causes"><CauseLinks causes={causes} onCause={onCause} /></Section></div>}
+    </li>
+  )
+}
+
+const CONFIDENCE: Record<string, string> = {
+  high: 'text-emerald-700 ring-emerald-200', medium: 'text-amber-700 ring-amber-200', low: 'text-slate-500 ring-slate-200',
+}
+
+function Group({ n, g, devices, highlighted }: { n: number; g: TriageGroup; devices: DataTrust[]; highlighted: boolean }) {
   const [open, setOpen] = useState(false)
   const [label, cls] = KIND[g.kind]
   const affects = [...new Set(devices.flatMap((x) => x.affects))]
   return (
-    <div id={`cause-${n}`} className={`rounded-lg border p-3.5 ${g.water_quality_risk ? 'border-red-200 bg-red-50/40' : 'border-slate-200'}`}>
-      <div className="flex flex-wrap items-center gap-1.5">
-        <span className={`rounded-full px-2 py-0.5 text-[10.5px] font-semibold ring-1 ${cls}`}>{label}</span>
-        <span className="text-[10.5px] text-slate-400">{g.confidence} confidence · {g.issues.length} issue{g.issues.length === 1 ? '' : 's'}</span>
-        {g.water_quality_risk && <span className="flex items-center gap-1 text-[10.5px] font-semibold text-red-700"><ShieldAlert size={12} />water quality: check manually</span>}
-      </div>
-      <p className="mt-1.5 text-[13.5px] font-semibold text-ink">{n}. {g.title}</p>
-      <p className="mt-0.5 text-[12.5px] text-slate-600">{g.root_cause}</p>
-      {g.action && <p className="mt-1.5 text-[12.5px]"><b className="font-semibold">Do:</b> {g.action}</p>}
-      {!!affects.length && <p className="mt-1 text-[11.5px] text-slate-500">Affected agents: {affects.join(', ')}</p>}
-      <button type="button" onClick={() => setOpen(!open)} className="mt-1.5 flex items-center gap-1 text-[11px] text-slate-400 hover:text-slate-600">
-        <ChevronDown size={12} className={open ? 'rotate-180' : ''} /> Evidence and issues
+    <article id={`cause-${n}`} className={`space-y-3 rounded-lg border p-3.5 transition-colors duration-500 ${highlighted ? 'border-blue-500 bg-blue-50 ring-1 ring-blue-500' : g.water_quality_risk ? 'border-red-200 bg-red-50/40' : 'border-slate-200'}`}>
+      <header>
+        <h4 className="text-[13.5px] font-semibold text-ink">{n}. {g.title}</h4>
+        <div className="mt-1.5 flex flex-wrap items-center gap-1.5 text-[10.5px] font-semibold">
+          <span className={`rounded-full px-2 py-0.5 ring-1 ${cls}`}>{label}</span>
+          <span className={`rounded-full px-2 py-0.5 ring-1 ${CONFIDENCE[g.confidence?.toLowerCase()] ?? CONFIDENCE.low}`}>{g.confidence} confidence</span>
+          {g.water_quality_risk && <span className="flex items-center gap-1 text-red-700"><ShieldAlert size={12} />Check water quality manually</span>}
+        </div>
+      </header>
+      {g.root_cause && <Section label="Root cause"><p className={`text-[12.5px] text-slate-700 ${open ? '' : 'line-clamp-3'}`}>{g.root_cause}</p></Section>}
+      {g.action && (
+        <div className="rounded-md border-l-2 border-water-600 bg-slate-50 px-2.5 py-2">
+          <Section label="Recommended action"><p className={`text-[12.5px] text-ink ${open ? '' : 'line-clamp-3'}`}>{g.action}</p></Section>
+        </div>
+      )}
+      {!!devices.length && <Section label="Devices"><p className="text-[12px] text-slate-600">{devices.map((x) => deviceName(x.name)).join(', ')}</p></Section>}
+      {!!affects.length && <Section label="Affected agents"><AgentTags names={affects} /></Section>}
+      <button type="button" aria-expanded={open} onClick={() => setOpen(!open)} className="flex items-center gap-1 text-[11.5px] font-semibold text-slate-500 hover:text-ink">
+        <ChevronDown size={13} className={open ? 'rotate-180' : ''} /> {open ? 'Hide details' : `Evidence and issues (${g.issues.length})`}
       </button>
       {open && (
-        <ul className="mt-1 list-disc space-y-0.5 pl-5 text-[11.5px] text-slate-500">
-          {g.evidence.map((e, k) => <li key={`e${k}`}>{e}</li>)}
-          {g.issues.map((e, k) => <li key={`i${k}`} className="font-mono text-[11px]">{e}</li>)}
-          {devices.map((x) => <li key={x.code}>Device: {x.name}</li>)}
-        </ul>
+        <div className="space-y-2.5 text-[11.5px] text-slate-600">
+          {!!g.evidence.length && <Section label="Evidence"><ul className="list-disc space-y-0.5 pl-4">{g.evidence.map((e, k) => <li key={k}>{e}</li>)}</ul></Section>}
+          {!!g.issues.length && <Section label="Issues covered"><ul className="space-y-0.5">{g.issues.map((e, k) => <li key={k} className="break-words">{e}</li>)}</ul></Section>}
+        </div>
       )}
-    </div>
+    </article>
   )
 }

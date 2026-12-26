@@ -3,6 +3,7 @@ import { Link } from 'react-router-dom'
 import { sla, type SlaItem, type SlaKind, type SlaLevel, type SlaPolicy, type SlaStatus } from '../api'
 import { useAuth, useMe, usePeople } from '../auth'
 import { useLoad } from '../hooks'
+import { EscalationSettings } from './Escalation'
 import { field } from './incidentUi'
 import { Notifications } from './Notifications'
 import { Badge, Card, Kpi, Loading, Notice } from './ui'
@@ -40,6 +41,7 @@ export function SlaDashboard() {
   const summary = useLoad(() => sla.summary(days), days, 60_000)
   const items = useLoad(() => sla.items(), null, 60_000)
   const history = useLoad(sla.escalations, null, 60_000)
+  const [allHistory, setAllHistory] = useState(false)
   const rows = (items.data ?? []).filter((i) => (!kind || i.kind === kind) && (!status || i.status === status) &&
     (!mine || (i.assigned_to ?? '').toLowerCase() === me.username.toLowerCase()))
   const c = summary.data?.counts
@@ -121,25 +123,35 @@ export function SlaDashboard() {
         {history.error ? <Notice kind="error">{history.error}</Notice> : !history.data ? <Loading /> : history.data.length === 0 ? (
           <p className="text-sm text-slate-500">Nothing has been escalated.</p>
         ) : (
+          <>
           <ul className="divide-y divide-slate-100 text-[13px]">
-            {history.data.map((e) => (
+            {(allHistory ? history.data : history.data.slice(0, 5)).map((e) => (
               <li key={e.id} className="py-2.5">
                 <div className="flex flex-wrap items-baseline justify-between gap-2">
                   <span className="font-semibold text-ink" data-notranslate>{e.item_ref} · {e.title}</span>
                   <span className="text-slate-500">{when(e.created_at)}</span>
                 </div>
                 <div className="text-[12px] text-slate-500">
-                  {KIND_ONE[e.item_kind]} · level {e.level} ({e.level === 1 ? 'engineer' : 'administrator'}) · missed {e.reason} deadline
+                  {KIND_ONE[e.item_kind]} · level {e.level} ({e.level_name ?? (e.level === 1 ? 'engineer' : 'administrator')}) ·{' '}
+                  {e.reason === 'manual' ? `escalated by ${nameOf(e.escalated_by)}` : `missed ${e.reason} deadline`}
+                  {e.owner ? ` · owner then: ${nameOf(e.owner)}` : ''}
                   {e.site_name ? <> · <span data-notranslate>{e.site_name}</span></> : null}
                 </div>
                 <div className="text-[12px] text-slate-500">Told: {e.notified.length ? e.notified.map(nameOf).join(', ') : 'nobody was available'}</div>
               </li>
             ))}
           </ul>
+          {history.data.length > 5 && (
+            <button type="button" aria-expanded={allHistory} onClick={() => setAllHistory(!allHistory)}
+              className="mt-2 w-full rounded-lg border border-slate-200 py-2 text-[12.5px] font-semibold text-water-700 hover:bg-slate-50">
+              {allHistory ? 'Show less' : `Show more (${history.data.length - 5})`}
+            </button>
+          )}
+          </>
         )}
       </Card>
 
-      {can('sla.manage') && <PolicyEditor />}
+      {can('sla.manage') && <><EscalationSettings /><PolicyEditor /></>}
     </div>
   )
 }
@@ -164,7 +176,7 @@ function ItemRow({ i, owner }: { i: SlaItem; owner: string | null }) {
 
 const FIELDS = [
   ['response_minutes', 'Respond within'], ['resolution_minutes', 'Resolve within'], ['warn_minutes', 'Warn before deadline'],
-  ['escalate_after_minutes', 'Escalate to engineer after'], ['escalate_admin_after_minutes', 'Then to administrator after'],
+  ['escalate_after_minutes', 'First escalation after'], ['escalate_admin_after_minutes', 'Then next after'],
 ] as const
 
 function PolicyEditor() {
@@ -174,7 +186,8 @@ function PolicyEditor() {
     <Card title="SLA settings (administrators)">
       <p className="mb-3 text-[12px] text-slate-500">
         All times are in minutes. Work orders follow their incident's severity; maintenance and complaints follow their own priority.
-        Changes apply to open tasks straight away.
+        Changes apply to open tasks straight away. For incidents, "Respond within" is the time to acknowledge, and escalations
+        follow the hierarchy above; other work escalates to an engineer, then an administrator.
       </p>
       {policies.error ? <Notice kind="error">{policies.error}</Notice> : !policies.data ? <Loading /> : (
         <div className="space-y-5">

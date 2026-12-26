@@ -7,7 +7,9 @@ open ──assign──▶ assigned ──start──▶ in_progress ──submi
 Rules (human-in-the-loop, four-eyes):
 - submit needs a resolution note, at least one piece of evidence and no open work orders;
 - the person who submitted the fix cannot approve it;
-- reject and reopen need a reason.
+- reject and reopen need a reason;
+- acknowledge stops the escalation response timer; acknowledging an unowned incident takes it
+  (see services/escalation.py).
 """
 
 from dataclasses import dataclass
@@ -18,6 +20,7 @@ STATUSES = ("open", "assigned", "in_progress", "pending_approval", "closed")
 TRANSITIONS: dict[str, tuple[tuple[str, ...], str | None]] = {
     "assign": (("open", "assigned", "in_progress"), "assigned"),
     "start": (("assigned",), "in_progress"),
+    "acknowledge": (("open", "assigned", "in_progress"), None),
     "comment": (STATUSES, None),
     "submit": (("in_progress",), "pending_approval"),
     "approve": (("pending_approval",), "closed"),
@@ -40,7 +43,7 @@ class Step:
 
 def plan(action: str, status: str, actor: str, *, assigned_to: str | None = None, note: str | None = None,
          resolution: str | None = None, evidence_count: int = 0, resolved_by: str | None = None,
-         open_work_orders: int = 0) -> Step:
+         open_work_orders: int = 0, acknowledged_by: str | None = None) -> Step:
     """Check an action against the current state and say what changes. Raises WorkflowError."""
     if action not in TRANSITIONS:
         raise WorkflowError(f"Unknown action '{action}'")
@@ -53,6 +56,13 @@ def plan(action: str, status: str, actor: str, *, assigned_to: str | None = None
         if not (assigned_to or "").strip():
             raise WorkflowError("Choose who to assign it to")
         sets["assigned_to"] = assigned_to.strip()
+    elif action == "acknowledge":
+        if acknowledged_by:
+            raise WorkflowError(f"Already acknowledged by {acknowledged_by}")
+        if not (assigned_to or "").strip():
+            # nobody owns it yet: the person acknowledging takes it
+            sets["assigned_to"] = actor
+            target = "assigned"
     elif action == "comment" and not note:
         raise WorkflowError("Write a comment")
     elif action == "submit":

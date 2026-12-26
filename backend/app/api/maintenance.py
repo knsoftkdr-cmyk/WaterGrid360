@@ -5,8 +5,12 @@ from datetime import date
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from pydantic import BaseModel, ConfigDict, Field
 
+from ..config import get_settings
+from ..services.agents import Agent, AgentError
 from ..services.auth import User
 from ..services.maintenance import InvalidAssignee, MaintenanceError, MaintenanceRepo
+from ..services.maintenance_intelligence import advise, intelligence
+from .agents import get_llm
 from .deps import active_user, get_maintenance_repo, require
 from .incidents import read_upload
 
@@ -81,6 +85,23 @@ def schedules(site: str | None = None, device: str | None = None,
 def history(site: str | None = None, device: str | None = None, review: str | None = None,
             repo: MaintenanceRepo = Depends(get_maintenance_repo)) -> list[dict]:
     return repo.history(site, device, review)
+
+
+@router.get("/intelligence")
+def device_intelligence(repo: MaintenanceRepo = Depends(get_maintenance_repo)) -> dict:
+    return intelligence(repo.conn)
+
+
+@router.post("/intelligence")
+def ai_advice(user: User = Depends(require("incident.assign")), llm=Depends(get_llm),
+              repo: MaintenanceRepo = Depends(get_maintenance_repo)) -> dict:
+    call, model = llm
+    try:
+        return {"advised": advise(Agent(repo.conn, call, model, get_settings().data_mode), user.username)}
+    except LookupError as exc:
+        raise HTTPException(409, str(exc)) from exc
+    except AgentError as exc:
+        raise HTTPException(502, str(exc)) from exc
 
 
 @router.post("/schedules", status_code=201)

@@ -13,6 +13,7 @@ log = logging.getLogger("watergrid.maintenance")
 DUE_SOON_DAYS = 7
 MAX_FILES = 10
 SLA_KINDS = ('sla_warning', 'sla_overdue', 'escalated')
+INCIDENT_KINDS = ('incident_new', 'escalated', 'equipment_request', 'equipment_decision')
 IST = timezone(timedelta(hours=5, minutes=30))
 
 
@@ -102,6 +103,13 @@ def run_due(conn, schedule_id=None) -> dict:
     return {"work_orders": len(made), "notifications": len(told)}
 
 
+def _link(n: dict) -> str:
+    """The page an e-mailed notification points to."""
+    if n["kind"] in INCIDENT_KINDS and n.get("incident_ref"):
+        return f"/incidents/{n['incident_ref']}"
+    return f"/incidents?view={'sla' if n['kind'] in SLA_KINDS else 'maintenance'}"
+
+
 def send_emails(conn) -> int:
     """E-mail recent unsent notifications. A failure is logged and retried on the next run."""
     if not mailer.configured():
@@ -109,14 +117,16 @@ def send_emails(conn) -> int:
     sent = 0
     with conn.transaction():
         rows = conn.execute(
-            "select n.id, n.kind, n.title, u.email from wg.notification n join wg.app_user u on u.username = n.username"
+            "select n.id, n.kind, n.title, u.email,"
+            " (select i.ref from wg.incident i where i.id = n.incident_id) as incident_ref"
+            " from wg.notification n join wg.app_user u on u.username = n.username"
             " where n.emailed_at is null and n.read_at is null and u.active and coalesce(u.email, '') <> ''"
             " and n.created_at > now() - interval '3 days' order by n.id limit 50"
             " for update of n skip locked").fetchall()
         for n in rows:
             try:
                 mailer.send(n["email"], f"WaterGrid 360: {n['title']}"[:200].replace("\n", " ").replace("\r", " "),
-                            f"{n['title']}\n\n{get_settings().app_url}/incidents?view={'sla' if n['kind'] in SLA_KINDS else 'maintenance'}")
+                            f"{n['title']}\n\n{get_settings().app_url}{_link(n)}")
             except Exception:  # one bad address must not stop the rest
                 log.exception("maintenance e-mail %s failed", n["id"])
                 continue

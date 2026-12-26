@@ -4,6 +4,7 @@ from datetime import datetime
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from pydantic import BaseModel, Field
 
+from ..services.escalation import EscalationError, EscalationRepo
 from ..services.incident_flow import TRANSITIONS, WorkflowError
 from ..services.incident_repo import IncidentRepo
 from ..services.auth import User
@@ -40,8 +41,9 @@ class Evidence(BaseModel):
 # Which permission each workflow action needs. Operators may only work on incidents assigned to them.
 ACTION_PERMISSION = {"assign": "incident.assign", "approve": "incident.approve", "reject": "incident.approve",
                      "reopen": "incident.approve", "start": "incident.work", "submit": "incident.work",
-                     "comment": "incident.work"}
+                     "comment": "incident.work", "acknowledge": "incident.work", "escalate": "incident.escalate"}
 OWN_WORK = {"start", "submit", "evidence"}
+OWN_OR_UNOWNED = {"acknowledge", "escalate"}
 
 
 def _allow(user: User, action: str, incident: dict | None = None) -> None:
@@ -51,6 +53,9 @@ def _allow(user: User, action: str, incident: dict | None = None) -> None:
     if action in OWN_WORK and incident is not None and not user.can("incident.assign"):
         if (incident.get("assigned_to") or "").lower() != user.username.lower():
             raise HTTPException(403, "Only the person this incident is assigned to can do this")
+    if action in OWN_OR_UNOWNED and incident is not None and not user.can("incident.assign"):
+        if (incident.get("assigned_to") or user.username).lower() != user.username.lower():
+            raise HTTPException(403, "This incident is assigned to someone else")
 
 
 def _check_assignee(repo: IncidentRepo, username: str | None) -> str | None:
@@ -109,6 +114,29 @@ def act(incident_id: str, body: Action, user: User = Depends(active_user),
     if row is None:
         raise HTTPException(404, "Incident not found")
     return row
+
+
+class Escalate(BaseModel):
+    from_level: int = Field(ge=1, le=3)  # the level on screen, so a repeated request cannot escalate twice
+    note: str = Field(min_length=3, max_length=1000)
+
+
+@router.post("/incidents/{incident_id}/escalate")
+def escalate(incident_id: str, body: Escalate, user: User = Depends(active_user),
+             repo: IncidentRepo = Depends(get_incident_repo)) -> dict:
+    cur = repo.get(incident_id)
+    if cur is None:
+        raise HTTPException(404, "Incident not found")
+    _allow(user, "escalate", cur)
+    note = body.note.strip()
+    if len(note) < 3:
+        raise HTTPException(422, "Say why you are escalating")
+    try:
+        if not EscalationRepo(repo.conn).manual(incident_id, user.username, body.from_level, note):
+            raise HTTPException(404, "Incident not found")
+    except EscalationError as exc:
+        raise HTTPException(409, str(exc)) from exc
+    return repo.get(incident_id)
 
 
 @router.post("/incidents/{incident_id}/evidence", status_code=201)
@@ -184,6 +212,12 @@ class NewWorkOrder(BaseModel):
     task: str = Field(min_length=3, max_length=500)
     assigned_to: str | None = Field(default=None, max_length=80)
     due_at: datetime | None = None
+    equipment_control: bool = False  # operates a pump, valve, dosing or power: needs a second person's approval
+
+
+class EquipmentDecision(BaseModel):
+    approve: bool
+    note: str | None = Field(default=None, max_length=1000)
 
 
 class FinishWorkOrder(BaseModel):
@@ -204,9 +238,24 @@ def add_work_order(incident_id: str, body: NewWorkOrder, user: User = Depends(ac
         raise HTTPException(403, "Only an engineer can give work to someone else")
     try:
         return repo.add_work_order(incident_id, user.username, body.task.strip(),
-                                   _check_assignee(repo, body.assigned_to), body.due_at)
+                                   _check_assignee(repo, body.assigned_to), body.due_at, body.equipment_control)
     except WorkflowError as exc:
         raise HTTPException(409, str(exc)) from exc
+
+
+@router.post("/work-orders/{wo_id}/approval")
+def decide_equipment(wo_id: str, body: EquipmentDecision, user: User = Depends(active_user),
+                     repo: IncidentRepo = Depends(get_incident_repo)) -> dict:
+    """Authorise or refuse physical equipment work. WaterGrid itself never operates anything."""
+    if not user.can("equipment.authorize"):
+        raise HTTPException(403, f"Your role ({user.role_name}) cannot authorise equipment work")
+    try:
+        row = repo.decide_equipment(wo_id, user.username, body.approve, (body.note or "").strip() or None)
+    except WorkflowError as exc:
+        raise HTTPException(409, str(exc)) from exc
+    if row is None:
+        raise HTTPException(404, "Work order not found")
+    return row
 
 
 @router.post("/work-orders/{wo_id}/finish")

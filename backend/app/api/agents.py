@@ -1,8 +1,11 @@
+import json
+
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from pydantic import BaseModel, Field
 
 from ..config import get_settings
 from ..services.conflicts import find_conflicts
+from ..services.emergency import affected_assets, playbook
 from ..services.messages import agent_messages
 from ..services.shadow import shadow
 from ..services.agent_tools import AgentTools
@@ -84,6 +87,39 @@ def investigate(ref: str, user: User = Depends(require("incident.work")), llm=De
         return Agent(conn, call, model, get_settings().data_mode, get_verifier()).investigate(user.username, ref)
     except LookupError as exc:
         raise HTTPException(404, str(exc)) from exc
+    except AgentError as exc:
+        raise HTTPException(502, str(exc)) from exc
+
+
+def _emergency(conn, ref: str) -> tuple[dict, dict, list[dict]]:
+    incident = IncidentRepo(conn).get(ref)
+    if incident is None:
+        raise HTTPException(404, "Incident not found")
+    assets = affected_assets(conn, incident)
+    return incident, assets, playbook(incident, assets)
+
+
+@router.get("/incidents/{ref}/emergency")
+def emergency(ref: str, conn=Depends(get_conn)) -> dict:
+    """Affected assets, the fixed first actions and the latest AI advice. No model call."""
+    incident, assets, actions = _emergency(conn, ref)
+    row = conn.execute("select output, model, actor, created_at from wg.agent_run where agent = 'emergency'"
+                       " and status = 'ok' and incident_id = %s order by created_at desc limit 1",
+                       (incident["id"],)).fetchone()
+    ai = {**json.loads(row["output"]), "model": row["model"], "created_by": row["actor"],
+          "created_at": row["created_at"]} if row else None
+    return {"severity": incident["severity"], "assets": assets, "actions": actions, "ai": ai,
+            "ai_enabled": bool(get_settings().gemini_api_key.strip())}
+
+
+@router.post("/incidents/{ref}/emergency")
+def emergency_ai(ref: str, user: User = Depends(require("incident.work")), llm=Depends(get_llm),
+                 conn=Depends(get_conn)) -> dict:
+    call, model = llm
+    incident, assets, actions = _emergency(conn, ref)
+    try:
+        return Agent(conn, call, model, get_settings().data_mode, get_verifier()).emergency_advice(
+            user.username, incident, assets, actions)
     except AgentError as exc:
         raise HTTPException(502, str(exc)) from exc
 

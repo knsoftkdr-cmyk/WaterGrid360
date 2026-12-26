@@ -4,12 +4,14 @@ Deadlines are computed from wg.sla_policy and the existing incidents, work order
 data is copied. Statuses: on_track, due_soon (inside the warning window), overdue (deadline passed, short grace),
 breached (past the grace, escalated to the engineer), met (finished in time). A finished task that was late is breached.
 Maintenance tasks start at 00:00 IST on their due date. Work orders use their own due date when one was set.
+Incidents escalate through the three-level hierarchy in services/escalation.py; a response means an acknowledgement.
 """
 import logging
 from datetime import datetime, timedelta, timezone
 
 from psycopg.types.json import Jsonb
 
+from .escalation import EscalationRepo
 from .maintenance import IST
 
 log = logging.getLogger("watergrid.sla")
@@ -25,13 +27,14 @@ class SlaError(ValueError):
 # One row per tracked task, shaped the same for all three kinds. %(since)s limits how far back finished tasks go.
 ITEMS = """
 select x.*, s.name as site_name, s.code as site_code,
-       (select max(e.level) from wg.sla_escalation e where e.item_kind = x.kind and e.item_id = x.item_id) as escalation_level
+       (select max(e.level) from wg.sla_escalation e where e.item_kind = x.kind and e.item_id = x.item_id
+          and e.cycle = coalesce((select n.escalation_cycle from wg.incident n
+                                  where n.id = x.item_id and x.kind = 'incident'), 0)) as escalation_level
 from (
     select 'incident' as kind, i.id as item_id, i.ref, i.title, i.severity as level, i.assigned_to, i.site_id,
            i.created_at as started_at,
            i.created_at + make_interval(mins => p.response_minutes) as response_due,
-           (select min(e.at) from wg.incident_event e where e.incident_id = i.id
-             and e.to_status in ('assigned', 'in_progress', 'pending_approval', 'closed')) as responded_at,
+           coalesce(i.acknowledged_at, i.closed_at) as responded_at,
            i.created_at + make_interval(mins => p.resolution_minutes) as resolution_due,
            i.closed_at as resolved_at, i.id as incident_id, null::uuid as schedule_id,
            null::uuid as complaint_id, null::uuid as tenant_id,
@@ -186,6 +189,7 @@ class SlaRepo:
     def escalations(self, limit: int = 100) -> list[dict]:
         return self.conn.execute(
             "select e.id, e.item_kind, e.item_ref, e.title, e.level, e.reason, e.notified, e.created_at,"
+            " e.level_name, e.escalated_by, e.owner, e.note,"
             " s.name as site_name from wg.sla_escalation e left join wg.site s on s.id = e.site_id"
             " order by e.created_at desc, e.id desc limit %s", (limit,)).fetchall()
 
@@ -198,11 +202,7 @@ class SlaRepo:
         return row["tenant_id"] if row else None
 
     def _responsible(self, it: dict) -> str | None:
-        if it["kind"] == "incident":
-            sql = ("select coalesce((select e.actor from wg.incident_event e where e.incident_id = i.id"
-                   " and e.action like 'assign%%' order by e.at desc limit 1), i.reported_by) u"
-                   " from wg.incident i where i.id = %s")
-        elif it["kind"] == "complaint":
+        if it["kind"] == "complaint":
             sql = ("select (select e.actor from wg.complaint_event e where e.complaint_id = c.id"
                    " and e.action in ('assigned', 'reassigned') order by e.at desc limit 1) u from wg.complaint c where c.id = %s")
         elif it["kind"] == "work_order":
@@ -241,7 +241,7 @@ class SlaRepo:
         with self.conn.transaction():
             row = self.conn.execute(
                 "insert into wg.sla_escalation(item_kind, item_id, item_ref, title, level, reason, site_id, notified)"
-                " values (%s,%s,%s,%s,%s,%s,%s,%s) on conflict (item_kind, item_id, level) do nothing returning id",
+                " values (%s,%s,%s,%s,%s,%s,%s,%s) on conflict (item_kind, item_id, level, cycle) do nothing returning id",
                 (it["kind"], it["item_id"], it["ref"], it["title"][:200], level, it["deadline_kind"], it["site_id"],
                  who)).fetchone()
             if row is None:
@@ -257,7 +257,7 @@ class SlaRepo:
                     "insert into wg.complaint_event(complaint_id, actor, action, note) values (%s, 'scheduler', %s, %s)",
                     (it["complaint_id"], f"sla escalated, level {level}",
                      f"{it['deadline_kind']} deadline missed. Told: {', '.join(who) or 'nobody available'}"))
-            elif it["incident_id"] and it["kind"] != "maintenance":
+            elif it["incident_id"] and it["kind"] == "work_order":
                 self.conn.execute(
                     "insert into wg.incident_event(incident_id, actor, action, note) values (%s, 'scheduler', %s, %s)",
                     (it["incident_id"], f"sla escalated, level {level}",
@@ -268,8 +268,10 @@ class SlaRepo:
         """Warn, flag and escalate once each. Safe to run as often as you like, and from several servers."""
         now = datetime.now(timezone.utc)
         done = {"warnings": 0, "overdue": 0, "escalations": 0}
+        # An incident whose fix is waiting for approval is resolved as far as timers go.
+        waiting = {r["id"] for r in self.conn.execute("select id from wg.incident where status = 'pending_approval'")}
         for it in self.items(now=now):
-            if it["resolved_at"] is not None:
+            if it["resolved_at"] is not None or (it["kind"] == "incident" and it["item_id"] in waiting):
                 continue
             tag = f"{it['kind']}:{it['item_id']}:{it['deadline_kind']}"
             with self.conn.transaction():
@@ -283,8 +285,9 @@ class SlaRepo:
                                  f"Overdue: {it['ref']} {it['title']} missed its {it['deadline_kind']} deadline of {_fmt(it['deadline_at'])}",
                                  it, f"sla_overdue:{tag}")
                     done["overdue"] += 1
-            if it["status"] == "breached":
+            if it["status"] == "breached" and it["kind"] != "incident":
                 done["escalations"] += self._escalate(it, 1)
                 if now >= it["escalate_2_at"]:
                     done["escalations"] += self._escalate(it, 2)
+        done["escalations"] += EscalationRepo(self.conn).run(now)
         return done

@@ -211,4 +211,8 @@ export const TE_MORE: Record<string, string> = {
   'Give them a temporary password. They will be signed out and must choose a new one at next sign-in. This also unlocks the account.':
     'తాత్కాలిక పాస్‌వర్డ్ ఇవ్వండి. వారు సైన్ అవుట్ అయి, తర్వాతి సైన్ ఇన్‌లో కొత్తది ఎంచుకోవాలి. ఇది ఖాతా లాక్‌ను కూడా తీసేస్తుంది.',
   'e.g. K. Ravi Kumar': 'ఉదా. కె. రవి కుమార్', 'e.g. ravi.k': 'ఉదా. ravi.k',
+  'Report library': 'నివేదికల జాబితా', 'Compliance': 'నిబంధనల పాటింపు', 'Compliance intelligence': 'నిబంధనల పాటింపు విశ్లేషణ',
+  'Compliant': 'నిబంధనలకు అనుగుణం', 'Non-compliant': 'నిబంధనలకు విరుద్ధం', 'Needs verification': 'ధృవీకరణ అవసరం', 'Get AI risk analysis': 'AI ప్రమాద విశ్లేషణ పొందండి',
+  'Service history': 'సర్వీస్ చరిత్ర', 'Record service': 'సర్వీస్ నమోదు చేయండి', 'AI maintenance intelligence': 'AI నిర్వహణ విశ్లేషణ',
+  'Insufficient service history': 'సర్వీస్ చరిత్ర సరిపోదు', 'Get AI recommendations': 'AI సూచనలు పొందండి',
 }

@@ -21,7 +21,8 @@ from typing import Any, Callable
 from psycopg.types.json import Jsonb
 
 from .messages import agent_messages
-from .agent_tools import DECLARATIONS, FLAG, AgentTools, dispatch, ist
+from .agent_tools import DECLARATIONS, FLAG, AgentTools, dispatch, ist, person_text
+from .escalation import is_equipment_control
 from .network_graph import network
 from .second_model import check_answer, second_call
 from .verify import check_numbers
@@ -187,6 +188,20 @@ Write a short summary of the scheme, then up to 5 things to do first, most urgen
 place. Say plainly which areas could not be judged. Do not state a cause as certain, never call water safe, and never
 say you changed anything. Use only numbers from DATA.
 Return ONLY JSON: {"summary": "2 sentences", "actions": [{"title": "place or problem", "action": "..."}]}
+
+DATA:
+"""
+
+
+EMERGENCY_TASK = """You are the emergency response agent. DATA has one incident, its severity, the assets it affects and
+the first actions already chosen by fixed rules. Do not change the severity. Add what a responder should know now: a
+short assessment and up to 5 actions for people to take, most urgent first, specific to these assets and readings. Do
+not repeat a rule action unless you make it more specific. Set equipment_control true for any action that starts, stops,
+opens, closes, switches, resets or adjusts a pump, valve, motor, dosing or power. Such actions need an authorised
+person's approval: never say they are done or approved. Never call water safe to drink. Use only numbers from DATA.
+Return ONLY JSON: {"summary": "2-3 sentences",
+ "actions": [{"action": "...", "why": "...", "priority": "immediate|soon", "equipment_control": true|false}],
+ "safety_note": "only if people or water safety may be affected, else empty"}
 
 DATA:
 """
@@ -683,6 +698,40 @@ class Agent:
         return {"run_id": run_id, **content, "model": self.model, "created_by": actor}
 
     # ---------------------------------------------------------------- Data quality agent
+    # ---------------------------------------------------------------- Emergency
+    def emergency_advice(self, actor: str, incident: dict, assets: dict, rule_actions: list[dict]) -> dict:
+        """Advice for one incident. Anything that operates equipment is marked for approval by the code, not only the model."""
+        started = time.monotonic()
+        data = {"incident": {"ref": incident["ref"], "severity": incident["severity"], "category": incident["category"],
+                             "status": incident["status"], "title": person_text(incident["title"]),
+                             "description": person_text(incident["description"])},
+                "affected": {**assets, "other_incidents": [{**o, "title": person_text(o["title"])}
+                                                           for o in assets["other_incidents"]]},
+                "rule_actions": rule_actions}
+        usage = {"in": 0, "out": 0}
+        question = f"emergency advice {incident['ref']}"
+        try:
+            resp = self.llm({"systemInstruction": {"parts": [{"text": self._system()}]},
+                             "contents": [{"role": "user", "parts": [{"text": EMERGENCY_TASK + json.dumps(data, default=str)}]}],
+                             "generationConfig": {"temperature": 0.2, "responseMimeType": "application/json"}})
+            meta = resp.get("usageMetadata") or {}
+            usage = {"in": meta.get("promptTokenCount") or 0, "out": meta.get("candidatesTokenCount") or 0}
+            c = parse_json(_text(resp))
+            if not c or not str(c.get("summary", "")).strip() or not isinstance(c.get("actions"), list):
+                raise AgentError("The AI answer could not be read as emergency advice")
+            actions = [{"action": str(a.get("action", ""))[:400], "why": str(a.get("why", ""))[:400],
+                        "priority": "immediate" if a.get("priority") == "immediate" else "soon",
+                        "equipment_control": bool(a.get("equipment_control")) or is_equipment_control(str(a.get("action", "")))}
+                       for a in c["actions"] if isinstance(a, dict) and str(a.get("action", "")).strip()][:5]
+            content = {"summary": str(c["summary"])[:800], "actions": actions,
+                       "safety_note": str(c.get("safety_note") or "")[:400]}
+        except AgentError as exc:
+            self._record("emergency", actor, question, None, [], usage, started, error=str(exc), incident_id=incident["id"])
+            raise
+        run_id = self._record("emergency", actor, question, json.dumps(content), [], usage, started,
+                              incident_id=incident["id"])
+        return {"run_id": run_id, **content, "model": self.model, "created_by": actor}
+
     def data_quality_advice(self, actor: str) -> dict:
         started = time.monotonic()
         status = self.tools.data_quality_status()
