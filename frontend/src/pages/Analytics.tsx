@@ -9,6 +9,7 @@ import { analytics, type BalanceVerdict, type Figure, type Operations, type Stat
 import { DistributionCard, EnergyCard, LeakageCard, PressureCard } from '../components/AiCards'
 import { Card, Kpi, Loading, Notice, PageHeader } from '../components/ui'
 import { useLoad } from '../hooks'
+import { AnomalyCard } from '../components/AnomalyCard'
 
 // Fixed categorical order (validated: CVD-safe, labelled + table so identity is never colour alone).
 const SERIES = ['#005A9C', '#E07B39', '#2BA88F']
@@ -161,6 +162,8 @@ function Body({ d }: { d: Operations }) {
       <Card title="Pump stations, day by day">
         <StationTable stations={real} />
       </Card>
+
+      <AnomalyCard />
 
       <div className="grid gap-5 xl:grid-cols-2">
         <Card title="Pump runtime (hours per day)"><Runtime stations={real} /></Card>

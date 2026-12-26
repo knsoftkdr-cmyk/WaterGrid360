@@ -310,6 +310,10 @@ export type Incident = {
   assigned_to: string | null
   due_at: string | null
   resolution: string | null
+  confirmed_cause: string | null
+  ai_verdict: 'correct' | 'partly' | 'wrong' | null
+  /** false until migration 0041 is on the database: the confirmed-cause box stays hidden */
+  cause_field: boolean
   resolved_by: string | null
   approved_by: string | null
   created_at: string
@@ -340,12 +344,18 @@ export type NewIncident = {
   assigned_to?: string
 }
 
+export type ClosureCheck = {
+  status: 'normal' | 'not_normal' | 'no_data' | 'not_linked'; message: string
+  fix_at: string | null; value: number | null; data_until: string | null
+}
+
 export const incidents = {
   list: (f: { status?: string; site?: string; assigned_to?: string } = {}) => get<Incident[]>(`/api/v1/incidents${qs(f)}`),
   get: (id: string) => get<Incident>(`/api/v1/incidents/${enc(id)}`),
   create: (body: NewIncident) => send<Incident>('POST', '/api/v1/incidents', body),
-  act: (id: string, body: { action: string; note?: string; assigned_to?: string; resolution?: string }) =>
+  act: (id: string, body: { action: string; note?: string; assigned_to?: string; resolution?: string; confirmed_cause?: string; ai_verdict?: string }) =>
     send<Incident>('POST', `/api/v1/incidents/${enc(id)}/actions`, body),
+  closureCheck: (id: string) => get<ClosureCheck>(`/api/v1/incidents/${enc(id)}/closure-check`),
   evidence: (id: string, body: { kind: string; description: string; url?: string }) =>
     send<Incident>('POST', `/api/v1/incidents/${enc(id)}/evidence`, body),
   /** Upload a photo or PDF; the request body is the file itself. */
@@ -610,6 +620,7 @@ export type Operations = {
 
 export const analytics = {
   report: (days: number) => download(`/api/v1/analytics/operations.xlsx?days=${days}`, 'WaterGrid360_operations.xlsx'),
+  anomalies: () => get<Anomalies>('/api/v1/analytics/anomalies'),
   operations: (days: number) => get<Operations>(`/api/v1/analytics/operations?days=${days}`),
 }
 
@@ -702,7 +713,13 @@ export const gis = {
 // ---------------------------------------------------------------- AI agents
 
 export type ToolCall = { tool: string; args: Record<string, unknown>; ok: boolean; chars: number; ms: number }
-export type AskAnswer = { run_id: string; answer: string; tools: ToolCall[]; model: string; data_as_of: string; verification?: { checked: number; not_found: string[] }; second_model?: SecondCheck | null }
+/** Plain-code check of an AI answer: are its figures in the data, and was there enough good data? */
+export type AnswerCheck = {
+  verdict: 'verified' | 'check' | 'insufficient' | 'no_figures'
+  figures: number; found: number; not_found: string[]
+  readings: { good: number; bad: number; stale: number }; lowered?: number
+}
+export type AskAnswer = { run_id: string; answer: string; check?: AnswerCheck; tools: ToolCall[]; model: string; data_as_of: string; verification?: { checked: number; not_found: string[] }; second_model?: SecondCheck | null }
 export type SecondCheck = { model: string; verdict: 'agree' | 'disagree' | 'unsure' | 'unavailable'; reason: string }
 export type Suggestion = {
   id: string
@@ -713,6 +730,7 @@ export type Suggestion = {
     suggested_work_orders: { task: string; why: string }[]
     data_gaps: string[]
     safety_note: string
+    check?: AnswerCheck
   }
   decided_by: string | null
   decided_at: string | null
@@ -760,7 +778,7 @@ export const agents = {
     send<{ status: string; work_orders_created: number }>('POST', `/api/v1/suggestions/${enc(id)}/decide`, body),
 }
 
-export type Briefing = { run_id: string; english: string; telugu: string; data_as_of: string; model: string; created_by: string; created_at?: string }
+export type Briefing = { run_id: string; english: string; telugu: string; check?: AnswerCheck; data_as_of: string; model: string; created_by: string; created_at?: string }
 export type DataTrust = {
   code: string; name: string; state: 'silent' | 'unreliable' | 'doubtful' | 'not_checked' | 'trusted'
   open: number; unassigned: number; completeness: number | null; since: string | null; affects: string[]; detail: string
@@ -772,9 +790,19 @@ export type TriageGroup = {
   root_cause: string; confidence: 'high' | 'medium' | 'low'; issues: string[]; evidence: string[]; action: string; water_quality_risk: boolean
   devices?: string[]
 }
-export type Triage = { run_id: string; summary: string; groups: TriageGroup[]; data_as_of: string; model: string; created_by: string; created_at?: string }
+export type Triage = { run_id: string; summary: string; groups: TriageGroup[]; check?: AnswerCheck; data_as_of: string; model: string; created_by: string; created_at?: string }
 
 // ---------------------------------------------------------------- reports (like Mirrant's Generate / View Generated Reports)
+
+export type AnomalyItem = {
+  site: string; site_name: string; device: string; tag: string; name: string; unit: string | null; quantity: string; measure: string
+  state: 'usual' | 'high' | 'low' | 'not_enough_days' | 'no_data'
+  value: number | null; usual: number | null; limit: number | null; change_pct: number | null; days_used: number
+}
+export type Anomalies = {
+  day: string; base_days: number; min_days: number; sensors: number
+  counts: Record<AnomalyItem['state'], number>; unusual: AnomalyItem[]; not_judged: AnomalyItem[]
+}
 
 export type ReportKind = 'readings' | 'operations' | 'alerts_incidents'
 export type CatalogTag = { site: string | null; site_name: string | null; site_type: string | null; device: string; device_name: string; tag_id: string; tag: string; name: string; unit: string | null; quantity: string }

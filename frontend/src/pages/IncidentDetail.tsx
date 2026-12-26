@@ -4,6 +4,7 @@ import { Link, useParams } from 'react-router-dom'
 import { incidents, type Incident, type WorkOrder } from '../api'
 import { ago, CATEGORY_LABEL, field, SeverityPill, StatusPill, Stepper } from '../components/incidentUi'
 import { Card, Loading, Notice } from '../components/ui'
+import { ClosureCheck } from '../components/ClosureCheck'
 import { AiInvestigation } from '../components/AiInvestigation'
 import { useAuth, useMe, usePeople } from '../auth'
 import { formatIST, useLoad } from '../hooks'
@@ -11,6 +12,7 @@ import { formatIST, useLoad } from '../hooks'
 const KIND_ICON: Record<string, ReactNode> = {
   note: <StickyNote size={14} />, photo: <Camera size={14} />, reading: <Gauge size={14} />, document: <FileText size={14} />, link: <Link2 size={14} />,
 }
+const VERDICT = { correct: 'correct', partly: 'partly correct', wrong: 'wrong' }
 const btn = 'rounded-lg px-3.5 py-2 text-sm font-semibold transition disabled:opacity-50'
 
 export function IncidentDetail() {
@@ -25,6 +27,8 @@ export function IncidentDetail() {
   const [note, setNote] = useState('')
   const [assignee, setAssignee] = useState('')
   const [resolution, setResolution] = useState('')
+  const [cause, setCause] = useState('')
+  const [verdict, setVerdict] = useState('')
   const [ev, setEv] = useState({ kind: 'note', description: '', url: '' })
   const [file, setFile] = useState<File | null>(null)
   const [fileKey, setFileKey] = useState(0)
@@ -46,8 +50,8 @@ export function IncidentDetail() {
       setBusy(false)
     }
   }
-  const act = (action: string, extra: { note?: string; assigned_to?: string; resolution?: string } = {}) =>
-    run(() => incidents.act(i.ref, { action, ...extra }), () => { setNote(''); setAssignee(''); setResolution('') })
+  const act = (action: string, extra: { note?: string; assigned_to?: string; resolution?: string; confirmed_cause?: string; ai_verdict?: string } = {}) =>
+    run(() => incidents.act(i.ref, { action, ...extra }), () => { setNote(''); setAssignee(''); setResolution(''); setCause(''); setVerdict('') })
   const addEvidence = () => run(
     () => file
       ? incidents.uploadEvidence(i.ref, file, ev.description.trim(), file.type === 'application/pdf' ? 'document' : 'photo')
@@ -60,6 +64,7 @@ export function IncidentDetail() {
     if (f && f.size > 8 * 1024 * 1024) return setErr('The file is larger than 8 MB')
     setFile(f)
   }
+  const investigated = (i.events ?? []).some((e) => e.action === 'AI investigation')
   const working = ['open', 'assigned', 'in_progress'].includes(i.status)
   const ownFix = !!i.resolved_by && i.resolved_by.toLowerCase() === me.username.toLowerCase()
   const mine = (i.assigned_to ?? '').toLowerCase() === me.username.toLowerCase()
@@ -95,6 +100,7 @@ export function IncidentDetail() {
               <dt className="text-slate-500">What happened</dt><dd className="whitespace-pre-wrap">{i.description || <span className="text-slate-400">—</span>}</dd>
               <dt className="text-slate-500">Owner</dt><dd>{i.assigned_to ? nameOf(i.assigned_to) : <span className="text-slate-400">unassigned</span>}{mine && <span className="ml-1.5 rounded-full bg-water-200/60 px-1.5 text-[11px] text-navy">you</span>}</dd>
               <dt className="text-slate-500">Resolution</dt><dd className="whitespace-pre-wrap">{i.resolution ?? <span className="text-slate-400">not yet</span>}{i.resolved_by && <span className="text-slate-500"> (by {nameOf(i.resolved_by)})</span>}</dd>
+              {i.cause_field && <><dt className="text-slate-500">Confirmed cause</dt><dd className="whitespace-pre-wrap">{i.confirmed_cause ?? <span className="text-slate-400">not yet</span>}{i.ai_verdict && <span className="text-slate-500"> · AI's cause: <span>{VERDICT[i.ai_verdict]}</span></span>}</dd></>}
               <dt className="text-slate-500">Approved by</dt><dd>{i.approved_by ? nameOf(i.approved_by) : <span className="text-slate-400">—</span>}{i.closed_at && <span className="text-slate-500"> · closed {formatIST(i.closed_at)}</span>}</dd>
               {i.quality_issue_id && <><dt className="text-slate-500">Data quality issue</dt><dd><Link to={`/quality?issue=${i.quality_issue_id}`} className="text-water-600 hover:underline">Open the linked issue →</Link></dd></>}
             </dl>
@@ -172,10 +178,22 @@ export function IncidentDetail() {
             )}
             {i.status === 'in_progress' && canDo && (
               <div className="mt-4 rounded-lg bg-slate-50 p-3">
+                {i.cause_field && (
+                  <label className="mb-2 block text-xs text-slate-500">Confirmed cause (what was actually wrong)
+                    <textarea value={cause} onChange={(e) => setCause(e.target.value)} rows={2} placeholder="e.g. Outlet valve was left open" className={field} />
+                  </label>
+                )}
+                {i.cause_field && investigated && (
+                  <label className="mb-2 block text-xs text-slate-500">Was the AI's probable cause right?
+                    <select value={verdict} onChange={(e) => setVerdict(e.target.value)} className={field}>
+                      <option value="">Not checked</option><option value="correct">Correct</option><option value="partly">Partly correct</option><option value="wrong">Wrong</option>
+                    </select>
+                  </label>
+                )}
                 <label className="block text-xs text-slate-500">What was done (resolution)
                   <textarea value={resolution} onChange={(e) => setResolution(e.target.value)} rows={3} placeholder="e.g. Cleaned and recalibrated the chlorine probe" className={field} />
                 </label>
-                <button type="button" disabled={busy} onClick={() => act('submit', { resolution: resolution.trim() })} className={`${btn} mt-2 w-full bg-violet-600 text-white hover:bg-violet-700`}>Send for approval</button>
+                <button type="button" disabled={busy} onClick={() => act('submit', { resolution: resolution.trim(), confirmed_cause: cause.trim() || undefined, ai_verdict: verdict || undefined })} className={`${btn} mt-2 w-full bg-violet-600 text-white hover:bg-violet-700`}>Send for approval</button>
               </div>
             )}
             {i.status === 'pending_approval' && !canApprove && (
@@ -185,10 +203,11 @@ export function IncidentDetail() {
               <div className="mt-4 rounded-lg bg-violet-50 p-3">
                 <div className="mb-2 flex items-center gap-1.5 text-[12px] font-semibold text-violet-700"><ShieldCheck size={14} /> Second-person approval</div>
                 {ownFix && <p className="mb-2 text-[12px] text-violet-700">You sent this fix, so someone else must approve it.</p>}
+                <ClosureCheck incidentRef={i.ref} />
                 <button type="button" disabled={busy || ownFix} onClick={() => act('approve', { note: note.trim() || undefined })} className={`${btn} w-full bg-emerald-600 text-white hover:bg-emerald-700`}>
                   <CheckCircle2 size={14} className="mr-1 inline" />Approve & close
                 </button>
-                <textarea value={note} onChange={(e) => setNote(e.target.value)} rows={2} placeholder="Reason, needed to send back" className={field} />
+                <textarea value={note} onChange={(e) => setNote(e.target.value)} rows={2} placeholder="Reason: needed to send back, or to close without normal readings" className={field} />
                 <button type="button" disabled={busy} onClick={() => act('reject', { note: note.trim() })} className={`${btn} mt-1 w-full border border-red-200 bg-white text-red-700 hover:bg-red-50`}>Send back</button>
               </div>
             )}

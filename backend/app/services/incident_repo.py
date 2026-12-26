@@ -10,6 +10,9 @@ SELECT = """
     select i.id, i.ref, i.title, i.description, i.category, i.severity, i.status,
            i.reported_by, i.assigned_to, i.due_at, i.resolution, i.resolved_by, i.approved_by,
            i.created_at, i.updated_at, i.closed_at, i.quality_issue_id,
+           -- read through jsonb so this also works on a database without migration 0041
+           to_jsonb(i)->>'confirmed_cause' as confirmed_cause, to_jsonb(i)->>'ai_verdict' as ai_verdict,
+           jsonb_exists(to_jsonb(i), 'confirmed_cause') as cause_field,
            s.code as site_code, s.name as site_name, d.code as device_code, d.name as device_name,
            (select count(*) from wg.incident_evidence e where e.incident_id = i.id) as evidence_count
     from wg.incident i
@@ -174,27 +177,39 @@ class IncidentRepo:
         return self.get(str(row["id"]))
 
     def act(self, incident_id: str, action: str, actor: str, *, note: str | None = None,
-            assigned_to: str | None = None, resolution: str | None = None) -> dict | None:
+            assigned_to: str | None = None, resolution: str | None = None, confirmed_cause: str | None = None,
+            ai_verdict: str | None = None, mode: str = "export") -> dict | None:
         with self.conn.transaction():
             cur = self.conn.execute(
                 "select i.id, i.ref, i.status, i.resolved_by, i.quality_issue_id,"
+                " jsonb_exists(to_jsonb(i), 'confirmed_cause') cause_field,"
                 " (select count(*) from wg.incident_evidence e where e.incident_id = i.id) evidence_count,"
                 " (select count(*) from wg.work_order w where w.incident_id = i.id and w.status = 'open') open_work_orders "
                 "from wg.incident i where i.id::text = %s or i.ref = %s for update", (incident_id, incident_id)
             ).fetchone()
             if cur is None:
                 return None
+            check = None
+            if action == "approve" and cur["status"] == "pending_approval":
+                from .closure_check import ClosureCheck  # alerts imports this module
+                check = ClosureCheck(self.conn, mode).run(cur["id"])
             step = plan(action, cur["status"], actor, assigned_to=assigned_to, note=note, resolution=resolution,
                         evidence_count=cur["evidence_count"], resolved_by=cur["resolved_by"],
-                        open_work_orders=cur["open_work_orders"])
+                        open_work_orders=cur["open_work_orders"], telemetry=check and check["status"],
+                        confirmed_cause=confirmed_cause, ai_verdict=ai_verdict, cause_required=cur["cause_field"])
             sets = dict(step.sets, status=step.to_status)
             cols = ", ".join(f"{k} = %s" for k in sets)
             closed = "" if step.to_status == cur["status"] else (
                 ", closed_at = now()" if step.to_status == "closed" else ", closed_at = null")
             self.conn.execute(f"update wg.incident set {cols}, updated_at = now(){closed} where id = %s",
                               [*sets.values(), cur["id"]])
+            if check:
+                self._event(cur["id"], "system", f"readings check: {check['status'].replace('_', ' ')}", cur["status"],
+                            cur["status"], check["message"])
             label = f"assign → {assigned_to}" if action == "assign" else action
-            self._event(cur["id"], actor, label, cur["status"], step.to_status, resolution if action == "submit" else note)
+            self._event(cur["id"], actor, label, cur["status"], step.to_status,
+                        "\n".join(x for x in (resolution, confirmed_cause and f"Confirmed cause: {confirmed_cause}") if x)
+                        if action == "submit" else note)
             if action == "approve" and cur["quality_issue_id"]:
                 self.conn.execute("update wg.quality_issue set status = 'resolved', updated_at = now() where id = %s",
                                   (cur["quality_issue_id"],))
@@ -202,7 +217,8 @@ class IncidentRepo:
                     "insert into wg.quality_issue_event(issue_id, actor, action, note) values (%s, %s, %s, %s)",
                     (cur["quality_issue_id"], actor, f"resolved via {cur['ref']}", None))
             self._audit(actor, action, cur["id"], {"ref": cur["ref"], "from": cur["status"], "to": step.to_status,
-                                                    "note": note, "assigned_to": assigned_to})
+                                                    "note": note, "assigned_to": assigned_to,
+                                                    **({"readings_check": check["status"]} if check else {})})
         return self.get(str(cur["id"]))
 
     def add_evidence(self, incident_id: str, actor: str, kind: str, description: str, url: str | None,

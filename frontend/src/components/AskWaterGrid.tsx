@@ -2,11 +2,12 @@ import { Bot, ChevronDown, Loader2, SendHorizontal, Sparkles, X } from 'lucide-r
 import { useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { useNavigate } from 'react-router-dom'
-import { agents, type SecondCheck, type ToolCall } from '../api'
+import { agents, type AnswerCheck, type SecondCheck, type ToolCall } from '../api'
 import { useLoad } from '../hooks'
 import { getLang, tr } from '../i18n'
+import { CheckBadge } from './CheckBadge'
 
-type Msg = { role: 'user' | 'assistant'; text: string; tools?: ToolCall[]; error?: boolean; check?: { checked: number; not_found: string[] }; second?: SecondCheck | null; asOf?: string; ver?: string }
+type Msg = { role: 'user' | 'assistant'; text: string; tools?: ToolCall[]; error?: boolean; check?: AnswerCheck; numbers?: { checked: number; not_found: string[] }; second?: SecondCheck | null; asOf?: string; ver?: string }
 
 const EXAMPLES_TE = [
   'గత 7 రోజుల్లో యాడికి పంప్ హౌస్ ఒక్క m³ కు ఎంత విద్యుత్ వాడింది?',
@@ -22,7 +23,7 @@ const EXAMPLES = [
 ]
 const TOOL_LABEL: Record<string, string> = {
   list_sites: 'site list', site_status: 'latest readings', tag_history: 'reading history', daily_operations: 'daily operations',
-  list_alerts: 'alerts', list_incidents: 'incidents', incident_detail: 'incident', quality_issues: 'data-quality issues', network_links: 'network links',
+  list_alerts: 'alerts', list_incidents: 'incidents', incident_detail: 'incident', quality_issues: 'data-quality issues', pump_status: 'pump status', open_page: 'open page', network_links: 'network links',
 }
 
 const SECOND_LABEL: Record<SecondCheck['verdict'], string> = {
@@ -51,7 +52,7 @@ export function AskWaterGrid() {
     try {
       const r = await agents.ask(question, history, getLang())
       const tools = r?.tools ?? []
-      setMsgs((m) => [...m, { role: 'assistant', text: r?.answer || tr('No answer came back. Please ask again.'), tools, check: r?.verification, second: r?.second_model, asOf: (r as { data_as_of?: string })?.data_as_of, ver: versionText(r) }])
+      setMsgs((m) => [...m, { role: 'assistant', text: r?.answer || tr('No answer came back. Please ask again.'), tools, check: r?.check, numbers: r?.verification, second: r?.second_model, asOf: (r as { data_as_of?: string })?.data_as_of, ver: versionText(r) }])
       const opened = tools.find((t) => t.tool === 'open_page' && t.ok)
       if (opened) navigate(opened.args.page === 'overview' ? '/' : `/${opened.args.page}`)
     } catch (e) {
@@ -102,11 +103,12 @@ export function AskWaterGrid() {
                   : m.error ? 'rounded-bl-sm bg-red-50 text-red-700 ring-1 ring-red-200'
                   : 'rounded-bl-sm bg-white text-ink shadow-sm ring-1 ring-slate-200'}`}>
                   {String(m.text ?? '').replace(/\*\*(.+?)\*\*/g, '$1')}
-                  {m.check && m.check.checked > 0 && (
-                    <p className={`mt-2 text-[11px] ${m.check.not_found.length ? 'text-amber-700' : 'text-emerald-700'}`}>
-                      {m.check.not_found.length
-                        ? `Number check: not found in the data: ${m.check.not_found.join(', ')}. Verify before acting.`
-                        : `Number check: all ${m.check.checked} numbers are in the data checked.`}
+                  <CheckBadge check={m.check} />
+                  {m.numbers && m.numbers.checked > 0 && (
+                    <p className={`mt-2 text-[11px] ${m.numbers.not_found.length ? 'text-amber-700' : 'text-emerald-700'}`}>
+                      {m.numbers.not_found.length
+                        ? `Number check: not found in the data: ${m.numbers.not_found.join(', ')}. Verify before acting.`
+                        : `Number check: all ${m.numbers.checked} numbers are in the data checked.`}
                     </p>
                   )}
                   {m.second && (

@@ -1,9 +1,10 @@
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Response
 
 from ..config import get_settings
-from ..services.analytics import AnalyticsRepo
+from ..services.analytics import AnalyticsRepo, ist_day
+from ..services.anomalies import anomalies
 from ..services.auth import User
 from ..services.forecast import next_day
 from .deps import active_user, get_analytics_repo
@@ -21,6 +22,13 @@ def operations(days: int = Query(7, ge=1, le=31), repo: AnalyticsRepo = Depends(
 def forecast(repo: AnalyticsRepo = Depends(get_analytics_repo)) -> dict:
     """Next-day energy and water forecast from past days."""
     return next_day(repo, get_settings().data_mode)
+
+
+@router.get("/analytics/anomalies")
+def unusual_readings(repo: AnalyticsRepo = Depends(get_analytics_repo)) -> dict:
+    """Sensors whose last complete day is far from their own usual (fixed rules, no AI)."""
+    last_day = ist_day(repo._end(get_settings().data_mode)) - timedelta(days=1)
+    return anomalies(repo.conn, last_day)
 
 
 @router.get("/analytics/operations.xlsx")

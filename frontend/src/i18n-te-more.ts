@@ -129,6 +129,16 @@ export const TE_MORE: Record<string, string> = {
 
   // incidents
   'Approve & close': 'ఆమోదించి మూసివేయండి', 'Approved by': 'ఆమోదించినవారు', 'Second-person approval': 'రెండవ వ్యక్తి ఆమోదం',
+  'Reason: needed to send back, or to close without normal readings': 'కారణం: వెనక్కి పంపడానికి, లేదా సాధారణ రీడింగ్‌లు లేకుండా మూసివేయడానికి అవసరం',
+  'Readings are back to normal': 'రీడింగ్‌లు సాధారణ స్థితికి వచ్చాయి', 'Readings are not normal yet': 'రీడింగ్‌లు ఇంకా సాధారణంగా లేవు',
+  'Cannot check yet': 'ఇంకా తనిఖీ చేయలేము', 'No automatic check': 'ఆటోమేటిక్ తనిఖీ లేదు', 'Checking the readings…': 'రీడింగ్‌లు తనిఖీ చేస్తోంది…',
+  'To close it anyway, write why in the box below.': 'అయినా మూసివేయాలంటే, కింద కారణం రాయండి.',
+  'Unusual readings': 'సాధారణం కాని రీడింగ్‌లు', 'Higher than usual': 'సాధారణం కంటే ఎక్కువ', 'Lower than usual': 'సాధారణం కంటే తక్కువ',
+  'Figures found in the data': 'సంఖ్యలు డేటాలో ఉన్నాయి', 'Check these figures': 'ఈ సంఖ్యలను తనిఖీ చేయండి',
+  'Not enough good data': 'సరిపడా మంచి డేటా లేదు', 'Not found in the data read, so calculated or wrong:': 'చదివిన డేటాలో లేవు, అంటే AI లెక్కించినవి లేదా తప్పు:',
+  'No good recent reading was available. Do not act on this answer alone.': 'ఇటీవలి మంచి రీడింగ్ లేదు. ఈ సమాధానం మాత్రమే చూసి చర్య తీసుకోవద్దు.',
+  'Confirmed cause': 'నిర్ధారించిన కారణం', 'Confirmed cause (what was actually wrong)': 'నిర్ధారించిన కారణం (అసలు సమస్య ఏమిటి)',
+  "Was the AI's probable cause right?": 'AI చెప్పిన కారణం సరైనదేనా?', 'Not checked': 'తనిఖీ చేయలేదు', 'Partly correct': 'కొంతవరకు సరైనది',
   'Send back': 'వెనక్కి పంపండి', 'Send for approval': 'ఆమోదానికి పంపండి', 'Reason to reopen': 'మళ్ళీ తెరవడానికి కారణం',
   'Reason, needed to send back': 'కారణం, వెనక్కి పంపడానికి అవసరం', 'Nobody (stays Open)': 'ఎవరూ కాదు (తెరిచే ఉంటుంది)',
   'Data quality issue': 'డేటా నాణ్యత సమస్య', 'Attach a photo or PDF (max 8 MB)': 'ఫోటో లేదా PDF జతచేయండి (గరిష్ఠం 8 MB)',

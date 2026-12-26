@@ -4,6 +4,7 @@ import { agents, type Briefing, type DataTrust, type MemoryText, type Tank, type
 import { useAuth, usePeople } from '../auth'
 import { formatIST, useLoad } from '../hooks'
 import { getLang, tr } from '../i18n'
+import { CheckBadge } from './CheckBadge'
 import { Card, Notice } from './ui'
 
 /** Renders the model's simple markdown (bullets and **bold**) without injecting HTML. */
@@ -108,7 +109,7 @@ export function BriefingCard() {
     }>
       {a.err && <Notice kind="error">{a.err}</Notice>}
       {!b && !a.busy && <p className="text-[12.5px] text-slate-500">The AI summarises yesterday's water supply and energy, open alerts and incidents, overdue work orders and faulty sensors, in English and Telugu.</p>}
-      {b && open && <><Md text={b[lang] || b.english} /><Meta r={b} /></>}
+      {b && open && <><Md text={b[lang] || b.english} /><CheckBadge check={b.check} /><Meta r={b} /></>}
     </Card>
   )
 }
@@ -653,6 +654,7 @@ export function DataQualityCard({ refreshKey }: { refreshKey: number }) {
           <div className="grid gap-3 lg:grid-cols-2">
             {t.groups.map((g, n) => <Group key={`${t.run_id}-${n}`} n={n + 1} g={g} devices={(g.devices ?? []).flatMap((c) => byCode.get(c) ?? [])} />)}
           </div>
+          <CheckBadge check={t.check} />
           <Meta r={t}>Suggestions only: resolve or assign issues in the list below.</Meta>
         </>
       ) : (

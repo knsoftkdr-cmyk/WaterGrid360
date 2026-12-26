@@ -4,6 +4,8 @@ from datetime import datetime
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from pydantic import BaseModel, Field
 
+from ..config import get_settings
+from ..services.closure_check import ClosureCheck
 from ..services.incident_flow import TRANSITIONS, WorkflowError
 from ..services.incident_repo import IncidentRepo
 from ..services.auth import User
@@ -29,6 +31,8 @@ class Action(BaseModel):
     note: str | None = Field(default=None, max_length=4000)
     assigned_to: str | None = Field(default=None, max_length=80)
     resolution: str | None = Field(default=None, max_length=4000)
+    confirmed_cause: str | None = Field(default=None, max_length=1000)
+    ai_verdict: str | None = Field(default=None, pattern="^(correct|partly|wrong)$")
 
 
 class Evidence(BaseModel):
@@ -93,6 +97,15 @@ def get(incident_id: str, repo: IncidentRepo = Depends(get_incident_repo)) -> di
     return row
 
 
+@router.get("/incidents/{incident_id}/closure-check")
+def closure_check(incident_id: str, repo: IncidentRepo = Depends(get_incident_repo)) -> dict:
+    """Are the readings back to normal after the fix? (task 84)"""
+    row = repo.get(incident_id)
+    if row is None:
+        raise HTTPException(404, "Incident not found")
+    return ClosureCheck(repo.conn, get_settings().data_mode).run(row["id"])
+
+
 @router.post("/incidents/{incident_id}/actions")
 def act(incident_id: str, body: Action, user: User = Depends(active_user),
         repo: IncidentRepo = Depends(get_incident_repo)) -> dict:
@@ -103,7 +116,8 @@ def act(incident_id: str, body: Action, user: User = Depends(active_user),
     assignee = _check_assignee(repo, body.assigned_to) if body.action == "assign" else None
     try:
         row = repo.act(incident_id, body.action, user.username, note=body.note,
-                       assigned_to=assignee, resolution=body.resolution)
+                       assigned_to=assignee, resolution=body.resolution,
+                       confirmed_cause=body.confirmed_cause, ai_verdict=body.ai_verdict, mode=get_settings().data_mode)
     except WorkflowError as exc:
         raise HTTPException(409, str(exc)) from exc
     if row is None:

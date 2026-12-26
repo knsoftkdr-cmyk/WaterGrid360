@@ -4,6 +4,7 @@ import { agents, type Suggestion } from '../api'
 import { useAuth, usePeople } from '../auth'
 import { formatIST, useLoad } from '../hooks'
 import { tr } from '../i18n'
+import { CheckBadge } from './CheckBadge'
 import { Card, Notice } from './ui'
 
 const LIKELY: Record<string, string> = {
@@ -86,6 +87,7 @@ function SuggestionView({ s, onDone }: { s: Suggestion; onDone: () => void }) {
         <span>Requested by {nameOf(s.requested_by)} · {formatIST(s.created_at)} · {s.model} · {s.tool_calls.length} data checks</span>
       </div>
       <p className="text-[13.5px] font-medium text-ink">{c.summary}</p>
+      <CheckBadge check={c.check} />
       {c.safety_note && <p className="mt-2 rounded-md bg-red-50 p-2 text-[12.5px] text-red-700">⚠ {c.safety_note}</p>}
 
       {c.probable_causes.length > 0 && <h4 className="mt-3 text-[11.5px] font-semibold uppercase tracking-wider text-slate-500">Probable causes</h4>}

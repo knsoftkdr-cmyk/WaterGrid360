@@ -76,19 +76,19 @@ Investigator, Morning Briefing, Data-quality Triage (`agents.py`, `agent_tools.p
 | 44 | P1 | Evidence-sharing engine | Partial | Tools return real readings with time and quality |
 | 45 | P1 | Conflict-resolution engine | Not | |
 | 46 | P1 | Communication loop prevention | Partial | Max 8 tool steps per run |
-| 47 | P1 | Agent permissions engine | Partial | All tools are read-only SELECTs. No per-agent tool list |
+| 47 | P1 | Agent permissions engine | Done | `AGENT_TOOLS` in `agents.py` (23 Dec 2026): each AI has its own list of read-only tools; any other tool is not offered to it and is refused if it asks |
 | 48 | P1 | Agent activity monitoring | Done | `wg.agent_run`: who, question, tools called, answer, tokens, time |
 
 ## Phase 5. Verification and accuracy
 
 | ID | P | Task | Status | What exists / what is missing |
 |---|---|---|---|---|
-| 49 | P1 | Independent verification engine | Not | |
+| 49 | P1 | Independent verification engine | Done | `answer_check.py` (23 Dec 2026): plain code, not AI, looks up every measured figure of an AI answer in the data the tools returned and names the ones not found. Works for Ask WaterGrid, Investigator, Triage and Briefing. Small counts without a unit are not checked |
 | 50 | P1 | Multi-model verification | Not | One model only |
 | 51 | P1 | Evidence reconciliation | Partial | Incident evidence (files, readings) in one place |
 | 52 | P1 | Confidence calibration | Not | Needs verified outcomes (66) first |
 | 53 | P1 | Explainable AI | Partial | Answers cite site, tag, time and value |
-| 54 | P1 | Insufficient-evidence mechanism | Partial | Agents told "unknown stays unknown"; reports print "Not recorded". Not a coded check |
+| 54 | P1 | Insufficient-evidence mechanism | Done | `answer_check.py` (23 Dec 2026): when no good reading from the last 24 hours was available the answer is marked "Not enough good data" and the AI's confidence is lowered to low; a cause with a figure not in the data can be medium at most |
 | 55 | P1 | False alarm management | Partial | Alerts can be acknowledged and rules edited. No outcome-based tuning |
 | 56 | P1 | Human validation workflow | Done | Suggestions accepted or rejected by a person; engineer approves fixes |
 | 57 | P1 | AI safety guardrails | Done | AI cannot write data or reach equipment |
@@ -98,7 +98,7 @@ Investigator, Morning Briefing, Data-quality Triage (`agents.py`, `agent_tools.p
 | ID | P | Task | Status | What exists / what is missing |
 |---|---|---|---|---|
 | 58 | P1 | Time-series forecasting | Not | |
-| 59 | P1 | Anomaly detection | Partial | Spike and range flags. No baseline comparison |
+| 59 | P1 | Anomaly detection | Done | `anomalies.py` (23 Dec 2026): each sensor's last complete day is compared with the middle value of its own last 28 days; unusual ones are listed on the Analytics page. Spike and range flags as before |
 | 60 | P1 | Predictive maintenance | Partial | R112 pump risk report |
 | 61 | P2 | Model ensemble | Deferred | |
 | 62 | P2 | Hydraulic digital twin | Deferred | Data missing: pipes, elevations, valves |
@@ -110,7 +110,7 @@ Investigator, Morning Briefing, Data-quality Triage (`agents.py`, `agent_tools.p
 
 | ID | P | Task | Status | What exists / what is missing |
 |---|---|---|---|---|
-| 66 | P1 | Field outcome feedback | Partial | Accept or reject of AI suggestions; incident resolution notes. No "confirmed cause" field |
+| 66 | P1 | Field outcome feedback | Partial | Accept or reject of AI suggestions; incident resolution notes. Confirmed cause and "was the AI right" are built (22 Dec 2026) but stay hidden until migration 0041 is applied to the database |
 | 67 | P1 | Verified incident knowledge base | Partial | Incidents with events and evidence are stored |
 | 68 | P1 | AI accuracy monitoring | Not | |
 | 69 | P1 | Historical scenario replay | Not | 30 days of real data can be replayed |
@@ -133,7 +133,7 @@ Investigator, Morning Briefing, Data-quality Triage (`agents.py`, `agent_tools.p
 | 81 | P1 | Natural-language assistant | Done | Ask WaterGrid |
 | 82 | P1 | Automated management summaries | Done | Morning briefing |
 | 83 | P1 | Notifications and escalation | Partial | E-mail sender exists (needs SMTP settings). No escalation hierarchy, no SMS/WhatsApp |
-| 84 | P1 | Incident closure verification | Partial | Engineer approval before closing. No automatic telemetry check after the fix |
+| 84 | P1 | Incident closure verification | Done | `closure_check.py` (22 Dec 2026): the alert rule or data-quality issue is checked again on readings taken after the fix; if not normal or no readings, the approver must write why. Result goes to the audit trail |
 
 ## Phase 9. Security and production
 
@@ -145,7 +145,7 @@ Investigator, Morning Briefing, Data-quality Triage (`agents.py`, `agent_tools.p
 | 88 | P0 | IoT / OT isolation | Done | Mirrant is read-only; nothing controls equipment |
 | 89 | P1 | Complete audit trail | Done | `wg.audit_log`, incident events, AI runs, suggestion decisions |
 | 90 | P1 | AI model gateway | Not | Gemini is called directly |
-| 91 | P1 | AI cost management | Partial | Tokens stored per run; no cost view |
+| 91 | P1 | AI cost management | Done | `ai_usage.py` (22 Dec 2026): tokens and list-price cost per agent, user and day from the backend only (GET /api/v1/activity/ai-usage, admin; table wg.agent_run), not shown on screen. Cost in rupees per AI: database view wg.ai_cost_rupees (migration 0036; dollar rate fixed at Rs 92.79). Price from the Google price list; a model without a price shows no cost |
 | 92 | P1 | Failover and fallback | Done | Rules, alerts and reports work without the AI service |
 | 93 | P0 | Backup and disaster recovery | Partial | `recovery.py` backup and restore check. Needs a separate restore-test database and a real restore run |
 | 94 | P1 | Performance and load testing | Not | |
@@ -155,8 +155,8 @@ Investigator, Morning Briefing, Data-quality Triage (`agents.py`, `agent_tools.p
 
 | Status | Count |
 |---|---|
-| Done | 20 |
-| Partial | 37 |
+| Done | 22 |
+| Partial | 35 |
 | Not | 29 |
 | Deferred | 9 |
 | **Total** | **95** |

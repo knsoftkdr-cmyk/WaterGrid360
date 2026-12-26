@@ -223,7 +223,7 @@ def r_root_cause(d: Data, p: dict) -> dict:
     users = _users(d)
     incs = d.conn.execute(
         """select i.id, i.ref, i.title, i.category, i.severity, i.status, i.resolution, i.resolved_by, i.approved_by,
-                  i.created_at, i.closed_at, s.name site,
+                  i.created_at, i.closed_at, s.name site, to_jsonb(i)->>'confirmed_cause' confirmed_cause,
                   (select count(*) from wg.incident_evidence e where e.incident_id = i.id) evidence,
                   (select count(*) from wg.work_order w where w.incident_id = i.id) wo,
                   (select count(*) from wg.work_order w where w.incident_id = i.id and w.status = 'done') wo_done,
@@ -240,8 +240,9 @@ def r_root_cause(d: Data, p: dict) -> dict:
                         "Resolved, awaiting approval" if i["resolution"] else "Cause not yet confirmed")
         rows.append({"ref": i["ref"], "title": i["title"], "site": i["site"], "category": i["category"].replace("_", " "),
                      "severity": i["severity"].title(), "status": i["status"].replace("_", " "),
-                     "cause": top["cause"] if top else NOT_RECORDED,
-                     "cause_src": "AI investigation (to verify)" if top else "",
+                     "cause": i["confirmed_cause"] or (top["cause"] if top else NOT_RECORDED),
+                     "cause_src": "Confirmed by engineer" if i["confirmed_cause"] else
+                                  "AI investigation (to verify)" if top else "",
                      "resolution": _short(i["resolution"]) or "Pending", "resolved_by": _who(users, i["resolved_by"]),
                      "approved_by": _who(users, i["approved_by"]), "wo": f"{i['wo_done']} / {i['wo']}",
                      "evidence": i["evidence"], "hours": _r(_hours(i["created_at"], i["closed_at"])),

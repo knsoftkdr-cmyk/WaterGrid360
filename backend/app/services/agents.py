@@ -20,6 +20,7 @@ from typing import Any, Callable
 
 from psycopg.types.json import Jsonb
 
+from . import answer_check
 from .messages import agent_messages
 from .agent_tools import DECLARATIONS, FLAG, AgentTools, dispatch, ist
 from .network_graph import network
@@ -247,6 +248,15 @@ DATA:
 """
 
 
+# Which tools each agent may use (Task 47). Anything else is neither offered to the model nor run if it asks.
+AGENT_TOOLS: dict[str, frozenset[str]] = {
+    "ask": frozenset(d["name"] for d in DECLARATIONS),
+    "investigator": frozenset({"list_sites", "site_status", "tag_history", "daily_operations", "pump_status",
+                               "list_alerts", "list_incidents", "incident_detail", "network_links", "quality_issues"}),
+    "triage": frozenset({"list_sites", "site_status", "tag_history", "quality_issues"}),
+}
+
+
 class Agent:
     def __init__(self, conn, llm: Callable[[dict], dict], model: str, mode: str = "export",
                  verifier: tuple | None = None):
@@ -265,6 +275,10 @@ class Agent:
         self.model = model
         self.tools = AgentTools(conn, mode)
         self.fns = dispatch(self.tools)
+        self.agent = "ask"  # which row of AGENT_TOOLS applies
+        self.results: list = []  # what the model was shown in this run, for the answer check
+        self.raw: list = []  # the same results before a long one is cut, to count the readings
+        self.asked = ""
 
     # ---------------------------------------------------------------- core loop
     def _messages_for(self, area: str | None) -> str:
@@ -302,6 +316,9 @@ class Agent:
         asked: set[str] = set()  # Task 46: tool calls already made in this run
         stuck = False  # Task 46: the last step asked only for things it already had
         repeat_note = {"note": "You already made this exact call. Use the earlier result; do not call it again."}
+        allowed = AGENT_TOOLS[self.agent]
+        self.results, self.raw = [], []
+        self.asked = json.dumps(contents, default=str, ensure_ascii=False)
         for step in range(MAX_STEPS + 1):
             payload: dict[str, Any] = {
                 "systemInstruction": {"parts": [{"text": system}]},
@@ -309,13 +326,14 @@ class Agent:
                 "generationConfig": {"temperature": 0.2},
             }
             if step < MAX_STEPS and not stuck:
-                payload["tools"] = [{"functionDeclarations": DECLARATIONS}]
+                payload["tools"] = [{"functionDeclarations": [d for d in DECLARATIONS if d["name"] in allowed]}]
             else:  # out of steps: ask for the answer with what it has
                 contents.append({"role": "user", "parts": [{"text": "Stop calling tools and give your final answer now."}]})
             resp = self.llm(payload)
             meta = resp.get("usageMetadata") or {}
             usage["in"] += meta.get("promptTokenCount") or 0
-            usage["out"] += meta.get("candidatesTokenCount") or 0
+            # thinking tokens are billed as output, so they count too
+            usage["out"] += (meta.get("candidatesTokenCount") or 0) + (meta.get("thoughtsTokenCount") or 0)
             cands = resp.get("candidates") or []
             if not cands or not (cands[0].get("content") or {}).get("parts"):
                 reason = (cands[0].get("finishReason") if cands else None) or \
@@ -343,7 +361,9 @@ class Agent:
                 try:
                     if name not in self.fns:
                         raise LookupError(f"Unknown tool {name}")
-                    result = self.fns[name](**args)
+                    if name not in allowed:
+                        raise LookupError(f"This agent may not use the tool {name}")
+                    result = full = self.fns[name](**args)
                     ok = True
                 except (LookupError, TypeError, ValueError) as exc:
                     result, ok = {"error": str(exc)}, False
@@ -351,6 +371,10 @@ class Agent:
                 self.seen += [text, json.dumps(args, default=str)]
                 if len(text) > MAX_TOOL_CHARS:
                     result = {"truncated": True, "partial_json": text[:MAX_TOOL_CHARS]}
+                if ok and name != "open_page":
+                    self.results.append(result)
+                    self.raw.append(full)
+                    self.asked += " " + json.dumps(args, default=str, ensure_ascii=False)
                 calls.append({"tool": name, "args": args, "ok": ok, "chars": len(text),
                               **(explain_result(json.loads(text)) if ok else {}),  # Task 53
                               "ms": int((time.monotonic() - started) * 1000),
@@ -360,14 +384,25 @@ class Agent:
             stuck = fresh == 0
         raise AgentError("The agent did not finish")
 
+    def _check(self, answer: Any, calls: list) -> dict:
+        """Tasks 49 and 54: are the figures in the data, and was there enough good data? Plain code, not a model."""
+        now = self.tools.data_now().astimezone(answer_check.IST)
+        failed = sum(not c["ok"] for c in calls)
+        return answer_check.check(answer, self.results, self.asked, now, failed, self.raw)
+
     def _record(self, agent: str, actor: str, question: str, output: str | None, calls: list, usage: dict,
                 started: float, error: str | None = None, incident_id=None) -> str:
         calls = calls + [{"tool": "versions", "args": {}, "ok": True, "chars": 0, "ms": 0, **VERSIONS}]  # Task 72
         if output and not error:  # Task 49: every agent's answer is checked by code and the result kept
-            chk = check_numbers(output, self.sent)
+            saved = parse_json(output) if agent != "ask" else None
+            if saved and "check" in saved:  # our own check result is not part of the AI answer
+                output_text = json.dumps({k: v for k, v in saved.items() if k != "check"})
+            else:
+                output_text = output
+            chk = check_numbers(output_text, self.sent)
             calls = calls + [{"tool": "number_check", "args": {}, "ok": not chk["not_found"], "chars": 0, "ms": 0, **chk}]
             if self.verifier and agent != "ask":  # Task 50: Ask does its own, against tool results only
-                second = check_answer(*self.verifier, question, output, list(dict.fromkeys(self.sent)))
+                second = check_answer(*self.verifier, question, output_text, list(dict.fromkeys(self.sent)))
                 if second:
                     calls = calls + [second_call(second)]
         self.sent.clear()
@@ -402,9 +437,12 @@ class Agent:
             self._record("ask", actor, question, None, calls, usage, started, error=str(exc))
             raise
         second = check_answer(*self.verifier, question, answer, self.seen) if self.verifier else None
-        saved = calls + ([second_call(second)] if second else [])
+        checked = self._check(answer, calls)
+        # both checks are kept with the run, so they can be counted later
+        saved = [*calls, {"tool": "answer_check", "args": {}, "ok": True, "result": checked}]
+        saved += [second_call(second)] if second else []
         run_id = self._record("ask", actor, question, answer, saved, usage, started)
-        return {"run_id": run_id, "answer": answer, "tools": calls, "model": self.model,
+        return {"run_id": run_id, "answer": answer, "check": checked, "tools": calls, "model": self.model,
                 "tokens": usage, "data_as_of": ist(self.tools.data_now()),
                 "verification": check_numbers(answer, self.seen),
                 "versions": VERSIONS,
@@ -418,6 +456,7 @@ class Agent:
             raise LookupError("Incident not found")
         started = time.monotonic()
         contents = [{"role": "user", "parts": [{"text": f"Investigate incident {inc['ref']}."}]}]
+        self.agent = "investigator"
         calls: list = []
         usage: dict = {}
         try:
@@ -429,6 +468,10 @@ class Agent:
                                "generationConfig": {"temperature": 0, "responseMimeType": "application/json"}})
                 content = parse_json("".join(p.get("text", "") for p in fix["candidates"][0]["content"]["parts"]))
             content = clean_suggestion(content)
+            checked = self._check(content, calls)
+            checked["lowered"] = answer_check.cap_items(content["probable_causes"], "likelihood", ("cause", "evidence"),
+                                                        self.results, self.asked, checked["verdict"])
+            content["check"] = checked
         except AgentError as exc:
             self._record("investigator", actor, f"investigate {inc['ref']}", None, calls, usage, started,
                          error=str(exc), incident_id=inc["id"])
@@ -472,13 +515,14 @@ class Agent:
                              "contents": [{"role": "user", "parts": [{"text": prompt}]}],
                              "generationConfig": {"temperature": 0.2, "responseMimeType": "application/json"}})
             meta = resp.get("usageMetadata") or {}
-            usage = {"in": meta.get("promptTokenCount") or 0, "out": meta.get("candidatesTokenCount") or 0}
+            usage = {"in": meta.get("promptTokenCount") or 0,
+                     "out": (meta.get("candidatesTokenCount") or 0) + (meta.get("thoughtsTokenCount") or 0)}
             content = parse_json(_text(resp))
             if not content or not str(content.get("english", "")).strip():
                 raise AgentError("The AI answer could not be read as a briefing")
             content = {"english": str(content["english"]).strip()[:6000],
-                       "telugu": str(content.get("telugu", "")).strip()[:8000],
-                       "data_as_of": ist(self.tools.data_now())}
+                       "telugu": str(content.get("telugu", "")).strip()[:8000]}
+            content |= {"check": answer_check.check(content, [prompt]), "data_as_of": ist(self.tools.data_now())}
         except AgentError as exc:
             self._record("briefing", actor, "daily briefing", None, [], usage, started, error=str(exc))
             raise
@@ -734,6 +778,7 @@ class Agent:
             request += ('\nIn every group also give "devices": the codes, from the DEVICES list, of the devices it explains.'
                         ' Try to cover every listed device.\nDEVICES:\n' + json.dumps(listed))
         contents = [{"role": "user", "parts": [{"text": request}]}]
+        self.agent = "triage"
         calls: list = []
         usage: dict = {}
         try:
@@ -757,6 +802,10 @@ class Agent:
             content = {"summary": str((c or {}).get("summary", ""))[:800],
                        "groups": link_devices(groups[:14], self._issue_records()),
                        "data_as_of": ist(self.tools.data_now())}
+            checked = self._check({k: content[k] for k in ("summary", "groups")}, calls)
+            checked["lowered"] = answer_check.cap_items(content["groups"], "confidence", ("title", "root_cause", "evidence"),
+                                                        self.results, self.asked, checked["verdict"])
+            content["check"] = checked
         except AgentError as exc:
             self._record("triage", actor, "data quality triage", None, calls, usage, started, error=str(exc))
             raise

@@ -160,3 +160,24 @@ def test_person_text_is_wrapped_and_flagged():
         assert person_text(bad)["warning"] == FLAG, bad
     assert "warning" not in person_text("The motor did not run as expected, ignored by the operator")
     assert len(person_text("x" * 5000)["written_by_a_person"]) == 1500
+
+
+def test_each_agent_gets_only_its_own_tools():
+    llm = FakeLLM(model({"functionCall": {"name": "daily_operations", "args": {}}}), model({"text": "ok"}))
+    a = agent(llm)
+    a.fns["daily_operations"] = lambda: pytest.fail("a tool this agent may not use was run")
+    a.agent = "triage"
+    _, calls, _ = a._loop("t", [{"role": "user", "parts": [{"text": "x"}]}])
+    offered = {d["name"] for d in llm.payloads[0]["tools"][0]["functionDeclarations"]}
+    assert offered == {"list_sites", "site_status", "tag_history", "quality_issues"}
+    assert calls[0]["ok"] is False
+
+
+def test_ask_reports_a_figure_the_tools_never_returned():
+    a = agent(FakeLLM(model({"functionCall": {"name": "site_status", "args": {"site_code": "PH-EKKALURU"}}}),
+                      model({"text": "Flow is 0.0 m3/h and energy 512 kWh."})))
+    saved = []
+    a._record = lambda *args, **kw: saved.append(args) or "run-3"
+    out = a.ask("ravi", "flow?")
+    assert out["check"]["verdict"] == "check" and out["check"]["not_found"] == ["512 kWh"]
+    assert saved[0][4][-1]["result"] == out["check"] and [t["tool"] for t in out["tools"]] == ["site_status"]
