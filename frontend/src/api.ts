@@ -1069,3 +1069,9 @@ export const headworks = {
   save: (id: string, body: { gravity: boolean | null; actual_staff: number | null; override_reason: string | null }) =>
     send<{ id: string }>('PUT', `/api/v1/hr/components/${id}/headworks`, body),
 }
+
+// ---------------------------------------------------------------- HR: RSFP/SSFP/OHT/GSR estimates (tasks 146-149)
+export type TypeEstimate = { type: 'rsfp' | 'ssfp' | 'oht' | 'gsr'; unknown: number; shared: number
+  rows: { category: 'jjm' | 'legacy'; count: number; raw: number | null; fte: number | null
+    norm: { staff: number; per_qty: number; jurisdiction: string; approved: boolean } | null }[] }
+export const typeEstimates = () => get<TypeEstimate[]>('/api/v1/hr/type-estimates')

@@ -368,3 +368,41 @@ def save_headworks(component_id: UUID, body: Headworks, user: User = Depends(req
         raise HTTPException(404, "Intake or headworks not found")
     conn.commit()
     return row
+
+
+# ---- RSFP, SSFP, standalone OHT and GSR estimates (tasks 146-149) ------------------------------------
+
+_ESTIMATE_TYPES = ("rsfp", "ssfp", "oht", "gsr")
+
+
+@router.get("/type-estimates")
+def type_estimates(_user: User = Depends(require("hr.view")), conn=Depends(get_hr_conn)) -> list[dict]:
+    """Each type uses only its own norm. A co-located OHT or GSR is not standalone, so it is left out."""
+    result = []
+    for kind in _ESTIMATE_TYPES:
+        standalone_only = kind in ("oht", "gsr")
+        found = conn.execute(
+            "select category, co_located, count(*)::int as n from wg.site_component"
+            " where component_type = %s and op_status = 'operational' group by category, co_located",
+            (kind,)).fetchall()
+        used = [r for r in found if not (standalone_only and r["co_located"])]
+        rows = []
+        for category in ("jjm", "legacy"):
+            norm = conn.execute(
+                "select staff::float8 as staff, per_qty::float8 as per_qty, rounding, jurisdiction,"
+                " approved_at is not null as approved from wg.staff_norm"
+                " where component_type = %s and category = %s and unit = 'asset' and effective_from <= current_date"
+                " order by (approved_at is not null) desc, effective_from desc, created_at desc limit 1",
+                (kind, category)).fetchone()
+            count = sum(r["n"] for r in used if r["category"] == category)
+            raw = count / norm["per_qty"] * norm["staff"] if norm else None
+            fte = raw
+            if norm and norm["rounding"] == "up":
+                fte = math.ceil(round(raw, 6))
+            elif norm and norm["rounding"] == "nearest":
+                fte = math.floor(raw + 0.5)
+            rows.append({"category": category, "count": count, "norm": norm, "raw": raw, "fte": fte})
+        result.append({"type": kind, "rows": rows,
+                       "unknown": sum(r["n"] for r in used if r["category"] is None),
+                       "shared": sum(r["n"] for r in found) - sum(r["n"] for r in used)})
+    return result
