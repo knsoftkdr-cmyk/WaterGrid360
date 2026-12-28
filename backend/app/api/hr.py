@@ -1,5 +1,6 @@
 """Task 133, employee master. HR records are personal data: every route needs an hr permission."""
 
+import math
 from datetime import date
 from typing import Literal
 from uuid import UUID
@@ -172,13 +173,14 @@ class Component(BaseModel):
     village_position: Literal["in_village", "out_village"] | None = None
     co_located: bool = False
     op_status: Literal["operational", "not_operational", "under_construction"] = "operational"
+    category: Literal["jjm", "legacy"] | None = None
 
 
 @router.get("/components")
 def list_components(_user: User = Depends(require("hr.view")), conn=Depends(get_hr_conn)) -> list[dict]:
     return conn.execute(
         "select c.id, s.code as site_code, s.name as site_name, c.component_type, c.skill_level,"
-        " c.village_position, c.co_located, c.op_status"
+        " c.village_position, c.co_located, c.op_status, c.category"
         " from wg.site_component c join wg.site s on s.id = c.site_id order by s.name, c.component_type"
     ).fetchall()
 
@@ -191,12 +193,12 @@ def save_component(body: Component, user: User = Depends(require("hr.manage")), 
         raise HTTPException(404, "Site not found")
     row = conn.execute(
         "insert into wg.site_component(site_id, component_type, skill_level, village_position, co_located,"
-        " op_status, updated_by) values (%s, %s, %s, %s, %s, %s, %s)"
+        " op_status, updated_by, category) values (%s, %s, %s, %s, %s, %s, %s, %s)"
         " on conflict (site_id, component_type) do update set skill_level = excluded.skill_level,"
         " village_position = excluded.village_position, co_located = excluded.co_located,"
-        " op_status = excluded.op_status, updated_by = excluded.updated_by, updated_at = now() returning id",
+        " op_status = excluded.op_status, category = excluded.category, updated_by = excluded.updated_by, updated_at = now() returning id",
         (site["id"], body.component_type, body.skill_level, body.village_position, body.co_located,
-         body.op_status, user.username),
+         body.op_status, user.username, body.category),
     ).fetchone()
     conn.commit()
     return row
@@ -286,3 +288,36 @@ def remove_norm(norm_id: UUID, _user: User = Depends(require("hr.manage")), conn
         raise HTTPException(404, "Only draft norms can be removed")
     conn.commit()
     return row
+
+
+# ---- pump station staffing estimate (task 144) -------------------------------------------------------
+
+
+@router.get("/pump-estimate")
+def pump_estimate(_user: User = Depends(require("hr.view")), conn=Depends(get_hr_conn)) -> dict:
+    """Operational pump stations x the newest norm in force. An approved norm wins over a draft."""
+    counts = {r["category"]: r["n"] for r in conn.execute(
+        "select category, count(*)::int as n from wg.site_component"
+        " where component_type = 'pump_station' and op_status = 'operational' group by category").fetchall()}
+    rows = []
+    for category in ("jjm", "legacy"):
+        norm = conn.execute(
+            "select staff::float8 as staff, per_qty::float8 as per_qty, benchmark_staff::float8 as benchmark,"
+            " rounding, jurisdiction, approved_at is not null as approved from wg.staff_norm"
+            " where component_type = 'pump_station' and category = %s and unit = 'asset'"
+            " and effective_from <= current_date"
+            " order by (approved_at is not null) desc, effective_from desc, created_at desc limit 1",
+            (category,)).fetchone()
+        count = counts.get(category, 0)
+        raw = count / norm["per_qty"] * norm["staff"] if norm else None
+        fte = raw
+        if norm and norm["rounding"] == "up":
+            fte = math.ceil(round(raw, 6))
+        elif norm and norm["rounding"] == "nearest":
+            fte = math.floor(raw + 0.5)
+        benchmark = None
+        if norm and norm["benchmark"] is not None:
+            benchmark = count / norm["per_qty"] * norm["benchmark"]
+        rows.append({"category": category, "count": count, "norm": norm, "raw": raw, "fte": fte,
+                     "benchmark": benchmark})
+    return {"rows": rows, "unknown": counts.get(None, 0)}

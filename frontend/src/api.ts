@@ -1038,10 +1038,10 @@ export const hr = {
   sites: () => get<{ code: string; name: string }[]>('/api/v1/sites'),
 }
 
-export type SiteComponent = { id: string; site_code: string; site_name: string; component_type: string; skill_level: string | null; village_position: string | null; co_located: boolean; op_status: string }
+export type SiteComponent = { id: string; category: string | null; site_code: string; site_name: string; component_type: string; skill_level: string | null; village_position: string | null; co_located: boolean; op_status: string }
 export const hrComponents = {
   components: () => get<SiteComponent[]>('/api/v1/hr/components'),
-  saveComponent: (body: { site_code: string; component_type: string; skill_level: string | null; village_position: string | null; co_located: boolean; op_status: string }) =>
+  saveComponent: (body: { site_code: string; component_type: string; skill_level: string | null; village_position: string | null; co_located: boolean; op_status: string; category: string | null }) =>
     send<{ id: string }>('PUT', '/api/v1/hr/components', body),
   removeComponent: (id: string) => send<{ id: string }>('DELETE', `/api/v1/hr/components/${id}`),
 }
@@ -1056,3 +1056,8 @@ export const norms = {
   approve: (id: string, approval_ref: string) => send<{ id: string }>('POST', `/api/v1/hr/norms/${id}/approve`, { approval_ref }),
   remove: (id: string) => send<{ id: string }>('DELETE', `/api/v1/hr/norms/${id}`),
 }
+
+// ---------------------------------------------------------------- HR: pump station estimate (task 144)
+export type PumpRow = { category: 'jjm' | 'legacy'; count: number; raw: number | null; fte: number | null; benchmark: number | null
+  norm: { staff: number; per_qty: number; jurisdiction: string; approved: boolean } | null }
+export const pumpEstimate = () => get<{ rows: PumpRow[]; unknown: number }>('/api/v1/hr/pump-estimate')
