@@ -1113,3 +1113,24 @@ export const figures = {
   save: (body: Omit<FigureSaved, 'selected_value'> & { component_type: string; category: string }) =>
     send<{ id: string }>('PUT', '/api/v1/hr/staff-figures', body),
 }
+
+// ---------------------------------------------------------------- HR: deployment register (task 156)
+export type RegisterPerson = { id: string; employee_code: string; full_name: string; employment_type: string
+  status: string; skill_level: string | null; retire_on: string | null; on_leave: boolean; past_retirement: boolean
+  deployed_fte: number; postings: { id: string; site_name: string; fte: number; shift: string | null }[]
+  leaves: { id: string; from_date: string; to_date: string }[] }
+export type Register = { people: RegisterPerson[]
+  vacancies: { id: string; site_name: string; designation: string; skill_level: string | null; posts: number }[]
+  summary: Record<string, number> }
+export const register = {
+  get: () => get<Register>('/api/v1/hr/deployment'),
+  details: (id: string, body: { skill_level: string | null; retire_on: string | null }) =>
+    send<{ id: string }>('PUT', `/api/v1/hr/employees/${id}/register`, body),
+  addLeave: (id: string, body: { from_date: string; to_date: string }) =>
+    send<{ id: string }>('POST', `/api/v1/hr/employees/${id}/leave`, body),
+  removeLeave: (id: string) => send<{ id: string }>('DELETE', `/api/v1/hr/leave/${id}`),
+  shift: (id: string, shift: string | null) => send<{ id: string }>('PUT', `/api/v1/hr/postings/${id}/shift`, { shift }),
+  addVacancy: (body: { site_code: string; designation: string; skill_level: string | null; posts: number }) =>
+    send<{ id: string }>('POST', '/api/v1/hr/vacancies', body),
+  removeVacancy: (id: string) => send<{ id: string }>('DELETE', `/api/v1/hr/vacancies/${id}`),
+}

@@ -4,6 +4,7 @@ import { createPortal } from 'react-dom'
 import { hr, type Employee, type EmploymentType, type EmployeeStatus } from '../api'
 import { useAuth } from '../auth'
 import { useLoad } from '../hooks'
+import { DeploymentRegister } from '../components/DeploymentRegister'
 
 const TYPES: Record<EmploymentType, string> = { permanent: 'Permanent', daily_rated: 'Daily-rated', contract: 'Contract' }
 const STATUSES: Record<EmployeeStatus, string> = { active: 'Active', long_leave: 'Long leave', retired: 'Retired', left: 'Left' }
@@ -63,6 +64,7 @@ export function Employees() {
       </div>
       {list.data?.length === 0 && <p className="px-4 py-4 text-sm text-slate-500">No employees yet.</p>}
       {adding && <AddEmployee onClose={() => setAdding(false)} onDone={() => { setAdding(false); reload() }} />}
+      <DeploymentRegister />
       {open && <Postings employee={open} manage={manage} onClose={() => setOpen(null)} />}
     </div>
   )

@@ -712,3 +712,132 @@ def save_figure(body: Figure, user: User = Depends(require("hr.manage")), conn=D
          body.selected, value, body.justification or None, user.username)).fetchone()
     conn.commit()
     return row
+
+
+# ---- availability and deployment register (task 156) -------------------------------------------------
+
+
+class RegisterDetails(BaseModel):
+    skill_level: Literal["highly_skilled", "skilled", "semi_skilled"] | None = None
+    retire_on: date | None = None
+
+
+class Leave(BaseModel):
+    from_date: date
+    to_date: date
+
+
+class Shift(BaseModel):
+    shift: Literal["general", "morning", "evening", "night"] | None = None
+
+
+class Vacancy(BaseModel):
+    model_config = ConfigDict(str_strip_whitespace=True)
+    site_code: str = Field(min_length=1, max_length=60)
+    designation: str = Field(min_length=2, max_length=80)
+    skill_level: Literal["highly_skilled", "skilled", "semi_skilled"] | None = None
+    posts: int = Field(ge=1, le=1000)
+
+
+def _done(conn, row, missing: str) -> dict:
+    if row is None:
+        raise HTTPException(404, missing)
+    conn.commit()
+    return row
+
+
+@router.get("/deployment")
+def deployment(_user: User = Depends(require("hr.view")), conn=Depends(get_hr_conn)) -> dict:
+    """One row per person, so nobody is counted twice. Leave, retired and left staff add no FTE."""
+    people = conn.execute(
+        "select e.id, e.employee_code, e.full_name, e.employment_type, e.status, e.skill_level, e.retire_on,"
+        " (e.status = 'long_leave' or exists (select 1 from wg.employee_leave l where l.employee_id = e.id"
+        " and current_date between l.from_date and l.to_date)) as on_leave,"
+        " coalesce(e.retire_on <= current_date, false) as past_retirement,"
+        " coalesce(e.retire_on between current_date + 1 and current_date + 365, false) as retiring_soon"
+        " from wg.employee e where e.status in ('active', 'long_leave') order by e.full_name").fetchall()
+    postings = conn.execute(
+        "select p.id, p.employee_id, s.name as site_name, p.fte::float8 as fte, p.shift"
+        " from wg.employee_posting p join wg.site s on s.id = p.site_id"
+        " where p.from_date <= current_date and (p.to_date is null or p.to_date >= current_date)"
+        " order by s.name").fetchall()
+    leaves = conn.execute("select id, employee_id, from_date, to_date from wg.employee_leave"
+                          " where to_date >= current_date order by from_date").fetchall()
+    vacancies = conn.execute(
+        "select v.id, s.name as site_name, v.designation, v.skill_level, v.posts from wg.vacancy v"
+        " join wg.site s on s.id = v.site_id order by s.name, v.designation").fetchall()
+    for person in people:
+        person["postings"] = [p for p in postings if p["employee_id"] == person["id"]]
+        person["leaves"] = [l for l in leaves if l["employee_id"] == person["id"]]
+        available = not (person["on_leave"] or person["past_retirement"])
+        person["deployed_fte"] = sum(p["fte"] for p in person["postings"]) if available else 0
+    summary = {
+        "employees": len(people),
+        "on_leave": sum(1 for p in people if p["on_leave"]),
+        "past_retirement": sum(1 for p in people if p["past_retirement"]),
+        "retiring_soon": sum(1 for p in people if p["retiring_soon"]),
+        "deployed_fte": round(sum(p["deployed_fte"] for p in people), 2),
+        "not_posted": sum(1 for p in people if not p["postings"]),
+        "vacant_posts": sum(v["posts"] for v in vacancies),
+    }
+    return {"people": people, "vacancies": vacancies, "summary": summary}
+
+
+@router.put("/employees/{employee_id}/register")
+def save_register(employee_id: UUID, body: RegisterDetails, _user: User = Depends(require("hr.manage")),
+                  conn=Depends(get_hr_conn)) -> dict:
+    return _done(conn, conn.execute(
+        "update wg.employee set skill_level = %s, retire_on = %s, updated_at = now() where id = %s returning id",
+        (body.skill_level, body.retire_on, employee_id)).fetchone(), "Employee not found")
+
+
+@router.post("/employees/{employee_id}/leave", status_code=201)
+def add_leave(employee_id: UUID, body: Leave, user: User = Depends(require("hr.manage")),
+              conn=Depends(get_hr_conn)) -> dict:
+    if body.to_date < body.from_date:
+        raise HTTPException(422, "Leave ends before it starts")
+    if conn.execute("select 1 from wg.employee where id = %s for update", (employee_id,)).fetchone() is None:
+        raise HTTPException(404, "Employee not found")
+    if conn.execute("select 1 from wg.employee_leave where employee_id = %s and from_date <= %s and to_date >= %s",
+                    (employee_id, body.to_date, body.from_date)).fetchone():
+        raise HTTPException(409, "Leave is already entered for some of these days")
+    return _done(conn, conn.execute(
+        "insert into wg.employee_leave(employee_id, from_date, to_date, created_by)"
+        " values (%s, %s, %s, %s) returning id",
+        (employee_id, body.from_date, body.to_date, user.username)).fetchone(), "Employee not found")
+
+
+@router.delete("/leave/{leave_id}")
+def remove_leave(leave_id: UUID, _user: User = Depends(require("hr.manage")), conn=Depends(get_hr_conn)) -> dict:
+    return _done(conn, conn.execute("delete from wg.employee_leave where id = %s returning id",
+                                    (leave_id,)).fetchone(), "Leave not found")
+
+
+@router.put("/postings/{posting_id}/shift")
+def save_shift(posting_id: UUID, body: Shift, _user: User = Depends(require("hr.manage")),
+               conn=Depends(get_hr_conn)) -> dict:
+    return _done(conn, conn.execute("update wg.employee_posting set shift = %s where id = %s returning id",
+                                    (body.shift, posting_id)).fetchone(), "Posting not found")
+
+
+@router.post("/vacancies", status_code=201)
+def save_vacancy(body: Vacancy, user: User = Depends(require("hr.manage")), conn=Depends(get_hr_conn)) -> dict:
+    site = conn.execute("select id from wg.site where code = %s", (body.site_code,)).fetchone()
+    if site is None:
+        raise HTTPException(404, "Site not found")
+    try:
+        row = conn.execute(
+            "insert into wg.vacancy(site_id, designation, skill_level, posts, created_by)"
+            " values (%s, %s, %s, %s, %s) returning id",
+            (site["id"], body.designation, body.skill_level, body.posts, user.username)).fetchone()
+    except psycopg.errors.UniqueViolation as exc:
+        conn.rollback()
+        raise HTTPException(409, "This vacancy is already entered. Remove it first to change it") from exc
+    return _done(conn, row, "Site not found")
+
+
+@router.delete("/vacancies/{vacancy_id}")
+def remove_vacancy(vacancy_id: UUID, _user: User = Depends(require("hr.manage")),
+                   conn=Depends(get_hr_conn)) -> dict:
+    return _done(conn, conn.execute("delete from wg.vacancy where id = %s returning id",
+                                    (vacancy_id,)).fetchone(), "Vacancy not found")
