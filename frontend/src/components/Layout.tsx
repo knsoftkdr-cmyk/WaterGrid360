@@ -47,7 +47,7 @@ const GROUPS: { title: string; items: Item[] }[] = [
       { to: '/incidents', label: 'Incidents', icon: <ClipboardList size={18} /> },
     ],
   },
-  { title: 'Admin', items: [{ to: '/users', label: 'Users & roles', icon: <UsersRound size={18} /> }, { to: '/activity', label: 'Activity log', icon: <ClipboardList size={18} /> }] },
+  { title: 'Admin', items: [{ to: '/users', label: 'Users & roles', icon: <UsersRound size={18} /> }, { to: '/employees', label: 'Employees', icon: <UsersRound size={18} /> }, { to: '/activity', label: 'Activity log', icon: <ClipboardList size={18} /> }] },
 ]
 
 const PAGE: Record<string, { title: string; icon: ReactNode }> = {
@@ -65,6 +65,7 @@ const PAGE: Record<string, { title: string; icon: ReactNode }> = {
   reports: { title: 'Reports', icon: <FileText size={16} /> },
   quality: { title: 'Data quality', icon: <AlertTriangle size={16} /> },
   users: { title: 'Users & roles', icon: <UsersRound size={16} /> },
+  employees: { title: 'Employees', icon: <UsersRound size={16} /> },
 }
 
 /** Live IST clock for the date / time pill in the top bar. */

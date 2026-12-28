@@ -22,6 +22,7 @@ import { Twin } from './pages/Twin'
 import { SiteDetail } from './pages/SiteDetail'
 import { Sites } from './pages/Sites'
 import { Users } from './pages/Users'
+import { Employees } from './pages/Employees'
 import { Wtp } from './pages/Wtp'
 import { ComplaintRegister, ComplaintTrack } from './pages/CitizenPortal'
 
@@ -75,6 +76,7 @@ function Gate() {
           <Route path="incidents" element={<Incidents />} />
           <Route path="incidents/:ref" element={<IncidentDetail />} />
           {can('users.manage') && <Route path="users" element={<Users />} />}
+          {can('hr.view') && <Route path="employees" element={<Employees />} />}
           <Route path="*" element={<p className="text-slate-500">{tr('Page not found.')}</p>} />
         </Route>
       </Routes>

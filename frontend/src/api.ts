@@ -574,8 +574,8 @@ export const maintenance = {
 
 // ---------------------------------------------------------------- login, users and roles
 
-export type Permission =
-  | 'incident.create' | 'incident.work' | 'incident.assign' | 'incident.approve' | 'sla.manage'
+type HrPermission = 'hr.view' | 'hr.manage'
+export type Permission = HrPermission | 'incident.create' | 'incident.work' | 'incident.assign' | 'incident.approve' | 'sla.manage'
   | 'incident.escalate' | 'equipment.authorize'
   | 'quality.acknowledge' | 'quality.manage' | 'users.manage' | 'alerts.acknowledge' | 'alerts.manage' | 'assets.manage'
 
@@ -1018,3 +1018,19 @@ export type Replay = { days: number; from: string; to: string; total: number; ru
 export type Forecast = { for_day: string; last_day: string; rows: { site: string; measure: string; unit: string; last: number | null; forecast: { value: number; method: string; days_used: number; error_pct: number | null } | null }[] }
 
 export type Accuracy = { days: number; agents: { agent: string; runs: number; failed: number; failed_pct: number | null; last: string | null; checked: number; unverified: number; second_checked: number; second_disagreed: number }[]; suggestions: { accepted: number; rejected: number; pending: number; accepted_pct: number | null } }
+
+// ---------------------------------------------------------------- HR: employee master (task 133)
+export type EmploymentType = 'permanent' | 'daily_rated' | 'contract'
+export type EmployeeStatus = 'active' | 'long_leave' | 'retired' | 'left'
+export type Employee = { id: string; employee_code: string; full_name: string; designation: string; qualification: string | null; employment_type: EmploymentType; status: EmployeeStatus; joined_on: string | null }
+export type Posting = { id: string; site_code: string; site_name: string; from_date: string; to_date: string | null; fte: number }
+export const hr = {
+  list: () => get<Employee[]>('/api/v1/hr/employees'),
+  create: (body: { employee_code: string; full_name: string; designation: string; qualification?: string; employment_type: EmploymentType; joined_on?: string }) =>
+    send<Employee>('POST', '/api/v1/hr/employees', body),
+  update: (id: string, body: { status: EmployeeStatus }) => send<Employee>('PATCH', `/api/v1/hr/employees/${id}`, body),
+  postings: (id: string) => get<Posting[]>(`/api/v1/hr/employees/${id}/postings`),
+  addPosting: (id: string, body: { site_code: string; from_date: string; fte: number }) => send<Posting>('POST', `/api/v1/hr/employees/${id}/postings`, body),
+  endPosting: (id: string, to_date: string) => send<Posting>('PATCH', `/api/v1/hr/postings/${id}`, { to_date }),
+  sites: () => get<{ code: string; name: string }[]>('/api/v1/sites'),
+}
