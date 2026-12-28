@@ -159,3 +159,54 @@ def end_posting(posting_id: UUID, body: EndPosting, _user: User = Depends(requir
     row = conn.execute(f"{_POSTINGS} where p.id = %s", (posting_id,)).fetchone()
     conn.commit()
     return row
+
+
+# ---- component inventory (task 142) -----------------------------------------------------------------
+
+
+class Component(BaseModel):
+    site_code: str = Field(min_length=1, max_length=60)
+    component_type: Literal["intake", "headworks", "pump_station", "rsfp", "ssfp", "oht", "gsr", "raw_main",
+                            "gravity_main", "rising_main", "distribution", "not_staffed"]
+    skill_level: Literal["highly_skilled", "skilled", "semi_skilled"] | None = None
+    village_position: Literal["in_village", "out_village"] | None = None
+    co_located: bool = False
+    op_status: Literal["operational", "not_operational", "under_construction"] = "operational"
+
+
+@router.get("/components")
+def list_components(_user: User = Depends(require("hr.view")), conn=Depends(get_hr_conn)) -> list[dict]:
+    return conn.execute(
+        "select c.id, s.code as site_code, s.name as site_name, c.component_type, c.skill_level,"
+        " c.village_position, c.co_located, c.op_status"
+        " from wg.site_component c join wg.site s on s.id = c.site_id order by s.name, c.component_type"
+    ).fetchall()
+
+
+@router.put("/components")
+def save_component(body: Component, user: User = Depends(require("hr.manage")), conn=Depends(get_hr_conn)) -> dict:
+    """Adds the component, or replaces the details if this site already has this type."""
+    site = conn.execute("select id from wg.site where code = %s", (body.site_code,)).fetchone()
+    if site is None:
+        raise HTTPException(404, "Site not found")
+    row = conn.execute(
+        "insert into wg.site_component(site_id, component_type, skill_level, village_position, co_located,"
+        " op_status, updated_by) values (%s, %s, %s, %s, %s, %s, %s)"
+        " on conflict (site_id, component_type) do update set skill_level = excluded.skill_level,"
+        " village_position = excluded.village_position, co_located = excluded.co_located,"
+        " op_status = excluded.op_status, updated_by = excluded.updated_by, updated_at = now() returning id",
+        (site["id"], body.component_type, body.skill_level, body.village_position, body.co_located,
+         body.op_status, user.username),
+    ).fetchone()
+    conn.commit()
+    return row
+
+
+@router.delete("/components/{component_id}")
+def remove_component(component_id: UUID, _user: User = Depends(require("hr.manage")),
+                     conn=Depends(get_hr_conn)) -> dict:
+    row = conn.execute("delete from wg.site_component where id = %s returning id", (component_id,)).fetchone()
+    if row is None:
+        raise HTTPException(404, "Component not found")
+    conn.commit()
+    return row

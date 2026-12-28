@@ -1025,6 +1025,9 @@ export type EmployeeStatus = 'active' | 'long_leave' | 'retired' | 'left'
 export type Employee = { id: string; employee_code: string; full_name: string; designation: string; qualification: string | null; employment_type: EmploymentType; status: EmployeeStatus; joined_on: string | null }
 export type Posting = { id: string; site_code: string; site_name: string; from_date: string; to_date: string | null; fte: number }
 export const hr = {
+  components: (): Promise<SiteComponent[]> => hrComponents.components(),
+  saveComponent: (b: Parameters<typeof hrComponents.saveComponent>[0]): Promise<{ id: string }> => hrComponents.saveComponent(b),
+  removeComponent: (id: string): Promise<{ id: string }> => hrComponents.removeComponent(id),
   list: () => get<Employee[]>('/api/v1/hr/employees'),
   create: (body: { employee_code: string; full_name: string; designation: string; qualification?: string; employment_type: EmploymentType; joined_on?: string }) =>
     send<Employee>('POST', '/api/v1/hr/employees', body),
@@ -1033,4 +1036,12 @@ export const hr = {
   addPosting: (id: string, body: { site_code: string; from_date: string; fte: number }) => send<Posting>('POST', `/api/v1/hr/employees/${id}/postings`, body),
   endPosting: (id: string, to_date: string) => send<Posting>('PATCH', `/api/v1/hr/postings/${id}`, { to_date }),
   sites: () => get<{ code: string; name: string }[]>('/api/v1/sites'),
+}
+
+export type SiteComponent = { id: string; site_code: string; site_name: string; component_type: string; skill_level: string | null; village_position: string | null; co_located: boolean; op_status: string }
+export const hrComponents = {
+  components: () => get<SiteComponent[]>('/api/v1/hr/components'),
+  saveComponent: (body: { site_code: string; component_type: string; skill_level: string | null; village_position: string | null; co_located: boolean; op_status: string }) =>
+    send<{ id: string }>('PUT', '/api/v1/hr/components', body),
+  removeComponent: (id: string) => send<{ id: string }>('DELETE', `/api/v1/hr/components/${id}`),
 }
