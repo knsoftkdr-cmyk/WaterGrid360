@@ -458,3 +458,97 @@ def save_sharing(component_id: UUID, body: Sharing, user: User = Depends(require
         raise HTTPException(404, "Co-located storage or intake not found")
     conn.commit()
     return row
+
+
+# ---- raw and gravity main staffing (task 151) --------------------------------------------------------
+
+
+class Corridor(BaseModel):
+    model_config = ConfigDict(str_strip_whitespace=True)
+    name: str = Field(min_length=2, max_length=120)
+    main_type: Literal["raw_main", "gravity_main"]
+    category: Literal["jjm", "legacy"] | None = None
+    length_km: float = Field(gt=0, le=10000)
+    overlap_km: float = Field(default=0, ge=0, le=10000)
+    verified: bool = False
+    difficulty: Literal["normal", "difficult"] = "normal"
+    rate_staff: float | None = Field(default=None, gt=0, le=1000)
+    rate_km: float | None = Field(default=None, gt=0, le=10000)
+    rate_reason: str | None = Field(default=None, max_length=300)
+    shared_with: str | None = Field(default=None, max_length=200)
+
+
+@router.get("/main-estimate")
+def main_estimate(_user: User = Depends(require("hr.view")), conn=Depends(get_hr_conn)) -> dict:
+    """Each physical corridor is one row, so it is counted once. Only verified lengths are counted."""
+    items = conn.execute(
+        "select id, name, main_type, category, length_km::float8 as length_km, overlap_km::float8 as overlap_km,"
+        " verified, difficulty, rate_staff::float8 as rate_staff, rate_km::float8 as rate_km, rate_reason,"
+        " shared_with from wg.main_corridor order by main_type, name").fetchall()
+    rows = []
+    for main_type in ("raw_main", "gravity_main"):
+        for category in ("jjm", "legacy"):
+            used = [i for i in items if i["verified"] and i["main_type"] == main_type and i["category"] == category]
+            if not used:
+                continue
+            norm = conn.execute(
+                "select staff::float8 as staff, per_qty::float8 as per_qty, rounding, jurisdiction,"
+                " approved_at is not null as approved from wg.staff_norm"
+                " where component_type = %s and category = %s and unit = 'km' and effective_from <= current_date"
+                " order by (approved_at is not null) desc, effective_from desc, created_at desc limit 1",
+                (main_type, category)).fetchone()
+            km, raw, missing = 0.0, 0.0, 0
+            for item in used:
+                net = item["length_km"] - item["overlap_km"]
+                km += net
+                if item["rate_staff"] is not None:
+                    raw += net / item["rate_km"] * item["rate_staff"]
+                elif norm:
+                    raw += net / norm["per_qty"] * norm["staff"]
+                else:
+                    missing += 1
+            fte = raw
+            if norm and norm["rounding"] == "up":
+                fte = math.ceil(round(raw, 6))
+            elif norm and norm["rounding"] == "nearest":
+                fte = math.floor(raw + 0.5)
+            rows.append({"main_type": main_type, "category": category, "km": km, "raw": raw, "fte": fte,
+                         "missing": missing, "norm": norm})
+    return {"items": items, "rows": rows,
+            "unverified": sum(1 for i in items if not i["verified"]),
+            "unknown": sum(1 for i in items if i["verified"] and i["category"] is None)}
+
+
+@router.post("/main-corridors", status_code=201)
+def add_corridor(body: Corridor, user: User = Depends(require("hr.manage")), conn=Depends(get_hr_conn)) -> dict:
+    if body.overlap_km > body.length_km:
+        raise HTTPException(422, "Overlap is more than the length")
+    if (body.rate_staff is None) != (body.rate_km is None):
+        raise HTTPException(422, "Give both staff and km for a special rate")
+    if body.rate_staff is not None and not body.rate_reason:
+        raise HTTPException(422, "Give a reason for the special rate")
+    values = body.model_dump()
+    values["rate_reason"] = values["rate_reason"] or None
+    values["shared_with"] = values["shared_with"] or None
+    try:
+        row = conn.execute(
+            f"insert into wg.main_corridor(tenant_id, created_by, {', '.join(values)})"
+            " values (nullif(nullif(current_setting('wg.tenant_id', true), '*'), '')::uuid, %s,"
+            f" {', '.join(['%s'] * len(values))}) returning id",
+            (user.username, *values.values()),
+        ).fetchone()
+    except psycopg.errors.UniqueViolation as exc:
+        conn.rollback()
+        raise HTTPException(409, "This corridor is already entered. Add the other scheme in 'Shared with'") from exc
+    conn.commit()
+    return row
+
+
+@router.delete("/main-corridors/{corridor_id}")
+def remove_corridor(corridor_id: UUID, _user: User = Depends(require("hr.manage")),
+                    conn=Depends(get_hr_conn)) -> dict:
+    row = conn.execute("delete from wg.main_corridor where id = %s returning id", (corridor_id,)).fetchone()
+    if row is None:
+        raise HTTPException(404, "Corridor not found")
+    conn.commit()
+    return row

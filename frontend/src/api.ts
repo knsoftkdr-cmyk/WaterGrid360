@@ -1083,3 +1083,14 @@ export const sharedCrews = {
   list: () => get<{ items: SharedItem[]; hosts: { id: string; site_name: string; component_type: string }[] }>('/api/v1/hr/shared-crews'),
   save: (id: string, body: Sharing) => send<{ id: string }>('PUT', `/api/v1/hr/components/${id}/sharing`, body),
 }
+
+// ---------------------------------------------------------------- HR: raw and gravity mains (task 151)
+export type NewCorridor = { name: string; main_type: string; category: string | null; length_km: number; overlap_km: number
+  verified: boolean; difficulty: string; rate_staff: number | null; rate_km: number | null; rate_reason: string | null; shared_with: string | null }
+export type MainRow = { main_type: string; category: string; km: number; raw: number; fte: number; missing: number
+  norm: { staff: number; per_qty: number; jurisdiction: string; approved: boolean } | null }
+export const mains = {
+  estimate: () => get<{ items: (NewCorridor & { id: string })[]; rows: MainRow[]; unverified: number; unknown: number }>('/api/v1/hr/main-estimate'),
+  add: (body: NewCorridor) => send<{ id: string }>('POST', '/api/v1/hr/main-corridors', body),
+  remove: (id: string) => send<{ id: string }>('DELETE', `/api/v1/hr/main-corridors/${id}`),
+}

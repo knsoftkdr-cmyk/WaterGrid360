@@ -6,6 +6,7 @@ import { PumpEstimate } from '../components/PumpEstimate'
 import { HeadworksEstimate } from '../components/HeadworksEstimate'
 import { TypeEstimates } from '../components/TypeEstimates'
 import { SharedCrews } from '../components/SharedCrews'
+import { MainCorridors } from '../components/MainCorridors'
 
 const TYPES: Record<string, string> = { intake: 'Intake', headworks: 'Headworks', pump_station: 'Pump station', rsfp: 'RSFP (rapid sand filter)', ssfp: 'SSFP (slow sand filter)', oht: 'OHT', gsr: 'GSR', raw_main: 'Raw water main', gravity_main: 'Gravity main', rising_main: 'Rising main', distribution: 'Distribution', not_staffed: 'Not a staffed component' }
 const SKILLS: Record<string, string> = { highly_skilled: 'Highly skilled', skilled: 'Skilled', semi_skilled: 'Semi-skilled' }
@@ -87,6 +88,7 @@ export function Components() {
       <HeadworksEstimate key={'h' + version} />
       <SharedCrews key={'s' + version} onSaved={() => setVersion((v) => v + 1)} />
       <TypeEstimates key={'t' + version} />
+      <MainCorridors />
       {list.data?.length === 0 && <p className="text-sm text-slate-500">No components yet.</p>}
     </div>
   )
