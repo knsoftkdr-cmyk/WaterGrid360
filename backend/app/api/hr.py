@@ -552,3 +552,96 @@ def remove_corridor(corridor_id: UUID, _user: User = Depends(require("hr.manage"
         raise HTTPException(404, "Corridor not found")
     conn.commit()
     return row
+
+
+# ---- shared infrastructure allocation (task 154) -----------------------------------------------------
+
+
+class AssetShare(BaseModel):
+    model_config = ConfigDict(str_strip_whitespace=True)
+    kind: Literal["component", "corridor"]
+    asset_id: UUID
+    scheme: str = Field(min_length=2, max_length=120)
+    share_pct: float = Field(gt=0, le=100)
+    is_host: bool = False
+    rationale: str = Field(min_length=3, max_length=300)
+    duties: str = Field(min_length=3, max_length=300)
+
+
+def _asset_fte(conn, kind: str, category, unit: str, qty: float, rate_staff=None, rate_km=None):
+    """FTE of one physical asset from the newest norm. An approved norm wins over a draft."""
+    norm = conn.execute(
+        "select staff::float8 as staff, per_qty::float8 as per_qty, rounding from wg.staff_norm"
+        " where component_type = %s and category = %s and unit = %s and effective_from <= current_date"
+        " order by (approved_at is not null) desc, effective_from desc, created_at desc limit 1",
+        (kind, category, unit)).fetchone()
+    if rate_staff is not None:
+        raw = qty / rate_km * rate_staff
+    elif norm:
+        raw = qty / norm["per_qty"] * norm["staff"]
+    else:
+        return None
+    if norm and norm["rounding"] == "up":
+        return math.ceil(round(raw, 6))
+    if norm and norm["rounding"] == "nearest":
+        return math.floor(raw + 0.5)
+    return raw
+
+
+@router.get("/shared-assets")
+def shared_assets(_user: User = Depends(require("hr.view")), conn=Depends(get_hr_conn)) -> dict:
+    assets = []
+    for c in conn.execute(
+            "select c.id, s.name as site_name, c.component_type, c.category from wg.site_component c"
+            " join wg.site s on s.id = c.site_id where c.op_status = 'operational'"
+            " and c.component_type in ('pump_station', 'rsfp', 'ssfp', 'oht', 'gsr')"
+            " and not coalesce(c.co_located and c.safety_ok and c.sharing_ref is not null"
+            " and c.host_component_id is not null, false) order by s.name, c.component_type").fetchall():
+        assets.append({"kind": "component", "id": c["id"], "name": c["site_name"], "type": c["component_type"],
+                       "fte": _asset_fte(conn, c["component_type"], c["category"], "asset", 1)})
+    for m in conn.execute(
+            "select id, name, main_type, category, (length_km - overlap_km)::float8 as km,"
+            " rate_staff::float8 as rate_staff, rate_km::float8 as rate_km from wg.main_corridor"
+            " where verified order by name").fetchall():
+        assets.append({"kind": "corridor", "id": m["id"], "name": m["name"], "type": m["main_type"],
+                       "fte": _asset_fte(conn, m["main_type"], m["category"], "km", m["km"],
+                                         m["rate_staff"], m["rate_km"])})
+    shares = conn.execute(
+        "select id, coalesce(component_id, corridor_id) as asset_id, scheme, share_pct::float8 as share_pct,"
+        " is_host, rationale, duties from wg.asset_share order by is_host desc, scheme").fetchall()
+    return {"assets": assets, "shares": shares}
+
+
+@router.post("/asset-shares", status_code=201)
+def add_share(body: AssetShare, user: User = Depends(require("hr.manage")), conn=Depends(get_hr_conn)) -> dict:
+    column, table = (("component_id", "wg.site_component") if body.kind == "component"
+                     else ("corridor_id", "wg.main_corridor"))
+    # One at a time per asset, so two requests cannot together pass 100%.
+    conn.execute("select pg_advisory_xact_lock(hashtext(%s))", (str(body.asset_id),))
+    if conn.execute(f"select 1 from {table} where id = %s", (body.asset_id,)).fetchone() is None:
+        raise HTTPException(404, "Asset not found")
+    used = conn.execute(f"select coalesce(sum(share_pct), 0)::float8 as used from wg.asset_share"
+                        f" where {column} = %s", (body.asset_id,)).fetchone()["used"]
+    if used + body.share_pct > 100.001:
+        raise HTTPException(409, f"Total share would be more than 100%. Already used: {used}%")
+    try:
+        row = conn.execute(
+            f"insert into wg.asset_share(tenant_id, {column}, scheme, share_pct, is_host, rationale, duties,"
+            " created_by) values (nullif(nullif(current_setting('wg.tenant_id', true), '*'), '')::uuid,"
+            " %s, %s, %s, %s, %s, %s, %s) returning id",
+            (body.asset_id, body.scheme, body.share_pct, body.is_host, body.rationale, body.duties,
+             user.username)).fetchone()
+    except psycopg.errors.UniqueViolation as exc:
+        conn.rollback()
+        raise HTTPException(409, "This scheme is already added, or the asset already has a host scheme") from exc
+    conn.commit()
+    return row
+
+
+@router.delete("/asset-shares/{share_id}")
+def remove_share(share_id: UUID, _user: User = Depends(require("hr.manage")), conn=Depends(get_hr_conn)) -> dict:
+    row = conn.execute("delete from wg.asset_share where id = %s returning id", (share_id,)).fetchone()
+    if row is None:
+        raise HTTPException(404, "Share not found")
+    conn.commit()
+    return row

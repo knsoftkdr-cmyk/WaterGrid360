@@ -1094,3 +1094,12 @@ export const mains = {
   add: (body: NewCorridor) => send<{ id: string }>('POST', '/api/v1/hr/main-corridors', body),
   remove: (id: string) => send<{ id: string }>('DELETE', `/api/v1/hr/main-corridors/${id}`),
 }
+
+// ---------------------------------------------------------------- HR: shared assets (task 154)
+export type SharedAsset = { kind: string; id: string; name: string; type: string; fte: number | null }
+export type NewShare = { kind: string; asset_id: string; scheme: string; share_pct: number; is_host: boolean; rationale: string; duties: string }
+export const shares = {
+  list: () => get<{ assets: SharedAsset[]; shares: (NewShare & { id: string })[] }>('/api/v1/hr/shared-assets'),
+  add: (body: NewShare) => send<{ id: string }>('POST', '/api/v1/hr/asset-shares', body),
+  remove: (id: string) => send<{ id: string }>('DELETE', `/api/v1/hr/asset-shares/${id}`),
+}
