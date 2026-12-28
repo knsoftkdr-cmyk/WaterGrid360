@@ -41,7 +41,10 @@ export function HeadworksEstimate() {
   if (error) return <p className="text-xs text-red-700">{String(error)}</p>
   if (!data) return null
   const { items, norm } = data
-  const working = items.filter((i) => i.op_status === 'operational')
+  const running = items.filter((i) => i.op_status === 'operational')
+  const working = running.filter((i) => !i.approved_share)
+  const shared = running.length - working.length
+  const unapproved = working.filter((i) => i.co_located).length
   const eligible = working.filter((i) => i.gravity === true)
   const rate = norm ? norm.staff / norm.per_qty : null
   const unknown = working.filter((i) => i.gravity === null).length
@@ -56,6 +59,8 @@ export function HeadworksEstimate() {
           <p className="font-semibold">Total with actual figures: {two(eligible.reduce((sum, i) => sum + (i.actual_staff ?? rate), 0))} FTE</p>
         </>
       ) : <p>No headworks norm saved</p>}
+      {shared > 0 && <p className="text-slate-500">{shared} co-located with approved shared crew, no extra staff</p>}
+      {unapproved > 0 && <p className="text-amber-700">{unapproved} co-located but sharing not approved, not treated as shared</p>}
       {other > 0 && <p className="text-slate-500">{other} not gravity: this formula does not apply</p>}
       {unknown > 0 && <p className="text-amber-700">{unknown} not counted: gravity or not is not known</p>}
     </div>

@@ -31,7 +31,8 @@ export function TypeEstimates() {
               </p>
             ))}
             <p className="font-semibold">{missing ? 'Total not available: a norm is missing' : `Total: ${two(needed.reduce((sum, r) => sum + (r.fte ?? 0), 0))} FTE`}</p>
-            {t.shared > 0 && <p className="text-slate-500">{t.shared} co-located, not counted here</p>}
+            {t.shared > 0 && <p className="text-slate-500">{t.shared} co-located with approved shared crew, no extra staff</p>}
+            {t.unapproved > 0 && <p className="text-amber-700">{t.unapproved} co-located but sharing not approved, still counted</p>}
             {t.unknown > 0 && <p className="text-amber-700">{t.unknown} not counted: JJM or legacy not known</p>}
             <p className="text-xs text-amber-700">{FLAGS[t.type]}</p>
           </div>

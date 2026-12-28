@@ -196,7 +196,10 @@ def save_component(body: Component, user: User = Depends(require("hr.manage")), 
         " op_status, updated_by, category) values (%s, %s, %s, %s, %s, %s, %s, %s)"
         " on conflict (site_id, component_type) do update set skill_level = excluded.skill_level,"
         " village_position = excluded.village_position, co_located = excluded.co_located,"
-        " op_status = excluded.op_status, category = excluded.category, updated_by = excluded.updated_by, updated_at = now() returning id",
+        " op_status = excluded.op_status, category = excluded.category, updated_by = excluded.updated_by, updated_at = now(),"
+        " host_component_id = case when excluded.co_located then site_component.host_component_id end,"
+        " sharing_ref = case when excluded.co_located then site_component.sharing_ref end,"
+        " safety_ok = excluded.co_located and site_component.safety_ok returning id",
         (site["id"], body.component_type, body.skill_level, body.village_position, body.co_located,
          body.op_status, user.username, body.category),
     ).fetchone()
@@ -339,8 +342,11 @@ class Headworks(BaseModel):
 def headworks_estimate(_user: User = Depends(require("hr.view")), conn=Depends(get_hr_conn)) -> dict:
     items = conn.execute(
         "select c.id, s.name as site_name, c.component_type, c.op_status, c.gravity,"
-        " c.actual_staff::float8 as actual_staff, c.override_reason from wg.site_component c"
-        " join wg.site s on s.id = c.site_id where c.component_type in ('intake', 'headworks') order by s.name"
+        " c.actual_staff::float8 as actual_staff, c.override_reason, c.co_located,"
+        " coalesce(c.co_located and c.safety_ok and c.sharing_ref is not null and h.op_status = 'operational',"
+        " false) as approved_share from wg.site_component c join wg.site s on s.id = c.site_id"
+        " left join wg.site_component h on h.id = c.host_component_id"
+        " where c.component_type in ('intake', 'headworks') order by s.name"
     ).fetchall()
     norm = conn.execute(
         "select staff::float8 as staff, per_qty::float8 as per_qty, jurisdiction,"
@@ -377,15 +383,18 @@ _ESTIMATE_TYPES = ("rsfp", "ssfp", "oht", "gsr")
 
 @router.get("/type-estimates")
 def type_estimates(_user: User = Depends(require("hr.view")), conn=Depends(get_hr_conn)) -> list[dict]:
-    """Each type uses only its own norm. A co-located OHT or GSR is not standalone, so it is left out."""
+    """Each type uses only its own norm. A co-located OHT or GSR adds no staff only when a host crew,
+    a sharing order and safety cover are all recorded. Otherwise it is still counted."""
     result = []
     for kind in _ESTIMATE_TYPES:
         standalone_only = kind in ("oht", "gsr")
         found = conn.execute(
-            "select category, co_located, count(*)::int as n from wg.site_component"
-            " where component_type = %s and op_status = 'operational' group by category, co_located",
+            "select c.category, c.co_located, coalesce(c.co_located and c.safety_ok and c.sharing_ref is not null"
+            " and h.op_status = 'operational', false) as approved_share, count(*)::int as n"
+            " from wg.site_component c left join wg.site_component h on h.id = c.host_component_id"
+            " where c.component_type = %s and c.op_status = 'operational' group by 1, 2, 3",
             (kind,)).fetchall()
-        used = [r for r in found if not (standalone_only and r["co_located"])]
+        used = [r for r in found if not (standalone_only and r["approved_share"])]
         rows = []
         for category in ("jjm", "legacy"):
             norm = conn.execute(
@@ -404,5 +413,48 @@ def type_estimates(_user: User = Depends(require("hr.view")), conn=Depends(get_h
             rows.append({"category": category, "count": count, "norm": norm, "raw": raw, "fte": fte})
         result.append({"type": kind, "rows": rows,
                        "unknown": sum(r["n"] for r in used if r["category"] is None),
-                       "shared": sum(r["n"] for r in found) - sum(r["n"] for r in used)})
+                       "shared": sum(r["n"] for r in found) - sum(r["n"] for r in used),
+                       "unapproved": sum(r["n"] for r in used if standalone_only and r["co_located"])})
     return result
+
+
+# ---- co-located storage and shared crews (task 150) --------------------------------------------------
+
+
+class Sharing(BaseModel):
+    model_config = ConfigDict(str_strip_whitespace=True)
+    host_id: UUID | None = None
+    sharing_ref: str | None = Field(default=None, max_length=100)
+    safety_ok: bool = False
+
+
+@router.get("/shared-crews")
+def shared_crews(_user: User = Depends(require("hr.view")), conn=Depends(get_hr_conn)) -> dict:
+    items = conn.execute(
+        "select c.id, s.name as site_name, c.component_type, c.host_component_id as host_id, c.sharing_ref,"
+        " c.safety_ok from wg.site_component c join wg.site s on s.id = c.site_id"
+        " where c.co_located and c.component_type in ('oht', 'gsr', 'intake', 'headworks') order by s.name, c.component_type").fetchall()
+    hosts = conn.execute(
+        "select c.id, s.name as site_name, c.component_type from wg.site_component c"
+        " join wg.site s on s.id = c.site_id where c.component_type in ('pump_station', 'rsfp', 'ssfp')"
+        " and c.op_status = 'operational' order by s.name, c.component_type").fetchall()
+    return {"items": items, "hosts": hosts}
+
+
+@router.put("/components/{component_id}/sharing")
+def save_sharing(component_id: UUID, body: Sharing, user: User = Depends(require("hr.manage")),
+                 conn=Depends(get_hr_conn)) -> dict:
+    if body.host_id is not None and conn.execute(
+            "select 1 from wg.site_component where id = %s and component_type in ('pump_station', 'rsfp', 'ssfp')"
+            " and op_status = 'operational'", (body.host_id,)).fetchone() is None:
+        raise HTTPException(422, "Choose an operational pump station or filter plant as host")
+    row = conn.execute(
+        "update wg.site_component set host_component_id = %s, sharing_ref = %s, safety_ok = %s,"
+        " updated_by = %s, updated_at = now()"
+        " where id = %s and co_located and component_type in ('oht', 'gsr', 'intake', 'headworks') returning id",
+        (body.host_id, body.sharing_ref or None, body.safety_ok, user.username, component_id),
+    ).fetchone()
+    if row is None:
+        raise HTTPException(404, "Co-located storage or intake not found")
+    conn.commit()
+    return row

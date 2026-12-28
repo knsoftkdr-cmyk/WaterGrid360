@@ -1063,7 +1063,7 @@ export type PumpRow = { category: 'jjm' | 'legacy'; count: number; raw: number |
 export const pumpEstimate = () => get<{ rows: PumpRow[]; unknown: number }>('/api/v1/hr/pump-estimate')
 
 // ---------------------------------------------------------------- HR: intake/headworks estimate (task 145)
-export type Headworks = { id: string; site_name: string; component_type: string; op_status: string; gravity: boolean | null; actual_staff: number | null; override_reason: string | null }
+export type Headworks = { id: string; site_name: string; component_type: string; op_status: string; gravity: boolean | null; actual_staff: number | null; override_reason: string | null; co_located: boolean; approved_share: boolean }
 export const headworks = {
   estimate: () => get<{ items: Headworks[]; norm: { staff: number; per_qty: number; jurisdiction: string; approved: boolean } | null }>('/api/v1/hr/headworks-estimate'),
   save: (id: string, body: { gravity: boolean | null; actual_staff: number | null; override_reason: string | null }) =>
@@ -1071,7 +1071,15 @@ export const headworks = {
 }
 
 // ---------------------------------------------------------------- HR: RSFP/SSFP/OHT/GSR estimates (tasks 146-149)
-export type TypeEstimate = { type: 'rsfp' | 'ssfp' | 'oht' | 'gsr'; unknown: number; shared: number
+export type TypeEstimate = { type: 'rsfp' | 'ssfp' | 'oht' | 'gsr'; unknown: number; shared: number; unapproved: number
   rows: { category: 'jjm' | 'legacy'; count: number; raw: number | null; fte: number | null
     norm: { staff: number; per_qty: number; jurisdiction: string; approved: boolean } | null }[] }
 export const typeEstimates = () => get<TypeEstimate[]>('/api/v1/hr/type-estimates')
+
+// ---------------------------------------------------------------- HR: shared crews (task 150)
+export type Sharing = { host_id: string | null; sharing_ref: string | null; safety_ok: boolean }
+export type SharedItem = Sharing & { id: string; site_name: string; component_type: string }
+export const sharedCrews = {
+  list: () => get<{ items: SharedItem[]; hosts: { id: string; site_name: string; component_type: string }[] }>('/api/v1/hr/shared-crews'),
+  save: (id: string, body: Sharing) => send<{ id: string }>('PUT', `/api/v1/hr/components/${id}/sharing`, body),
+}
