@@ -210,3 +210,79 @@ def remove_component(component_id: UUID, _user: User = Depends(require("hr.manag
         raise HTTPException(404, "Component not found")
     conn.commit()
     return row
+
+
+# ---- staffing norm registry (task 143) --------------------------------------------------------------
+
+
+class NewNorm(BaseModel):
+    model_config = ConfigDict(str_strip_whitespace=True)
+    component_type: Literal["intake", "headworks", "pump_station", "rsfp", "ssfp", "oht", "gsr", "raw_main",
+                            "gravity_main", "rising_main", "distribution"]
+    category: Literal["jjm", "legacy"]
+    jurisdiction: str = Field(min_length=2, max_length=80)
+    unit: Literal["asset", "km"]
+    per_qty: float = Field(gt=0, le=10000)
+    staff: float = Field(ge=0, le=1000)
+    benchmark_staff: float | None = Field(default=None, ge=0, le=1000)
+    min_mld: float | None = Field(default=None, ge=0, le=100000)
+    max_mld: float | None = Field(default=None, ge=0, le=100000)
+    rounding: Literal["none", "nearest", "up"] = "none"
+    source: str = Field(min_length=2, max_length=200)
+    note: str | None = Field(default=None, max_length=300)
+    effective_from: date
+
+
+class Approval(BaseModel):
+    model_config = ConfigDict(str_strip_whitespace=True)
+    approval_ref: str = Field(min_length=3, max_length=100)
+
+
+@router.get("/norms")
+def list_norms(_user: User = Depends(require("hr.view")), conn=Depends(get_hr_conn)) -> list[dict]:
+    return conn.execute(
+        "select id, component_type, category, jurisdiction, unit, per_qty::float8 as per_qty,"
+        " staff::float8 as staff, benchmark_staff::float8 as benchmark_staff, min_mld::float8 as min_mld,"
+        " max_mld::float8 as max_mld, rounding, source, note, effective_from, approval_ref, approved_by"
+        " from wg.staff_norm order by component_type, category, effective_from desc"
+    ).fetchall()
+
+
+@router.post("/norms", status_code=201)
+def add_norm(body: NewNorm, user: User = Depends(require("hr.manage")), conn=Depends(get_hr_conn)) -> dict:
+    if body.min_mld is not None and body.max_mld is not None and body.max_mld < body.min_mld:
+        raise HTTPException(422, "Maximum MLD is less than minimum MLD")
+    values = body.model_dump()
+    values["note"] = values["note"] or None
+    row = conn.execute(
+        f"insert into wg.staff_norm(tenant_id, created_by, {', '.join(values)})"
+        " values (nullif(nullif(current_setting('wg.tenant_id', true), '*'), '')::uuid, %s,"
+        f" {', '.join(['%s'] * len(values))}) returning id",
+        (user.username, *values.values()),
+    ).fetchone()
+    conn.commit()
+    return row
+
+
+@router.post("/norms/{norm_id}/approve")
+def approve_norm(norm_id: UUID, body: Approval, user: User = Depends(require("hr.manage")),
+                 conn=Depends(get_hr_conn)) -> dict:
+    row = conn.execute(
+        "update wg.staff_norm set approval_ref = %s, approved_by = %s, approved_at = now()"
+        " where id = %s and approved_at is null returning id",
+        (body.approval_ref, user.username, norm_id),
+    ).fetchone()
+    if row is None:
+        raise HTTPException(404, "Draft norm not found")
+    conn.commit()
+    return row
+
+
+@router.delete("/norms/{norm_id}")
+def remove_norm(norm_id: UUID, _user: User = Depends(require("hr.manage")), conn=Depends(get_hr_conn)) -> dict:
+    row = conn.execute("delete from wg.staff_norm where id = %s and approved_at is null returning id",
+                       (norm_id,)).fetchone()
+    if row is None:
+        raise HTTPException(404, "Only draft norms can be removed")
+    conn.commit()
+    return row

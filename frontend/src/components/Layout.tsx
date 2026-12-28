@@ -47,7 +47,7 @@ const GROUPS: { title: string; items: Item[] }[] = [
       { to: '/incidents', label: 'Incidents', icon: <ClipboardList size={18} /> },
     ],
   },
-  { title: 'Admin', items: [{ to: '/users', label: 'Users & roles', icon: <UsersRound size={18} /> }, { to: '/employees', label: 'Employees', icon: <UsersRound size={18} /> }, { to: '/components', label: 'Components', icon: <UsersRound size={18} /> }, { to: '/activity', label: 'Activity log', icon: <ClipboardList size={18} /> }] },
+  { title: 'Admin', items: [{ to: '/users', label: 'Users & roles', icon: <UsersRound size={18} /> }, { to: '/employees', label: 'Employees', icon: <UsersRound size={18} /> }, { to: '/components', label: 'Components', icon: <UsersRound size={18} /> }, { to: '/norms', label: 'Staffing norms', icon: <UsersRound size={18} /> }, { to: '/activity', label: 'Activity log', icon: <ClipboardList size={18} /> }] },
 ]
 
 const PAGE: Record<string, { title: string; icon: ReactNode }> = {
@@ -66,6 +66,7 @@ const PAGE: Record<string, { title: string; icon: ReactNode }> = {
   quality: { title: 'Data quality', icon: <AlertTriangle size={16} /> },
   users: { title: 'Users & roles', icon: <UsersRound size={16} /> },
   employees: { title: 'Employees', icon: <UsersRound size={16} /> },
+  norms: { title: 'Staffing norms', icon: <UsersRound size={16} /> },
   components: { title: 'Component inventory', icon: <UsersRound size={16} /> },
 }
 

@@ -1045,3 +1045,14 @@ export const hrComponents = {
     send<{ id: string }>('PUT', '/api/v1/hr/components', body),
   removeComponent: (id: string) => send<{ id: string }>('DELETE', `/api/v1/hr/components/${id}`),
 }
+
+// ---------------------------------------------------------------- HR: staffing norms (task 143)
+export type NewNorm = { component_type: string; category: string; jurisdiction: string; unit: string; per_qty: number; staff: number
+  benchmark_staff: number | null; min_mld: number | null; max_mld: number | null; rounding: string; source: string; note: string; effective_from: string }
+export type StaffNorm = Omit<NewNorm, 'note'> & { id: string; note: string | null; approval_ref: string | null; approved_by: string | null }
+export const norms = {
+  list: () => get<StaffNorm[]>('/api/v1/hr/norms'),
+  add: (body: NewNorm) => send<{ id: string }>('POST', '/api/v1/hr/norms', body),
+  approve: (id: string, approval_ref: string) => send<{ id: string }>('POST', `/api/v1/hr/norms/${id}/approve`, { approval_ref }),
+  remove: (id: string) => send<{ id: string }>('DELETE', `/api/v1/hr/norms/${id}`),
+}
