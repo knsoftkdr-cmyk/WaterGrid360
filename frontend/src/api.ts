@@ -1103,3 +1103,13 @@ export const shares = {
   add: (body: NewShare) => send<{ id: string }>('POST', '/api/v1/hr/asset-shares', body),
   remove: (id: string) => send<{ id: string }>('DELETE', `/api/v1/hr/asset-shares/${id}`),
 }
+
+// ---------------------------------------------------------------- HR: staffing discrepancies (task 155)
+export type FigureSaved = { annex_total: number | null; approved_actual: number | null; source: string
+  selected: string | null; selected_value: number | null; justification: string | null }
+export type FigureRow = { component_type: string; category: string; calculated: number | null; saved: FigureSaved | null }
+export const figures = {
+  list: () => get<FigureRow[]>('/api/v1/hr/staff-figures'),
+  save: (body: Omit<FigureSaved, 'selected_value'> & { component_type: string; category: string }) =>
+    send<{ id: string }>('PUT', '/api/v1/hr/staff-figures', body),
+}

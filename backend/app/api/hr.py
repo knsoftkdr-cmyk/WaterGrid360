@@ -645,3 +645,70 @@ def remove_share(share_id: UUID, _user: User = Depends(require("hr.manage")), co
         raise HTTPException(404, "Share not found")
     conn.commit()
     return row
+
+
+# ---- staffing discrepancies and overrides (task 155) -------------------------------------------------
+
+_FIGURE_TYPES = ("pump_station", "headworks", "rsfp", "ssfp", "oht", "gsr", "raw_main", "gravity_main",
+                 "rising_main", "distribution")
+
+
+class Figure(BaseModel):
+    model_config = ConfigDict(str_strip_whitespace=True)
+    component_type: Literal["pump_station", "headworks", "rsfp", "ssfp", "oht", "gsr", "raw_main",
+                            "gravity_main", "rising_main", "distribution"]
+    category: Literal["jjm", "legacy", "all"]
+    annex_total: float | None = Field(default=None, ge=0, le=100000)
+    approved_actual: float | None = Field(default=None, ge=0, le=100000)
+    source: str = Field(min_length=3, max_length=200)
+    selected: Literal["calculated", "annex", "actual"] | None = None
+    justification: str | None = Field(default=None, max_length=300)
+
+
+def _calculated(user, conn) -> dict:
+    """The figures the other boxes already show. Nothing is changed here."""
+    out = {("pump_station", r["category"]): r["fte"] for r in pump_estimate(user, conn)["rows"]}
+    for group in type_estimates(user, conn):
+        out.update({(group["type"], r["category"]): r["fte"] for r in group["rows"]})
+    for r in main_estimate(user, conn)["rows"]:
+        out[(r["main_type"], r["category"])] = None if r["missing"] else r["fte"]
+    return out
+
+
+@router.get("/staff-figures")
+def staff_figures(user: User = Depends(require("hr.view")), conn=Depends(get_hr_conn)) -> list[dict]:
+    calc = _calculated(user, conn)
+    saved = {(r["component_type"], r["category"]): r for r in conn.execute(
+        "select component_type, category, annex_total::float8 as annex_total,"
+        " approved_actual::float8 as approved_actual, source, selected,"
+        " selected_value::float8 as selected_value, justification from wg.staff_figure").fetchall()}
+    keys = [(t, c) for t in _FIGURE_TYPES for c in (("all",) if t == "headworks" else ("jjm", "legacy"))]
+    return [{"component_type": t, "category": c, "calculated": calc.get((t, c)), "saved": saved.get((t, c))}
+            for t, c in keys]
+
+
+@router.put("/staff-figures")
+def save_figure(body: Figure, user: User = Depends(require("hr.manage")), conn=Depends(get_hr_conn)) -> dict:
+    if (body.category == "all") != (body.component_type == "headworks"):
+        raise HTTPException(422, "No split is only for headworks")
+    value = None
+    if body.selected is not None:
+        if not body.justification:
+            raise HTTPException(422, "Engineer justification is needed")
+        value = {"annex": body.annex_total, "actual": body.approved_actual,
+                 "calculated": _calculated(user, conn).get((body.component_type, body.category))}[body.selected]
+        if value is None:
+            raise HTTPException(422, "The selected figure is empty")
+    row = conn.execute(
+        "insert into wg.staff_figure(tenant_id, component_type, category, annex_total, approved_actual, source,"
+        " selected, selected_value, justification, updated_by)"
+        " values (nullif(nullif(current_setting('wg.tenant_id', true), '*'), '')::uuid,"
+        " %s, %s, %s, %s, %s, %s, %s, %s, %s)"
+        " on conflict (tenant_id, component_type, category) do update set annex_total = excluded.annex_total,"
+        " approved_actual = excluded.approved_actual, source = excluded.source, selected = excluded.selected,"
+        " selected_value = excluded.selected_value, justification = excluded.justification,"
+        " updated_by = excluded.updated_by, updated_at = now() returning id",
+        (body.component_type, body.category, body.annex_total, body.approved_actual, body.source,
+         body.selected, value, body.justification or None, user.username)).fetchone()
+    conn.commit()
+    return row
