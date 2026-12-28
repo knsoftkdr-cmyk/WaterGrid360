@@ -466,7 +466,7 @@ def save_sharing(component_id: UUID, body: Sharing, user: User = Depends(require
 class Corridor(BaseModel):
     model_config = ConfigDict(str_strip_whitespace=True)
     name: str = Field(min_length=2, max_length=120)
-    main_type: Literal["raw_main", "gravity_main", "rising_main"]
+    main_type: Literal["raw_main", "gravity_main", "rising_main", "distribution"]
     category: Literal["jjm", "legacy"] | None = None
     length_km: float = Field(gt=0, le=10000)
     overlap_km: float = Field(default=0, ge=0, le=10000)
@@ -486,7 +486,7 @@ def main_estimate(_user: User = Depends(require("hr.view")), conn=Depends(get_hr
         " verified, difficulty, rate_staff::float8 as rate_staff, rate_km::float8 as rate_km, rate_reason,"
         " shared_with from wg.main_corridor order by main_type, name").fetchall()
     rows = []
-    for main_type in ("raw_main", "gravity_main", "rising_main"):
+    for main_type in ("raw_main", "gravity_main", "rising_main", "distribution"):
         for category in ("jjm", "legacy"):
             used = [i for i in items if i["verified"] and i["main_type"] == main_type and i["category"] == category]
             if not used:
