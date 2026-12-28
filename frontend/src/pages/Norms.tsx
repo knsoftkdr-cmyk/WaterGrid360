@@ -4,7 +4,7 @@ import { useAuth } from '../auth'
 import { useLoad } from '../hooks'
 
 const TYPES: Record<string, string> = { intake: 'Intake', headworks: 'Headworks', pump_station: 'Pump station', rsfp: 'RSFP', ssfp: 'SSFP', oht: 'OHT', gsr: 'GSR', raw_main: 'Raw water main', gravity_main: 'Gravity main', rising_main: 'Rising main', distribution: 'Distribution' }
-const CATS: Record<string, string> = { jjm: 'JJM', legacy: 'Legacy' }
+const CATS: Record<string, string> = { jjm: 'JJM', legacy: 'Legacy', all: 'No split (headworks)' }
 const UNITS: Record<string, string> = { asset: 'asset(s)', km: 'km' }
 const ROUND: Record<string, string> = { none: 'No rounding', nearest: 'Round to nearest', up: 'Round up' }
 const input = 'w-full rounded-lg border border-slate-200 px-3 py-2 text-sm'

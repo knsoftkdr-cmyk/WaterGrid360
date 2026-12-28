@@ -221,7 +221,7 @@ class NewNorm(BaseModel):
     model_config = ConfigDict(str_strip_whitespace=True)
     component_type: Literal["intake", "headworks", "pump_station", "rsfp", "ssfp", "oht", "gsr", "raw_main",
                             "gravity_main", "rising_main", "distribution"]
-    category: Literal["jjm", "legacy"]
+    category: Literal["jjm", "legacy", "all"]
     jurisdiction: str = Field(min_length=2, max_length=80)
     unit: Literal["asset", "km"]
     per_qty: float = Field(gt=0, le=10000)
@@ -252,6 +252,8 @@ def list_norms(_user: User = Depends(require("hr.view")), conn=Depends(get_hr_co
 
 @router.post("/norms", status_code=201)
 def add_norm(body: NewNorm, user: User = Depends(require("hr.manage")), conn=Depends(get_hr_conn)) -> dict:
+    if body.category == "all" and body.component_type != "headworks":
+        raise HTTPException(422, "No split is only for headworks")
     if body.min_mld is not None and body.max_mld is not None and body.max_mld < body.min_mld:
         raise HTTPException(422, "Maximum MLD is less than minimum MLD")
     values = body.model_dump()
@@ -321,3 +323,48 @@ def pump_estimate(_user: User = Depends(require("hr.view")), conn=Depends(get_hr
         rows.append({"category": category, "count": count, "norm": norm, "raw": raw, "fte": fte,
                      "benchmark": benchmark})
     return {"rows": rows, "unknown": counts.get(None, 0)}
+
+
+# ---- intake / headworks staffing (task 145) ----------------------------------------------------------
+
+
+class Headworks(BaseModel):
+    model_config = ConfigDict(str_strip_whitespace=True)
+    gravity: bool | None = None
+    actual_staff: float | None = Field(default=None, ge=0, le=1000)
+    override_reason: str | None = Field(default=None, max_length=300)
+
+
+@router.get("/headworks-estimate")
+def headworks_estimate(_user: User = Depends(require("hr.view")), conn=Depends(get_hr_conn)) -> dict:
+    items = conn.execute(
+        "select c.id, s.name as site_name, c.component_type, c.op_status, c.gravity,"
+        " c.actual_staff::float8 as actual_staff, c.override_reason from wg.site_component c"
+        " join wg.site s on s.id = c.site_id where c.component_type in ('intake', 'headworks') order by s.name"
+    ).fetchall()
+    norm = conn.execute(
+        "select staff::float8 as staff, per_qty::float8 as per_qty, jurisdiction,"
+        " approved_at is not null as approved from wg.staff_norm"
+        " where component_type = 'headworks' and category = 'all' and unit = 'asset'"
+        " and effective_from <= current_date"
+        " order by (approved_at is not null) desc, effective_from desc, created_at desc limit 1").fetchone()
+    return {"items": items, "norm": norm}
+
+
+@router.put("/components/{component_id}/headworks")
+def save_headworks(component_id: UUID, body: Headworks, user: User = Depends(require("hr.manage")),
+                   conn=Depends(get_hr_conn)) -> dict:
+    reason = body.override_reason or None
+    if body.actual_staff is not None and reason is None:
+        raise HTTPException(422, "Give a reason for the actual staff figure")
+    row = conn.execute(
+        "update wg.site_component set gravity = %s, actual_staff = %s, override_reason = %s,"
+        " updated_by = %s, updated_at = now()"
+        " where id = %s and component_type in ('intake', 'headworks') returning id",
+        (body.gravity, body.actual_staff, reason if body.actual_staff is not None else None,
+         user.username, component_id),
+    ).fetchone()
+    if row is None:
+        raise HTTPException(404, "Intake or headworks not found")
+    conn.commit()
+    return row
