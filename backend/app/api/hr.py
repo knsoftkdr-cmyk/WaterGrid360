@@ -841,3 +841,48 @@ def remove_vacancy(vacancy_id: UUID, _user: User = Depends(require("hr.manage"))
                    conn=Depends(get_hr_conn)) -> dict:
     return _done(conn, conn.execute("delete from wg.vacancy where id = %s returning id",
                                     (vacancy_id,)).fetchone(), "Vacancy not found")
+
+
+# ---- gross deficit, surplus and net gap (task 157) ---------------------------------------------------
+
+
+class DivisionFigure(BaseModel):
+    model_config = ConfigDict(str_strip_whitespace=True)
+    division: str = Field(min_length=2, max_length=120)
+    required: float = Field(ge=0, le=1000000)
+    available: float = Field(ge=0, le=1000000)
+    source: str = Field(min_length=3, max_length=200)
+
+
+@router.get("/staff-gap")
+def staff_gap(user: User = Depends(require("hr.view")), conn=Depends(get_hr_conn)) -> dict:
+    """Surplus in one division never reduces another division's deficit in the gross figures."""
+    rows = conn.execute(
+        "select id, division, required::float8 as required, available::float8 as available, source"
+        " from wg.division_gap order by lower(division)").fetchall()
+    for r in rows:
+        r["deficit"] = round(max(r["required"] - r["available"], 0), 2)
+        r["surplus"] = round(max(r["available"] - r["required"], 0), 2)
+    totals = {k: round(sum(r[k] for r in rows), 2) for k in ("required", "available", "deficit", "surplus")}
+    totals["net"] = round(totals["required"] - totals["available"], 2)
+    calculated = sum(v or 0 for v in _calculated(user, conn).values())
+    live = {"required": round(calculated, 2), "available": deployment(user, conn)["summary"]["deployed_fte"]}
+    return {"rows": rows, "totals": totals, "live": live}
+
+
+@router.put("/staff-gap")
+def save_division(body: DivisionFigure, user: User = Depends(require("hr.manage")),
+                  conn=Depends(get_hr_conn)) -> dict:
+    return _done(conn, conn.execute(
+        "insert into wg.division_gap(tenant_id, division, required, available, source, updated_by)"
+        " values (nullif(nullif(current_setting('wg.tenant_id', true), '*'), '')::uuid, %s, %s, %s, %s, %s)"
+        " on conflict (tenant_id, lower(division)) do update set required = excluded.required,"
+        " available = excluded.available, source = excluded.source, updated_by = excluded.updated_by,"
+        " updated_at = now() returning id",
+        (body.division, body.required, body.available, body.source, user.username)).fetchone(), "Not saved")
+
+
+@router.delete("/staff-gap/{gap_id}")
+def remove_division(gap_id: UUID, _user: User = Depends(require("hr.manage")), conn=Depends(get_hr_conn)) -> dict:
+    return _done(conn, conn.execute("delete from wg.division_gap where id = %s returning id",
+                                    (gap_id,)).fetchone(), "Division not found")

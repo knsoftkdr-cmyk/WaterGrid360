@@ -1134,3 +1134,16 @@ export const register = {
     send<{ id: string }>('POST', '/api/v1/hr/vacancies', body),
   removeVacancy: (id: string) => send<{ id: string }>('DELETE', `/api/v1/hr/vacancies/${id}`),
 }
+
+// ---------------------------------------------------------------- HR: staffing gap (task 157)
+export type GapRow = { id: string; division: string; required: number; available: number; source: string
+  deficit: number; surplus: number }
+export type StaffGapData = { rows: GapRow[]
+  totals: { required: number; available: number; deficit: number; surplus: number; net: number }
+  live: { required: number; available: number } }
+export const staffGap = {
+  get: () => get<StaffGapData>('/api/v1/hr/staff-gap'),
+  save: (body: { division: string; required: number; available: number; source: string }) =>
+    send<{ id: string }>('PUT', '/api/v1/hr/staff-gap', body),
+  remove: (id: string) => send<{ id: string }>('DELETE', `/api/v1/hr/staff-gap/${id}`),
+}
