@@ -1,8 +1,10 @@
 import { DataQualityCard } from '../components/AiCards'
+import { Reconciliation } from '../components/Reconciliation'
+import { Btn, ErrorLine, useAction } from '../components/platform'
 import { AlertOctagon, AlertTriangle, CheckCircle2, Download, FileWarning, Gauge, Info, X } from 'lucide-react'
 import { useEffect, useMemo, useState } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
-import { download, qa, type Issue, type RejectedRow } from '../api'
+import { download, qa, recon, type Issue, type RejectedRow } from '../api'
 import { useAuth, usePeople } from '../auth'
 import { TrendChart } from '../components/TrendChart'
 import { Badge, Card, Kpi, Loading, Notice, PageHeader } from '../components/ui'
@@ -393,6 +395,7 @@ const TABS = [
   { key: 'completeness', label: 'Completeness' },
   { key: 'rejected', label: 'Rejected rows' },
   { key: 'imports', label: 'Import lineage' },
+  { key: 'reconciliation', label: 'Reconciliation' },
 ]
 
 export function Quality() {
@@ -401,6 +404,9 @@ export function Quality() {
   const [refreshKey, setRefreshKey] = useState(0)
   const summary = useLoad(qa.summary, refreshKey)
   const s = summary.data
+  const { can } = useAuth()
+  const check = useAction()
+  const [checking, setChecking] = useState(false)
   const sev = (k: string) => s?.by_severity.find((x) => x.severity === k)?.n ?? 0
   useEffect(() => { document.title = 'Data quality · WaterGrid 360' }, [])
 
@@ -409,7 +415,12 @@ export function Quality() {
       <PageHeader
         title="Data quality"
         subtitle={s?.completeness.as_of ? <>Evaluated against data up to <b className="font-medium text-ink">{formatIST(s.completeness.as_of)}</b> · rules from the Telemetry Quality spec</> : 'Quality checks on imported Mirrant telemetry'}
-      />
+      >
+        {can('quality.manage') && (checking
+          ? <Btn plain onClick={() => { setChecking(false); setRefreshKey((k) => k + 1) }}>Check started. Refresh</Btn>
+          : <Btn plain disabled={check.busy} onClick={async () => { if (await check.run(recon.runQuality)) setChecking(true) }}>Run check now</Btn>)}
+      </PageHeader>
+      <ErrorLine>{check.error}</ErrorLine>
       {summary.error && <Notice kind="error">{summary.error}</Notice>}
       {s && (
         <div className="mb-6 grid grid-cols-2 gap-4 lg:grid-cols-5">
@@ -436,6 +447,7 @@ export function Quality() {
       {tab === 'completeness' && <CompletenessTab />}
       {tab === 'rejected' && <RejectedTab onChanged={() => setRefreshKey((k) => k + 1)} />}
       {tab === 'imports' && <ImportsTab />}
+      {tab === 'reconciliation' && <Reconciliation />}
     </>
   )
 }

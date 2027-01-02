@@ -22,6 +22,10 @@ class Settings(BaseSettings):
     alert_interval_minutes: int = 5
     sla_interval_minutes: int = 5            # SLA warnings and escalations; 0 = off
     maintenance_interval_minutes: int = 15   # due work orders and notifications; 0 = off
+    quality_interval_minutes: int = 30       # data quality checks, run only when new data has arrived; 0 = off
+    # Antivirus for uploaded files: address of a ClamAV server (clamd). Empty = only the built-in file checks run.
+    clamav_host: str = ""
+    clamav_port: int = 3310
     # Hour (IST, 0-23) to save the daily Operations report in the report history; -1 turns it off.
     daily_report_hour: int = -1
     # AI agents (Gemini). The key stays in .env / the server environment and is never sent to the browser.

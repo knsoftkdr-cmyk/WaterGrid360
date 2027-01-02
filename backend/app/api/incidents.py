@@ -2,10 +2,13 @@ import hashlib
 from datetime import datetime
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
+from psycopg.types.json import Jsonb
 from pydantic import BaseModel, Field
+from starlette.concurrency import run_in_threadpool
 
 from ..config import get_settings
 from ..services.closure_check import ClosureCheck
+from ..services import filescan
 from ..services.escalation import EscalationError, EscalationRepo
 from ..services.incident_flow import TRANSITIONS, WorkflowError
 from ..services.incident_repo import IncidentRepo
@@ -181,15 +184,41 @@ async def read_upload(request: Request, filename: str) -> dict:
     content_type = (request.headers.get("content-type") or "").split(";")[0].strip().lower()
     if content_type not in FILE_TYPES:
         raise HTTPException(415, "Upload a JPG, PNG or WebP photo, or a PDF")
-    data = await request.body()
+    return await run_in_threadpool(check_file, await request.body(), content_type, filename)
+
+
+def check_file(data: bytes, content_type: str, filename: str) -> dict:
+    """Type, size and safety checks shared by every upload. Raises HTTPException when the file is refused."""
+    if content_type not in FILE_TYPES:
+        raise HTTPException(415, "Upload a JPG, PNG or WebP photo, or a PDF")
     if not data:
         raise HTTPException(422, "The file is empty")
     if len(data) > MAX_FILE:
         raise HTTPException(413, "The file is larger than 8 MB")
     if not data.startswith(FILE_TYPES[content_type]):
         raise HTTPException(415, "The file content does not match its type")
+    try:
+        scanned = filescan.scan(data, content_type)
+    except filescan.UnsafeFile as exc:
+        raise HTTPException(422, str(exc)) from exc
+    except filescan.ScannerDown as exc:
+        raise HTTPException(503, str(exc)) from exc
     name = filename.replace("\\", "/").split("/")[-1][:200]
-    return {"filename": name, "content_type": content_type, "data": data, "sha256": hashlib.sha256(data).hexdigest()}
+    return {"filename": name, "content_type": content_type, "data": data, "sha256": hashlib.sha256(data).hexdigest(),
+            "scan_status": scanned}
+
+
+def file_response(conn, f: dict, user: User, entity: str, entity_id) -> Response:
+    """Send a stored file, after checking that it is still the file that was uploaded. Every opening is logged."""
+    data = bytes(f["data"])
+    if hashlib.sha256(data).hexdigest() != f["sha256"]:
+        raise HTTPException(409, "This file has changed since it was uploaded, so it is not shown")
+    conn.execute("insert into wg.audit_log(actor, action, entity, entity_id, detail) values (%s, 'file opened', %s, %s, %s)",
+                 (user.username, entity, str(entity_id), Jsonb({"filename": f["filename"]})))
+    safe = "".join(c for c in f["filename"] if c.isascii() and (c.isalnum() or c in "._- ")) or "evidence"
+    return Response(data, media_type=f["content_type"],
+                    headers={"Content-Disposition": f'inline; filename="{safe}"', "Cache-Control": "private, no-store",
+                             "X-Content-Type-Options": "nosniff"})
 
 
 @router.post("/incidents/{incident_id}/evidence/file", status_code=201)
@@ -211,14 +240,11 @@ async def evidence_file(incident_id: str, request: Request,
 
 
 @router.get("/evidence/{evidence_id}/file")
-def evidence_download(evidence_id: int, repo: IncidentRepo = Depends(get_incident_repo)) -> Response:
+def evidence_download(evidence_id: int, user: User = Depends(active_user), repo: IncidentRepo = Depends(get_incident_repo)) -> Response:
     f = repo.evidence_file(evidence_id)
     if f is None:
         raise HTTPException(404, "File not found")
-    safe = "".join(c for c in f["filename"] if c.isalnum() or c in "._- ") or "evidence"
-    return Response(bytes(f["data"]), media_type=f["content_type"],
-                    headers={"Content-Disposition": f'inline; filename="{safe}"', "Cache-Control": "private, max-age=3600",
-                             "X-Content-Type-Options": "nosniff"})
+    return file_response(repo.conn, f, user, "evidence", evidence_id)
 
 
 # ---------------------------------------------------------------- work orders

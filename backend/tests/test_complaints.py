@@ -328,7 +328,7 @@ def test_tenants_and_portal_switch(env, monkeypatch):
     anon, as_user, conn, _, _ = env
     from app.config import get_settings
     c = _complaint(anon)
-    own = str(conn.execute("select id from wg.tenant limit 1").fetchone()["id"])
+    own = str(conn.execute("select id from wg.tenant order by created_at limit 1").fetchone()["id"])
     eng = as_user("cm_eng", "incident.work", "incident.assign")
     try:
         conn.execute("set role wg_tenant_app")

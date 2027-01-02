@@ -26,6 +26,11 @@ import { Employees } from './pages/Employees'
 import { Components } from './pages/Components'
 import { Norms } from './pages/Norms'
 import { Wtp } from './pages/Wtp'
+import { Approvals } from './pages/Approvals'
+import { Forms } from './pages/Forms'
+import { MasterData } from './pages/MasterData'
+import { Evidence } from './pages/Evidence'
+import { Documents } from './pages/Documents'
 import { ComplaintRegister, ComplaintTrack } from './pages/CitizenPortal'
 
 export default function App() {
@@ -81,6 +86,11 @@ function Gate() {
           {can('hr.view') && <Route path="employees" element={<Employees />} />}
           {can('hr.view') && <Route path="components" element={<Components />} />}
           {can('hr.view') && <Route path="norms" element={<Norms />} />}
+          <Route path="approvals" element={<Approvals />} />
+          <Route path="forms" element={<Forms />} />
+          <Route path="master-data" element={<MasterData />} />
+          <Route path="evidence" element={<Evidence />} />
+          <Route path="documents" element={<Documents />} />
           <Route path="*" element={<p className="text-slate-500">{tr('Page not found.')}</p>} />
         </Route>
       </Routes>

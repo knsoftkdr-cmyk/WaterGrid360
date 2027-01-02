@@ -32,6 +32,6 @@ def apply_migrations(database_url: str, directory: Path = MIGRATIONS_DIR) -> lis
                 continue
             with conn.transaction():
                 conn.execute(path.read_text(encoding="utf-8"))
-                conn.execute("insert into wg.schema_migrations(name) values (%s)", (path.name,))
+                conn.execute("insert into wg.schema_migrations(name) values (%s) on conflict do nothing", (path.name,))
             applied.append(path.name)
     return applied

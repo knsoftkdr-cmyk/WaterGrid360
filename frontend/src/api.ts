@@ -578,6 +578,7 @@ type HrPermission = 'hr.view' | 'hr.manage'
 export type Permission = HrPermission | 'incident.create' | 'incident.work' | 'incident.assign' | 'incident.approve' | 'sla.manage'
   | 'incident.escalate' | 'equipment.authorize'
   | 'quality.acknowledge' | 'quality.manage' | 'users.manage' | 'alerts.acknowledge' | 'alerts.manage' | 'assets.manage'
+  | 'workflow.start' | 'workflow.review' | 'workflow.approve' | 'workflow.manage' | 'forms.manage' | 'dpr.send' | 'dpr.approve'
 
 export type Me = {
   id: string
@@ -1133,4 +1134,121 @@ export const register = {
   addVacancy: (body: { site_code: string; designation: string; skill_level: string | null; posts: number }) =>
     send<{ id: string }>('POST', '/api/v1/hr/vacancies', body),
   removeVacancy: (id: string) => send<{ id: string }>('DELETE', `/api/v1/hr/vacancies/${id}`),
+}
+
+// ---------------------------------------------------------------- shared platform (workflow, forms, master data, lineage, documents)
+async function sendFile<T>(path: string, file: Blob, type: string): Promise<T> {
+  const res = await check(await fetch(path, { method: 'POST', headers: authHeaders({ 'Content-Type': type }), body: file }))
+  return (await res.json()) as T
+}
+
+export type FlowMove = { action: string; label: string; note_required: boolean; blocked: string | null }
+export type FlowItem = {
+  id: string; ref: string; title: string; entity_type: string; entity_id: string | null; state: string; state_label: string; final: boolean; overdue: boolean
+  template_name: string; template_code: string; template_version: number; assigned_to: string | null; created_by: string; submitted_by: string
+  due_at: string | null; escalated_at: string | null; created_at: string; updated_at: string; moves: FlowMove[]
+  dpr?: { purpose: string; estimated_cost: number | null; filename: string; size_bytes: number; site_name: string | null } | null
+  events?: { at: string; actor: string; action: string; to_label: string; note: string | null }[]
+}
+export type FlowDefinition = {
+  states: { code: string; label: string; final?: boolean; sla_hours?: number }[]
+  transitions: { action: string; label: string; from: string[]; to: string; permission: string; second_person?: boolean; note_required?: boolean; submits?: boolean }[]
+}
+export type FlowTemplate = { id: string; code: string; version: number; name: string; entity_type: string; status: 'draft' | 'active' | 'retired'
+  created_by: string; activated_by: string | null; definition: FlowDefinition }
+export const workflow = {
+  items: (openOnly: boolean) => get<FlowItem[]>(`/api/v1/workflow/items?open_only=${openOnly}`),
+  item: (ref: string) => get<FlowItem>(`/api/v1/workflow/items/${enc(ref)}`),
+  start: (body: { template_code: string; title: string; entity_id: string | null }) => send<FlowItem>('POST', '/api/v1/workflow/items', body),
+  /** An engineer's DPR; the request body is the PDF. */
+  sendDpr: (file: File, d: { title: string; purpose: string; cost?: string; site_code?: string }) =>
+    sendFile<FlowItem>(`/api/v1/dprs${qs({ ...d, filename: file.name })}`, file, file.type || 'application/pdf'),
+  move: (ref: string, action: string, note?: string) => send<FlowItem>('POST', `/api/v1/workflow/items/${enc(ref)}/move`, { action, note }),
+  assign: (ref: string, assigned_to: string) => send<FlowItem>('POST', `/api/v1/workflow/items/${enc(ref)}/assign`, { assigned_to }),
+  templates: () => get<FlowTemplate[]>('/api/v1/workflow/templates'),
+  addTemplate: (body: { code: string; name: string; entity_type: string; definition: unknown }) => send<FlowTemplate>('POST', '/api/v1/workflow/templates', body),
+  activate: (id: string) => send<FlowTemplate>('POST', `/api/v1/workflow/templates/${id}/activate`),
+}
+
+export type FormField = { code: string; label: string; type: 'text' | 'number' | 'date' | 'yes_no' | 'choice' | 'photo'; required?: boolean; options?: string[]; min?: number; max?: number }
+export type FormTemplate = { id: string; code: string; version: number; name: string; asset: 'none' | 'site' | 'device'; gps_required: boolean; fields: FormField[]
+  status: 'draft' | 'published' | 'retired'; created_by: string; published_by: string | null }
+export type FormRow = { id: string; ref: string; form_name: string; version: number; site_name: string | null; device_name: string | null; created_by: string
+  created_at: string; captured_at: string; latitude: number | null; longitude: number | null; accuracy_m: number | null; workflow_ref: string; state: string }
+export type FormDetail = FormRow & { answers: Record<string, string | number | boolean>; fields: FormField[]; files: { id: string; field: string; filename: string }[] }
+export type NewSubmission = { client_id: string; template_id: string; answers: Record<string, string | number | boolean>; site_code: string | null; device_code: string | null
+  latitude: number | null; longitude: number | null; accuracy_m: number | null; captured_at: string; photos: { field: string; filename: string; content_type: string; data: string }[] }
+export const forms = {
+  templates: () => get<FormTemplate[]>('/api/v1/forms'),
+  add: (body: Pick<FormTemplate, 'code' | 'name' | 'asset' | 'gps_required' | 'fields'>) => send<FormTemplate>('POST', '/api/v1/forms', body),
+  publish: (id: string) => send<FormTemplate>('POST', `/api/v1/forms/${id}/publish`),
+  submissions: () => get<FormRow[]>('/api/v1/form-submissions'),
+  submission: (ref: string) => get<FormDetail>(`/api/v1/form-submissions/${enc(ref)}`),
+  submit: (body: NewSubmission) => send<FormDetail>('POST', '/api/v1/form-submissions', body),
+}
+
+export type Area = { id: string; level: string; code: string; name: string; name_te: string | null; lgd_code: string | null; parent_code: string | null; parent_name: string | null; sites: number }
+export type AreaLoad = { rows: number; new: number; updated: number; problem_count: number; problems: { row: number; code: string | null; problem: string }[]; saved: boolean }
+export const master = {
+  areas: () => get<{ areas: Area[]; sites: { code: string; name: string; site_type: string; area_code: string | null; area_name: string | null }[]; without_lgd: number }>('/api/v1/master/areas'),
+  save: (body: Pick<Area, 'level' | 'code' | 'name' | 'name_te' | 'lgd_code' | 'parent_code'>) => send<AreaLoad>('PUT', '/api/v1/master/areas', body),
+  load: (file: File, dryRun: boolean) => sendFile<AreaLoad>(`/api/v1/master/areas/import?dry_run=${dryRun}`, file, 'text/csv'),
+  siteArea: (site: string, area_code: string | null) => send<{ ok: boolean }>('PUT', `/api/v1/master/sites/${enc(site)}/area`, { area_code }),
+}
+
+export type LineageTag = { device: string; device_name: string; site: string; site_name: string; tag: string; tag_name: string; unit: string | null; method: string[]; files: { file: string; sha256: string; source: string }[] }
+export type ReportLineage = { tags: LineageTag[]; all_readings: boolean; from: string; to: string; rules: Record<string, number> }
+export type TagLineage = {
+  tag: { code: string; name: string; unit: string | null; kind: string; device_name: string; site_name: string }
+  summary: { n: number; used: number; total: number | null; mean: number | null; low: number | null; high: number | null }
+  files: { id: string; file_name: string; file_sha256: string; rows_read: number; rows_loaded: number; rows_bad: number; source: string }[]
+  rejected_rows: number; cut: boolean; rows: { ts: string; value: number; flags: string[] }[]
+}
+export type ReadingLineage = { ts: string; value: number; unit: string | null; flags: string[]
+  files: { file_name: string; file_sha256: string; source_row: { found: boolean; row?: number; text?: string; why?: string } }[]
+  correction: { raw: string; reason_code: string; resolved_by: string; note: string | null } | null }
+export type Snapshot = { ref: string; report_id: string; title: string; sha256: string; created_by: string; created_at: string; workflow_ref: string; state: string }
+export const lineage = {
+  report: (id: string, q: ReportQuery) => get<ReportLineage>(`/api/v1/lineage/report/${enc(id)}?${reportQs(q)}`),
+  tag: (device: string, tag: string, start: string, end: string) => get<TagLineage>(`/api/v1/lineage/tag/${enc(device)}/${enc(tag)}?start=${start}&end=${end}`),
+  reading: (device: string, tag: string, at: string) => get<ReadingLineage>(`/api/v1/lineage/reading/${enc(device)}/${enc(tag)}?at=${enc(at)}`),
+  snapshots: () => get<Snapshot[]>('/api/v1/report-snapshots'),
+  snapshot: (ref: string) => get<Snapshot & { intact: boolean; result: ReportResult; lineage: ReportLineage }>(`/api/v1/report-snapshots/${enc(ref)}`),
+  freeze: (report_id: string, q: ReportQuery) => send<Snapshot>('POST', '/api/v1/report-snapshots', { report_id, ...q }),
+}
+
+export type ReconRun = { id: number; at: string; source: string; files: number; rows_checked: number; mismatches: number; passed: boolean; created_by: string | null }
+export type MatchRow = { row: number; device: string; tag: string; day?: string; value?: number; ours?: number; gap?: number; problem?: string }
+export type ReconDetail = ReconRun & { detail: { missing_files?: number; problems?: { file: string; check: string; problem: string }[]
+  counts?: Record<'rows' | 'matched' | 'different' | 'not_with_us' | 'unreadable', number>; different?: MatchRow[]; not_with_us?: MatchRow[]; unreadable?: MatchRow[] } }
+export type ReconBalance = Record<'files' | 'loaded_files' | 'skipped_files' | 'failed_files' | 'rows_read' | 'rows_bad' | 'rows_duplicate' | 'rows_conflict' | 'not_counted'
+  | 'rows_stored' | 'quarantined' | 'quarantine_differs', number>
+export const recon = {
+  overview: () => get<{ balance: ReconBalance; runs: ReconRun[]; files_here: boolean }>('/api/v1/reconciliation'),
+  run: (id: number) => get<ReconDetail>(`/api/v1/reconciliation/${id}`),
+  start: () => send<{ started: boolean }>('POST', '/api/v1/reconciliation/run'),
+  match: (file: File, source: string, tolerance: number) => sendFile<{ id: number }>(`/api/v1/reconciliation/match?source=${enc(source)}&tolerance_pct=${tolerance}`, file, 'text/csv'),
+  runQuality: () => send<{ started: boolean }>('POST', '/api/v1/quality/run'),
+}
+
+export type EvidenceRow = { area: 'incident' | 'maintenance' | 'form' | 'document' | 'dpr'; id: string; ref: string; title: string; filename: string; content_type: string
+  size_bytes: number; sha256: string; scan_status: 'basic' | 'clean' | null; actor: string; at: string; description: string | null }
+const FILE_PATH = { incident: (id: string) => `evidence/${id}/file`, maintenance: (id: string) => `maintenance/files/${id}`, form: (id: string) => `form-files/${id}`,
+  document: (id: string) => `documents/${id}/file`, dpr: (id: string) => `dprs/${id}/file` }
+export const evidenceFiles = {
+  list: (q: string) => get<EvidenceRow[]>(`/api/v1/evidence?q=${enc(q)}`),
+  open: (area: EvidenceRow['area'], id: string, name: string) => download(`/api/v1/${FILE_PATH[area](enc(id))}`, name),
+}
+
+export type DocRow = { id: string; ref: string; kind: string; title: string; filename: string; page_count: number; created_by: string; created_at: string; workflow_ref: string; state: string; finished_at: string | null }
+export type DocField = { id: string; name: string; value: string; page: number; quote: string; quote_found: boolean | null; source: 'ai' | 'person'
+  status: 'proposed' | 'confirmed' | 'corrected' | 'rejected'; final_value: string | null; decided_by: string | null }
+export type DocDetail = DocRow & { pages: string[]; names: string[]; fields: DocField[] }
+export const documents = {
+  list: () => get<DocRow[]>('/api/v1/documents'),
+  one: (ref: string) => get<DocDetail>(`/api/v1/documents/${enc(ref)}`),
+  add: (file: File, kind: string, title: string) => sendFile<DocDetail>(`/api/v1/documents?kind=${kind}&title=${enc(title)}&filename=${enc(file.name)}`, file, 'application/pdf'),
+  extract: (ref: string) => send<DocDetail>('POST', `/api/v1/documents/${enc(ref)}/extract`),
+  addField: (ref: string, body: { name: string; value: string; page: number; quote: string }) => send<DocDetail>('POST', `/api/v1/documents/${enc(ref)}/fields`, body),
+  decide: (ref: string, field: string, status: string, final_value?: string) => send<DocDetail>('POST', `/api/v1/documents/${enc(ref)}/fields/${field}`, { status, final_value }),
 }

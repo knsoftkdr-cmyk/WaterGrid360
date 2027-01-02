@@ -8,13 +8,23 @@ Use an autocommit connection: each file is then one real transaction.
 """
 
 from collections.abc import Callable
-from datetime import date, datetime
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
 from .mirrant_csv import PARSER_VERSION, compress, map_file, parse_file
 
 INTERVAL_KINDS = {"hourly_total", "daily_total"}   # already aggregated; keep every row
 QUALITY_CORRECTED = 128                            # observation.quality bit: value came from a replayed correction
+
+
+FUTURE_TOLERANCE = timedelta(minutes=10)            # clocks differ a little; anything later is not a reading
+
+
+def latest_allowed(conn, at: datetime | None = None) -> datetime:
+    """The latest time a source row may carry. The allowance is the FUTURE_TIMESTAMP rule's setting."""
+    row = conn.execute("select params from wg.quality_rule where code = 'FUTURE_TIMESTAMP'").fetchone()
+    minutes = (row["params"] or {}).get("tolerance_minutes") if row else None
+    return (at or datetime.now(timezone.utc)) + (timedelta(minutes=minutes) if minutes else FUTURE_TOLERANCE)
 
 
 def _month_after(d: date) -> date:
@@ -61,7 +71,7 @@ def _backfill_lineage(conn, batch_id, path: Path, parsed) -> None:
 def import_file(conn, path: Path) -> dict:
     mapping = map_file(path)
     result = {"file": path.name, "tag": mapping.tag_code, "status": "", "rows_read": 0, "rows_loaded": 0}
-    parsed = parse_file(path)
+    parsed = parse_file(path, latest_allowed(conn))
 
     existing = conn.execute(
         "select id, status from wg.import_batch where file_sha256 = %s and file_name = %s", (parsed.sha256, path.name)
@@ -88,10 +98,11 @@ def import_file(conn, path: Path) -> dict:
         evidence_id = _record_evidence(conn, path, parsed)
         if reason:
             conn.execute(
-                "insert into wg.import_batch(source, file_name, file_sha256, rows_read, rows_loaded, rows_bad, "
+                "insert into wg.import_batch(source, file_name, file_sha256, rows_read, rows_loaded, rows_bad, rows_duplicate, rows_conflict, "
                 " status, skipped_reason, finished_at, evidence_id, parser_version, schema_version) "
-                "values ('mirrant_csv', %s, %s, %s, 0, %s, 'skipped', %s, now(), %s, %s, %s)",
-                (path.name, parsed.sha256, parsed.rows_read, parsed.rows_bad, reason, evidence_id, PARSER_VERSION, schema_version),
+                "values ('mirrant_csv', %s, %s, %s, 0, %s, %s, %s, 'skipped', %s, now(), %s, %s, %s)",
+                (path.name, parsed.sha256, parsed.rows_read, parsed.rows_bad, parsed.duplicates, parsed.conflicts, reason, evidence_id,
+                 PARSER_VERSION, schema_version),
             )
             result.update(status=f"skipped: {reason}", rows_read=parsed.rows_read)
             return result
@@ -115,11 +126,11 @@ def import_file(conn, path: Path) -> dict:
             ).rowcount
             _refresh_latest(conn, tag["id"], tag["num"])
         batch_id = conn.execute(
-            "insert into wg.import_batch(source, file_name, file_sha256, tag_id, rows_read, rows_loaded, rows_bad, "
+            "insert into wg.import_batch(source, file_name, file_sha256, tag_id, rows_read, rows_loaded, rows_bad, rows_duplicate, rows_conflict, "
             " first_ts, last_ts, status, finished_at, evidence_id, parser_version, schema_version) "
-            "values ('mirrant_csv', %s, %s, %s, %s, %s, %s, %s, %s, 'done', now(), %s, %s, %s) returning id",
+            "values ('mirrant_csv', %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, 'done', now(), %s, %s, %s) returning id",
             (
-                path.name, parsed.sha256, tag["id"], parsed.rows_read, loaded, parsed.rows_bad,
+                path.name, parsed.sha256, tag["id"], parsed.rows_read, loaded, parsed.rows_bad, parsed.duplicates, parsed.conflicts,
                 rows[0][0] if rows else None, rows[-1][0] if rows else None,
                 evidence_id, PARSER_VERSION, schema_version,
             ),

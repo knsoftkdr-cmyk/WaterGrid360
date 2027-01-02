@@ -53,7 +53,9 @@ def _client(repo, u):
     return TestClient(app)
 
 
-JPEG = b"\xff\xd8\xff\xe0" + b"0" * 100
+from .test_maintenance import small_photo  # noqa: E402
+
+JPEG = small_photo("JPEG")
 
 
 def test_photo_upload_checks_type_owner_and_content():

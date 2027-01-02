@@ -18,6 +18,16 @@ def test_due_state():
     assert due_state(t - timedelta(1), False, t) == "paused"
 
 
+def small_photo(kind: str) -> bytes:
+    """A real photo: uploads are checked, so made-up bytes are refused."""
+    import io
+
+    from PIL import Image
+    out = io.BytesIO()
+    Image.new("RGB", (4, 4), "blue").save(out, kind)
+    return out.getvalue()
+
+
 @pytest.fixture
 def env():
     url = os.environ.get("TEST_DATABASE_URL")
@@ -52,6 +62,7 @@ def env():
 
 
 BASE = "/api/v1/maintenance"
+PNG = small_photo("PNG")
 ENG = ("incident.work", "incident.assign", "incident.approve")
 
 
@@ -96,7 +107,7 @@ def test_submit_return_resubmit_approve(env):
     ref = first["record_ref"]
     png = {"content-type": "image/png"}
     assert op.post(f"{BASE}/records/{ref}/files?filename=a.png", content=b"not a png", headers=png).status_code == 415
-    assert op.post(f"{BASE}/records/{ref}/files?filename=a.png", content=b"\x89PNG....", headers=png).status_code == 201
+    assert op.post(f"{BASE}/records/{ref}/files?filename=a.png", content=PNG, headers=png).status_code == 201
     assert op.post(f"{BASE}/records/{ref}/review", json={"approve": True}).status_code == 403
     assert as_user("pm_op", *ENG).post(f"{BASE}/records/{ref}/review", json={"approve": True}).status_code == 409
     boss = as_user("pm_boss", *ENG)
@@ -104,7 +115,7 @@ def test_submit_return_resubmit_approve(env):
     assert boss.post(f"{BASE}/records/{ref}/review", json={"approve": False, "note": "Add a photo"}).status_code == 200
     assert boss.get(f"{BASE}/schedules").json()[0]["next_due"] == str(today)
     op = as_user("pm_op", "incident.work")
-    assert op.post(f"{BASE}/records/{ref}/files?filename=b.png", content=b"\x89PNG", headers=png).status_code == 409
+    assert op.post(f"{BASE}/records/{ref}/files?filename=b.png", content=PNG, headers=png).status_code == 409
     second = op.post(f"{BASE}/schedules/{s['id']}/complete", json=work).json()["record_ref"]
     boss = as_user("pm_boss", *ENG)
     assert boss.post(f"{BASE}/records/{second}/review", json={"approve": True}).status_code == 200
@@ -114,7 +125,7 @@ def test_submit_return_resubmit_approve(env):
                         (s["id"],)).fetchone() == {"status": "done", "done_by": "pm_op"}
     old = [h for h in boss.get(f"{BASE}/history").json() if h["ref"] == ref][0]
     assert old["review_status"] == "returned"
-    assert boss.get(f"{BASE}/files/{old['files'][0]['id']}").content == b"\x89PNG...."
+    assert boss.get(f"{BASE}/files/{old['files'][0]['id']}").content == PNG
 
 
 def test_emails_are_sent_once(env, monkeypatch):
@@ -147,7 +158,7 @@ def test_other_tenant_sees_and_changes_nothing(env):
     rec = eng.post("/api/v1/maintenance/records", json={"device_code": device, "title": "Fuse", "performed_on": str(today_ist()),
                    "outcome": "completed", "notes": "Fuse was replaced"}).json()["ref"]
     assert eng.post("/api/v1/maintenance/schedules", json={**body, "assigned_to": "nobody"}).status_code == 422
-    own = str(conn.execute("select id from wg.tenant limit 1").fetchone()["id"])
+    own = str(conn.execute("select s.tenant_id id from wg.device d join wg.site t on t.id = d.site_id join wg.scheme s on s.id = t.scheme_id where d.code = %s", (device,)).fetchone()["id"])
     try:
         conn.execute("set role wg_tenant_app")
         conn.execute("select set_config('wg.tenant_id', %s, false)", (own,))
