@@ -1,3 +1,4 @@
+import { SparePartsPage } from './pages/SpareParts'
 import { Loader2 } from 'lucide-react'
 import { BrowserRouter, Route, Routes } from 'react-router-dom'
 import { AuthProvider, useAuth } from './auth'
@@ -74,6 +75,7 @@ function Gate() {
           <Route path="map" element={<MapPage />} />
           <Route path="analytics" element={<Analytics />} />
           <Route path="reports" element={<Reports />} />
+          <Route path="spares" element={<SparePartsPage />} />
           <Route path="quality" element={<Quality />} />
           <Route path="incidents" element={<Incidents />} />
           <Route path="incidents/:ref" element={<IncidentDetail />} />

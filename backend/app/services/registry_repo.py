@@ -29,6 +29,7 @@ class RegistryRepo:
                    extensions.st_y(s.location::extensions.geometry) as lat,
                    extensions.st_x(s.location::extensions.geometry) as lon,
                    s.location_source, s.location_note, s.location_updated_by, s.location_updated_at,
+                   wg.location_status(s.id) as verification,
                    (select count(*) from wg.device d where d.site_id = s.id) as device_count,
                    (select max(tl.ts) from wg.device d join wg.tag t on t.device_id = d.id
                       join wg.tag_latest tl on tl.tag_id = t.id where d.site_id = s.id and tl.quality & 64 = 0) as last_data_at,

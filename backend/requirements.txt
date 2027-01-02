@@ -7,3 +7,4 @@ httpx>=0.27
 cryptography>=42
 pillow>=10
 fpdf2>=2.8
+pypdf>=5.0

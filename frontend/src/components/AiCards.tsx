@@ -4,6 +4,8 @@ import { agents, type Briefing, type DataTrust, type MemoryText, type Tank, type
 import { useAuth, usePeople } from '../auth'
 import { formatIST, useLoad } from '../hooks'
 import { getLang, tr } from '../i18n'
+import { AiEvidence } from './AiEvidence'
+import { LeakFindings } from './LeakFindings'
 import { CheckBadge } from './CheckBadge'
 import { Card, Notice } from './ui'
 
@@ -154,7 +156,7 @@ export function TankCard() {
                 {t.change_6h !== null && <span className="text-slate-400">{t.change_6h > 0 ? '+' : ''}{t.change_6h} in 6 h</span>}
                 {t.hours_to_low !== null && t.hours_to_low <= 12 && <span className="font-semibold text-red-700">low in about {t.hours_to_low} h</span>}
               </div>
-              {tip && <p className="mt-1 text-[12.5px] text-slate-600">{tip}</p>}
+              {tip && <><p className="mt-1 text-[12.5px] text-slate-600"><b>AI suggestion:</b> {tip}</p><AiEvidence site={t.site} until={advice?.created_at} /></>}
             </li>
           )
         })}
@@ -203,7 +205,7 @@ export function QualityCard() {
                 {limit && <span className="text-slate-400">limit {limit}</span>}
                 {r.min_24h !== null && <span className="text-slate-400">24 h: {r.min_24h} to {r.max_24h}</span>}
               </div>
-              {tip && <p className="mt-1 text-[12.5px] text-slate-600">{tip}</p>}
+              {tip && <><p className="mt-1 text-[12.5px] text-slate-600"><b>AI suggestion:</b> {tip}</p><AiEvidence devices={[r.device]} until={advice?.created_at} /></>}
             </li>
           )
         })}
@@ -363,6 +365,7 @@ export function LeakageCard() {
       <p className="mb-2 text-[12.5px] text-slate-600">{d.items.filter((x) => x.state === 'investigate').length} of {d.items.length} checks need investigation (data up to {d.day}). No leak is confirmed.</p>
       <Why data="water balance between meters and night flow" rule="Fixed rules mark each check as investigate, insufficient evidence or normal. No leak is confirmed." upTo={d.day} />
       {advice?.summary && <p className="mb-2 text-[13.5px] font-medium text-ink">{advice.summary}</p>}
+      <LeakFindings findings={d.findings ?? []} missing={d.nrw?.missing ?? []} />
       <ul className="divide-y divide-slate-100">
         {d.items.map((x) => {
           const [label, cls] = LEAK[x.state]
@@ -678,7 +681,7 @@ export function DataQualityCard({ refreshKey }: { refreshKey: number }) {
         <>
           {t.summary && <p className="mb-3 max-w-3xl text-[13px] leading-relaxed text-slate-700">{t.summary}</p>}
           <div className="grid items-start gap-3 lg:grid-cols-2">
-            {t.groups.map((g, n) => <Group key={`${t.run_id}-${n}`} n={n + 1} g={g} highlighted={focus?.n === n + 1} devices={(g.devices ?? []).flatMap((c) => byCode.get(c) ?? [])} />)}
+            {t.groups.map((g, n) => <Group key={`${t.run_id}-${n}`} until={t.created_at} n={n + 1} g={g} highlighted={focus?.n === n + 1} devices={(g.devices ?? []).flatMap((c) => byCode.get(c) ?? [])} />)}
           </div>
           <CheckBadge check={t.check} />
           <Meta r={t}>Suggestions only: resolve or assign issues in the list below.{' '}</Meta>
@@ -774,7 +777,7 @@ const CONFIDENCE: Record<string, string> = {
   high: 'text-emerald-700 ring-emerald-200', medium: 'text-amber-700 ring-amber-200', low: 'text-slate-500 ring-slate-200',
 }
 
-function Group({ n, g, devices, highlighted }: { n: number; g: TriageGroup; devices: DataTrust[]; highlighted: boolean }) {
+function Group({ n, g, devices, highlighted, until }: { n: number; g: TriageGroup; devices: DataTrust[]; highlighted: boolean; until?: string }) {
   const [open, setOpen] = useState(false)
   const [label, cls] = KIND[g.kind]
   const affects = [...new Set(devices.flatMap((x) => x.affects))]
@@ -783,17 +786,21 @@ function Group({ n, g, devices, highlighted }: { n: number; g: TriageGroup; devi
       <header>
         <h4 className="text-[13.5px] font-semibold text-ink">{n}. {g.title}</h4>
         <div className="mt-1.5 flex flex-wrap items-center gap-1.5 text-[10.5px] font-semibold">
+          <span className="rounded-full px-2 py-0.5 text-violet-700 ring-1 ring-violet-200">AI-suspected, not confirmed</span>
           <span className={`rounded-full px-2 py-0.5 ring-1 ${cls}`}>{label}</span>
           <span className={`rounded-full px-2 py-0.5 ring-1 ${CONFIDENCE[g.confidence?.toLowerCase()] ?? CONFIDENCE.low}`}>{g.confidence} confidence</span>
           {g.water_quality_risk && <span className="flex items-center gap-1 text-red-700"><ShieldAlert size={12} />Check water quality manually</span>}
         </div>
       </header>
+      <p className="text-[11px] text-slate-500">Confidence is the AI's own rating, based on {g.evidence.length} cited item{g.evidence.length === 1 ? '' : 's'}{g.evidence.length ? '' : ': treat it as unsupported'}. Open the readings below to check it.</p>
       {g.root_cause && <Section label="Root cause"><p className={`text-[12.5px] text-slate-700 ${open ? '' : 'line-clamp-3'}`}>{g.root_cause}</p></Section>}
       {g.action && (
         <div className="rounded-md border-l-2 border-water-600 bg-slate-50 px-2.5 py-2">
           <Section label="Recommended action"><p className={`text-[12.5px] text-ink ${open ? '' : 'line-clamp-3'}`}>{g.action}</p></Section>
         </div>
       )}
+      <AiEvidence devices={g.devices ?? []} until={until} />
+      {!g.action && <p className="text-[12px] text-slate-600">No action was suggested: inspect the listed devices and confirm the readings on site.</p>}
       {!!devices.length && <Section label="Devices"><p className="text-[12px] text-slate-600">{devices.map((x) => deviceName(x.name)).join(', ')}</p></Section>}
       {!!affects.length && <Section label="Affected agents"><AgentTags names={affects} /></Section>}
       <button type="button" aria-expanded={open} onClick={() => setOpen(!open)} className="flex items-center gap-1 text-[11.5px] font-semibold text-slate-500 hover:text-ink">

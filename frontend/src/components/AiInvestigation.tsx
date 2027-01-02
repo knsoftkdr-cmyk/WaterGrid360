@@ -4,6 +4,7 @@ import { agents, type Suggestion } from '../api'
 import { useAuth, usePeople } from '../auth'
 import { formatIST, useLoad } from '../hooks'
 import { tr } from '../i18n'
+import { AiEvidence } from './AiEvidence'
 import { CheckBadge } from './CheckBadge'
 import { Card, Notice } from './ui'
 
@@ -51,13 +52,13 @@ export function AiInvestigation({ incidentRef, working, onChanged }: { incidentR
         <p className="text-[12.5px] text-slate-500">The AI reads this site's readings, operations, alerts and data-quality issues and suggests probable causes and field checks. It changes nothing: an engineer reviews the suggestion.</p>
       )}
       <div className="space-y-4">
-        {items.map((s) => <SuggestionView key={s.id} s={s} onDone={() => { setTick((t) => t + 1); onChanged() }} />)}
+        {items.map((s) => <SuggestionView key={s.id} incidentRef={incidentRef} s={s} onDone={() => { setTick((t) => t + 1); onChanged() }} />)}
       </div>
     </Card>
   )
 }
 
-function SuggestionView({ s, onDone }: { s: Suggestion; onDone: () => void }) {
+function SuggestionView({ s, incidentRef, onDone }: { s: Suggestion; incidentRef: string; onDone: () => void }) {
   const { can } = useAuth()
   const { nameOf } = usePeople()
   const c = s.content
@@ -90,7 +91,7 @@ function SuggestionView({ s, onDone }: { s: Suggestion; onDone: () => void }) {
       <CheckBadge check={c.check} />
       {c.safety_note && <p className="mt-2 rounded-md bg-red-50 p-2 text-[12.5px] text-red-700">⚠ {c.safety_note}</p>}
 
-      {c.probable_causes.length > 0 && <h4 className="mt-3 text-[11.5px] font-semibold uppercase tracking-wider text-slate-500">Probable causes</h4>}
+      {c.probable_causes.length > 0 && <h4 className="mt-3 text-[11.5px] font-semibold uppercase tracking-wider text-slate-500">Probable causes (AI-suspected, not engineer-confirmed)</h4>}
       <ol className="mt-1 space-y-2">
         {c.probable_causes.map((p, n) => (
           <li key={n} className="text-[13px]">
@@ -100,6 +101,9 @@ function SuggestionView({ s, onDone }: { s: Suggestion; onDone: () => void }) {
           </li>
         ))}
       </ol>
+
+      <p className="mt-2 text-[11px] text-slate-500">Likelihood is the AI's own rating of each cause; the cited evidence is listed under it.</p>
+      <AiEvidence incident={incidentRef} until={s.created_at} />
 
       {c.suggested_work_orders.length > 0 && <h4 className="mt-3 text-[11.5px] font-semibold uppercase tracking-wider text-slate-500">Suggested field checks</h4>}
       <ul className="mt-1 space-y-1.5">

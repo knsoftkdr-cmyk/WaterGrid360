@@ -358,6 +358,9 @@ class QualityEngine:
             for check in (self.out_of_range, self.rate_spike, self.flatline, self.missing, self.counter_reset,
                           self.comm_loss, self.calibration, self.rejected_rows, self.cross_sensor):
                 check()
+            from .analyser_monitor import flag_suspicious
+
+            flag_suspicious(self, days=36500)
             cleared = self.clear_stale_issues()
             self.conn.execute(
                 "update wg.tag_latest tl set quality = o.quality from wg.tag t, wg.observation o "

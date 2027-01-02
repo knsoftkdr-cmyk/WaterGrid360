@@ -114,8 +114,23 @@ export type NtuSamples = { samples: { id: string; t: string; v: number }[]; curs
 const TOKEN_KEY = 'wg.token'
 export const session = {
   token: () => localStorage.getItem(TOKEN_KEY),
-  set: (t: string) => localStorage.setItem(TOKEN_KEY, t),
-  clear: () => localStorage.removeItem(TOKEN_KEY),
+  set: (t: string) => { forgetOffline(); localStorage.setItem(TOKEN_KEY, t) },
+  clear: () => { forgetOffline(); localStorage.removeItem(TOKEN_KEY) },
+}
+
+// The few replies needed to open a site and capture its location without internet. Removed on sign-out.
+const OFFLINE = 'wg.offline:'
+const OFFLINE_PATHS = /^\/api\/v1\/(auth\/me|sites|map\/sites|sites\/[^/?]+|sites\/[^/?]+\/location-verifications)$/
+function forgetOffline() {
+  Object.keys(localStorage).filter((k) => k.startsWith(OFFLINE)).forEach((k) => localStorage.removeItem(k))
+}
+
+export class HttpError extends Error {
+  status: number
+  constructor(status: number, message: string) {
+    super(message)
+    this.status = status
+  }
 }
 
 function authHeaders(extra: Record<string, string> = {}): Record<string, string> {
@@ -130,12 +145,28 @@ async function check(res: Response): Promise<Response> {
     session.clear()
     window.dispatchEvent(new Event('wg:signed-out'))
   }
-  throw new Error(typeof b.detail === 'string' ? b.detail : `${res.status} ${res.statusText}`)
+  throw new HttpError(res.status, typeof b.detail === 'string' ? b.detail : `${res.status} ${res.statusText}`)
 }
 
 async function get<T>(path: string): Promise<T> {
-  const res = await check(await fetch(path, { headers: authHeaders() }))
-  return res.json() as Promise<T>
+  const keep = OFFLINE_PATHS.test(path)
+  let reply: Response
+  try {
+    reply = await fetch(path, { headers: authHeaders() })
+  } catch (e) {
+    const saved = keep ? localStorage.getItem(OFFLINE + path) : null
+    if (saved) return JSON.parse(saved) as T
+    throw e
+  }
+  const data = await (await check(reply)).json()
+  if (keep) {
+    try {
+      localStorage.setItem(OFFLINE + path, JSON.stringify(data))
+    } catch {
+      /* storage full: this page will simply not be available offline */
+    }
+  }
+  return data as T
 }
 
 /** Download a file from the API (a plain link cannot carry the sign-in token). */
@@ -575,9 +606,10 @@ export const maintenance = {
 // ---------------------------------------------------------------- login, users and roles
 
 type HrPermission = 'hr.view' | 'hr.manage'
-export type Permission = HrPermission | 'incident.create' | 'incident.work' | 'incident.assign' | 'incident.approve' | 'sla.manage'
+export type Permission =
+  | 'source.assess' | 'source.approve' | 'source.rules'| HrPermission | 'incident.create' | 'incident.work' | 'incident.assign' | 'incident.approve' | 'sla.manage'
   | 'incident.escalate' | 'equipment.authorize'
-  | 'quality.acknowledge' | 'quality.manage' | 'users.manage' | 'alerts.acknowledge' | 'alerts.manage' | 'assets.manage'
+  | 'quality.acknowledge' | 'quality.manage' | 'users.manage' | 'alerts.acknowledge' | 'alerts.manage' | 'assets.manage' | 'location.capture' | 'location.verify'
 
 export type Me = {
   id: string
@@ -755,6 +787,13 @@ export const alerts = {
 
 // ---------------------------------------------------------------- GIS map
 
+export type RiskType = 'water_shortage' | 'water_quality' | 'service_interruption' | 'infrastructure' | 'sensor_data'
+export type MapRisk = {
+  site_code: string; type: RiskType; status: 'confirmed' | 'unconfirmed' | 'sensor'; outdated: boolean
+  severity: 'critical' | 'high' | 'medium' | 'low' | null; reason: string; evidence: string[]; updated_at: string | null
+}
+export type RiskArea = { site_code: string; code: string; name: string | null; villages: string[]; geometry: GeoJSON.Geometry }
+
 export type MapSite = {
   code: string
   name: string
@@ -766,6 +805,7 @@ export type MapSite = {
   location_note: string | null
   location_updated_by: string | null
   location_updated_at: string | null
+  verification: LocationStatus
   device_count: number
   last_data_at: string | null
   open_alerts: number
@@ -774,6 +814,7 @@ export type MapSite = {
 }
 
 export const gis = {
+  risks: () => get<{ risks: MapRisk[]; areas: RiskArea[] }>('/api/v1/map/risks'),
   sites: () => get<MapSite[]>('/api/v1/map/sites'),
   setLocation: (code: string, body: { lat: number; lon: number; source: 'surveyed' | 'approximate'; note?: string }) =>
     send<MapSite>('PATCH', `/api/v1/sites/${enc(code)}/location`, body),
@@ -990,7 +1031,12 @@ export type SupplyPoint = { site: string; name: string; state: 'zero' | 'low' | 
 export type Distribution = { data_as_of: string; day: string; points: SupplyPoint[]; advice: EnergyAdvice | null }
 export type LeakItem = { code: string; name: string; check: string; state: 'investigate' | 'insufficient' | 'normal'; detail: string }
 export type LeakageAdvice = { run_id: string; summary: string; actions: { code: string; action: string }[]; data_as_of: string; model: string; created_by: string; created_at?: string }
-export type Leakage = { data_as_of: string; day: string; items: LeakItem[]; advice: LeakageAdvice | null }
+export type Leakage = { data_as_of: string; day: string; items: LeakItem[]; advice: LeakageAdvice | null; findings?: LeakFinding[]; nrw?: { available: boolean; missing: string[] } }
+export type LeakFinding = {
+  site: string; name: string; issue: string; confidence: 'medium' | 'low' | 'none'; why: string; action: string; villages: string[]
+  signals: { kind: string; text: string; device: string; trust: string }[]; causes: { cause: string; seen: boolean; detail: string }[]
+  limitations: string[]; incidents: { ref: string; title: string; status: string; confirmed_cause: string | null }[]
+}
 export type PressureSensor = { id: string; name: string; sensor: string; state: 'low' | 'high' | 'no_data' | 'normal'; bar: number | null; usual: number | null; change_pct: number | null; note: string | null }
 export type PressureAdvice = { run_id: string; summary: string; actions: { id: string; action: string }[]; data_as_of: string; model: string; created_by: string; created_at?: string }
 export type Pressure = { data_as_of: string; day: string; sensors: PressureSensor[]; advice: PressureAdvice | null }
@@ -1015,7 +1061,14 @@ export type Tanks = { data_as_of: string; tanks: Tank[]; advice: TankAdvice | nu
 
 export type Replay = { days: number; from: string; to: string; total: number; rules: { rule: string; severity: string; tags: number; count: number }[]; episodes: { rule: string; severity: string; site: string; tag: string; start: string; end: string | null; worst: number; hours: number }[] }
 
-export type Forecast = { for_day: string; last_day: string; rows: { site: string; measure: string; unit: string; last: number | null; forecast: { value: number; method: string; days_used: number; error_pct: number | null } | null }[] }
+export type Forecast = {
+  for_day: string; first_day: string; last_day: string
+  rows: {
+    site: string; measure: string; unit: string; last: number | null; coverage: number; known: number; days: number; reason: string | null
+    series: { day: string; actual: number | null; predicted: number | null }[]
+    forecast: { value: number; method: string; days_used: number; tested: number; low: number | null; high: number | null; error_pct: number | null; mae: number; rmse: number; bias: number } | null
+  }[]
+}
 
 export type Accuracy = { days: number; agents: { agent: string; runs: number; failed: number; failed_pct: number | null; last: string | null; checked: number; unverified: number; second_checked: number; second_disagreed: number }[]; suggestions: { accepted: number; rejected: number; pending: number; accepted_pct: number | null } }
 
@@ -1147,3 +1200,131 @@ export const staffGap = {
     send<{ id: string }>('PUT', '/api/v1/hr/staff-gap', body),
   remove: (id: string) => send<{ id: string }>('DELETE', `/api/v1/hr/staff-gap/${id}`),
 }
+// ---- source risk assessment ------------------------------------------------------------------------
+
+export type RiskLevel = 'high' | 'medium' | 'low' | 'insufficient'
+export type RiskRule = { level: 'high' | 'medium' | 'low'; factor: string; op: string; value: number | string }
+export type SourceRow = {
+  id: string; name: string; source_type: string; location: string; priority: string | null; priority_ref: string | null
+  risk_level: RiskLevel; reasons: string[]; assessed_on: string | null; status: string; verified_inspections: number; shortages: number; next_action: string | null
+}
+export type SourceDetail = Pick<SourceRow, 'id' | 'name' | 'source_type' | 'location' | 'priority' | 'priority_ref'> & {
+  inspections: { id: string; inspected_on: string; inspector: string; condition: string; observations: string; filename: string; status: string; recorded_by: string }[]
+  shortage_records: { id: string; started_on: string; ended_on: string | null; details: string; reference: string }[]
+  assessments: {
+    id: string; assessed_on: string; risk_level: RiskLevel; reasons: string[]; status: string; assessed_by: string; decided_by: string | null; decision_note: string | null
+    factors: Record<string, number | string | null>
+    evidence: { rule_set: string | null; inspection: string | null; shortages: string[]; availability_reference: string | null }
+  }[]
+}
+export type RuleSet = {
+  id: string; title: string; approval_reference: string; inspection_valid_days: number; shortage_lookback_years: number
+  rules: RiskRule[]; status: string; created_by: string; approved_by: string | null
+}
+export type SourceOptions = { schemes: { id: string; name: string }[]; sites: { id: string; name: string; scheme_id: string }[]; factors: Record<string, string>; conditions: string[] }
+
+const SRC = '/api/v1/sources'
+export const sourceRisk = {
+  list: () => get<SourceRow[]>(SRC),
+  options: () => get<SourceOptions>(`${SRC}/options`),
+  detail: (id: string) => get<SourceDetail>(`${SRC}/${id}`),
+  rules: () => get<RuleSet[]>(`${SRC}/rules`),
+  post: (path: string, body?: unknown) => send<unknown>('POST', `${SRC}${path}`, body),
+  setPriority: (id: string, body: unknown) => send<unknown>('PATCH', `${SRC}/${id}/priority`, body),
+  inspect: async (id: string, fields: Record<string, string>, file: File) => {
+    await check(await fetch(`${SRC}/${id}/inspections${qs({ ...fields, filename: file.name })}`, {
+      method: 'POST', headers: authHeaders({ 'Content-Type': file.type }), body: file,
+    }))
+  },
+  file: (inspectionId: string, name: string) => download(`${SRC}/inspections/${inspectionId}/file`, name),
+}
+
+// ---------------------------------------------------------------- location verification (task 061)
+
+export type LocationStatus = 'not_verified' | 'pending' | 'verified' | 'rejected'
+
+export type LocationCapture = {
+  client_id: string
+  lat: number
+  lon: number
+  accuracy_m: number
+  captured_at: string
+  note: string | null
+  photos: string[] // base64 JPEG
+}
+
+export type LocationRecord = Omit<LocationCapture, 'photos'> & {
+  id: string
+  site_code: string
+  status: Exclude<LocationStatus, 'not_verified'>
+  received_at: string
+  submitted_by: string
+  reviewed_by: string | null
+  reviewed_at: string | null
+  review_note: string | null
+  replaced_lat: number | null
+  replaced_lon: number | null
+  replaced_source: string | null
+  photo_ids: string[]
+}
+
+export type LocationOverview = {
+  code: string
+  name: string
+  lat: number | null
+  lon: number | null
+  location_source: MapSite['location_source']
+  status: LocationStatus
+  history: LocationRecord[]
+}
+
+export const location = {
+  overview: (code: string) => get<LocationOverview>(`/api/v1/sites/${enc(code)}/location-verifications`),
+  submit: (code: string, body: LocationCapture) => send<LocationRecord>('POST', `/api/v1/sites/${enc(code)}/location-verifications`, body),
+  review: (id: string, decision: 'approve' | 'reject', note: string | null) =>
+    send<LocationRecord>('POST', `/api/v1/location-verifications/${enc(id)}/review`, { decision, note }),
+  photo: async (id: string) => (await check(await fetch(`/api/v1/location-photos/${enc(id)}`, { headers: authHeaders() }))).blob(),
+}
+
+// ---------------------------------------------------------------- device asset verification (Task 066)
+
+export type DeviceVerification = {
+  id: string; serial_number: string | null; asset_condition: AssetCondition; operational_status: OperationalStatus
+  note: string | null; status: 'pending' | 'verified' | 'rejected'; submitted_by: string; submitted_at: string
+  reviewed_by: string | null; reviewed_at: string | null; review_note: string | null; corrections: string | null
+  photo_ids: string[]
+}
+export type AssetCondition = 'good' | 'fair' | 'poor' | 'damaged'
+export type OperationalStatus = 'working' | 'partly_working' | 'not_working'
+export type DeviceVerificationOverview = {
+  asset: {
+    code: string; vendor_device_id: string | null; name: string; vendor_device_type: string | null; site_name: string
+    serial_number: string | null; asset_condition: AssetCondition | null; operational_status: OperationalStatus | null
+    verified_by: string | null; verified_at: string | null
+  }
+  status: LocationStatus
+  history: DeviceVerification[]
+}
+
+export const deviceVerification = {
+  overview: (code: string) => get<DeviceVerificationOverview>(`/api/v1/devices/${enc(code)}/verifications`),
+  submit: (code: string, body: { serial_number: string | null; asset_condition: AssetCondition; operational_status: OperationalStatus; note: string | null; photos: string[] }) =>
+    send<DeviceVerificationOverview>('POST', `/api/v1/devices/${enc(code)}/verifications`, body),
+  review: (id: string, decision: 'approve' | 'reject', reason: string | null, corrections: string | null) =>
+    send<{ ok: boolean }>('POST', `/api/v1/device-verifications/${enc(id)}/review`, { decision, reason, corrections }),
+  photo: async (id: string) => (await check(await fetch(`/api/v1/device-verification-photos/${enc(id)}`, { headers: authHeaders() }))).blob(),
+}
+
+// ---------------------------------------------------------------- verification progress (Task 067)
+
+export type AssetProgress = {
+  total: number; new: number; verified: number; pending: number; rejected: number; untagged: number; percent: number | null
+}
+export type VerificationProgressData = {
+  cutoff: string
+  sites: AssetProgress
+  devices: AssetProgress
+  pipelines: { total_km: number; verified_km: number; pending_km: number; rejected_km: number; reliable: boolean; percent: number | null }
+}
+export const verificationProgress = (cutoff: string) =>
+  get<VerificationProgressData>(`/api/v1/map/verification-progress${cutoff ? `?cutoff=${cutoff}` : ''}`)

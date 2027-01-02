@@ -2,7 +2,7 @@ import csv
 import io
 from datetime import datetime, timedelta, timezone
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 
@@ -10,7 +10,8 @@ from ..config import get_settings
 from ..services.importer import replay_rejected
 from ..services.quality_repo import QualityRepo
 from ..services.auth import User
-from .deps import active_user, get_quality_repo, require
+from ..services import analyser_monitor
+from .deps import active_user, get_quality_repo, require, tenant_conn
 
 router = APIRouter(prefix="/api/v1", tags=["quality"])
 
@@ -145,3 +146,52 @@ def export_csv(
     name = f"{device_code}_{tag_code}.csv"
     return StreamingResponse(iter([buf.getvalue()]), media_type="text/csv",
                              headers={"Content-Disposition": f'attachment; filename="{name}"'})
+
+
+# ---- Task 086: online analyser status -------------------------------------------------------------
+
+def _monitor_conn(request: Request):
+    with tenant_conn(request) as conn:
+        yield conn
+
+
+class ConfirmReading(BaseModel):
+    num: int
+    at: datetime
+    note: str = Field(min_length=5, max_length=500)
+
+
+@router.get("/quality/analysers")
+def analysers(site: str | None = None, device: str | None = None, user: User = Depends(active_user),
+              conn=Depends(_monitor_conn)) -> list[dict]:
+    return analyser_monitor.status(conn, site, device)
+
+
+@router.post("/quality/analysers/confirm")
+def confirm_reading(body: ConfirmReading, user: User = Depends(require("quality.manage")), conn=Depends(_monitor_conn)):
+    if not analyser_monitor.confirm(conn, user.username, body.num, body.at, body.note):
+        raise HTTPException(409, "This reading is not waiting for verification")
+    conn.commit()
+    return {"confirmed": True}
+
+
+from .lab import router as lab_router  # noqa: E402  Task 087: /api/v1/lab
+
+router.include_router(lab_router)
+
+from .ftk import router as ftk_router  # noqa: E402  Task 088: /api/v1/ftk
+
+router.include_router(ftk_router)
+
+from .testing import router as testing_router  # noqa: E402  testing calendar: /api/v1/testing
+
+router.include_router(testing_router)
+
+
+from .chlorination import router as chlorination_router  # noqa: E402
+
+router.include_router(chlorination_router)
+
+from .ai_evidence import router as ai_evidence_router  # noqa: E402  Explainable AI
+
+router.include_router(ai_evidence_router)

@@ -12,6 +12,7 @@ from .api import (
     activity, agents, alerts, analytics, auth, certificates, health, hr,
     complaints, incidents, maintenance, monitoring, public, sla, quality, registry, reports, telemetry,
 )
+from .api import location
 from .api.deps import active_user
 from .config import get_settings
 from .db import close_pool, get_pool
@@ -28,6 +29,8 @@ async def lifespan(_app: FastAPI):
         tasks.append(asyncio.create_task(_sla_loop(settings.sla_interval_minutes * 60)))
     if settings.database_configured and settings.maintenance_interval_minutes > 0:
         tasks.append(asyncio.create_task(_maintenance_loop(settings.maintenance_interval_minutes * 60)))
+    if settings.database_configured and settings.source_interval_minutes > 0:
+        tasks.append(asyncio.create_task(_source_loop(settings.source_interval_minutes * 60)))
     if settings.database_configured and 0 <= settings.daily_report_hour <= 23:
         tasks.append(asyncio.create_task(_daily_report_loop(settings.daily_report_hour, settings.data_mode)))
     yield
@@ -68,6 +71,9 @@ def _check_maintenance() -> dict:
         from .services.complaints import housekeeping
 
         done = run_due(conn)
+        from .services.testing_calendar import send_reminders
+
+        done["test_reminders"] = send_reminders(conn)
         return {**done, "emails": send_emails(conn), **housekeeping(conn)}
 
 
@@ -129,6 +135,24 @@ def _make_daily_report(mode: str) -> str:
         return run["title"]
 
 
+def _refresh_sources() -> int:
+    from .services.source_automation import AutoRepo
+
+    with get_pool().connection() as conn:
+        return AutoRepo(conn).refresh_all()
+
+
+async def _source_loop(every: float) -> None:
+    """Schedule seasonal assessments, collect sensor readings and prepare risk results for approval."""
+    await asyncio.sleep(60)
+    while True:
+        try:
+            log.info("water sources refreshed: %s", await asyncio.to_thread(_refresh_sources))
+        except Exception:
+            log.exception("water source refresh failed")
+        await asyncio.sleep(every)
+
+
 async def _daily_report_loop(hour: int, mode: str) -> None:
     """Save one Operations report a day in the report history. Nothing is e-mailed."""
     while True:
@@ -157,6 +181,9 @@ def create_app() -> FastAPI:
     signed_in = [Depends(active_user)]
     for module in (activity, registry, telemetry, quality, incidents, analytics, alerts, agents, reports, certificates, monitoring, maintenance, sla, complaints, hr):
         app.include_router(module.router, dependencies=signed_in)
+    from .api import sources as source_api
+    app.include_router(source_api.router, dependencies=signed_in)
+    app.include_router(location.router, dependencies=signed_in)
     return app
 
 

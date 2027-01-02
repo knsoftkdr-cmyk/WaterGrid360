@@ -1,5 +1,6 @@
 """Database connection pool (psycopg 3) for Supabase Postgres."""
 
+import threading
 from collections.abc import Iterator
 
 from psycopg.rows import dict_row
@@ -8,6 +9,7 @@ from psycopg_pool import ConnectionPool
 from .config import get_settings
 
 _pool: ConnectionPool | None = None
+_pool_lock = threading.Lock()
 
 
 class DatabaseNotConfigured(RuntimeError):
@@ -15,6 +17,14 @@ class DatabaseNotConfigured(RuntimeError):
 
 
 def get_pool() -> ConnectionPool:
+    # one pool per process: without the lock, requests arriving together each open their own
+    if _pool is None:
+        with _pool_lock:
+            return _open_pool()
+    return _pool
+
+
+def _open_pool() -> ConnectionPool:
     global _pool
     if _pool is None:
         settings = get_settings()

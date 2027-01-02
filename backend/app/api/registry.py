@@ -4,7 +4,8 @@ from pydantic import BaseModel, Field
 from ..config import get_settings
 from ..services.registry_repo import RegistryRepo
 from ..services.auth import User
-from .deps import get_registry_repo, require
+from ..services.spatial_risk import SpatialRiskRepo
+from .deps import get_registry_repo, get_spatial_risk_repo, require
 
 router = APIRouter(prefix="/api/v1", tags=["registry"])
 
@@ -36,6 +37,11 @@ class Location(BaseModel):
 @router.get("/map/sites")
 def map_sites(repo: RegistryRepo = Depends(get_registry_repo)) -> list[dict]:
     return repo.map_sites()
+
+
+@router.get("/map/risks")
+def map_risks(repo: SpatialRiskRepo = Depends(get_spatial_risk_repo)) -> dict:
+    return repo.risks()
 
 
 @router.patch("/sites/{code}/location")
@@ -71,3 +77,28 @@ def get_device(code: str, repo: RegistryRepo = Depends(get_registry_repo)) -> di
     if device is None:
         raise HTTPException(status_code=404, detail=f"Device {code} not found")
     return device
+
+
+from .pipelines import router as pipelines_router  # noqa: E402  Task 062
+
+router.include_router(pipelines_router)
+
+from .device_verification import router as device_verification_router  # noqa: E402  Task 066
+
+router.include_router(device_verification_router)
+
+from datetime import date  # noqa: E402  Task 067
+
+from ..services.verification_progress import VerificationProgressRepo  # noqa: E402
+from .deps import get_verification_progress_repo  # noqa: E402
+
+
+@router.get("/map/verification-progress")
+def verification_progress(cutoff: date | None = None,
+                          repo: VerificationProgressRepo = Depends(get_verification_progress_repo)) -> dict:
+    return repo.progress(cutoff)
+
+
+from .topology import router as topology_router  # noqa: E402  Task 069
+
+router.include_router(topology_router)

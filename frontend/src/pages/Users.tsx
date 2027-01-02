@@ -12,6 +12,7 @@ const ROLE_TONE: Record<string, string> = {
   supervisor: 'bg-amber-100 text-amber-800',
   ops_manager: 'bg-red-50 text-red-700',
   admin: 'bg-navy text-white',
+  dtu_officer: 'bg-emerald-50 text-emerald-700',
 }
 const PERM_LABEL: Record<string, string> = {
   'incident.create': 'Raise incidents',
@@ -23,6 +24,8 @@ const PERM_LABEL: Record<string, string> = {
   'quality.acknowledge': 'Acknowledge data issues',
   'quality.manage': 'Assign & resolve data issues',
   'users.manage': 'Manage users',
+  'location.capture': 'Capture site locations',
+  'location.verify': 'Approve / reject site locations',
 }
 const input = 'w-full rounded-lg border border-slate-200 px-3 py-2 text-sm outline-none focus:border-water-400 focus:ring-2 focus:ring-water-200'
 

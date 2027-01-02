@@ -1,9 +1,13 @@
+import { SpareParts } from '../components/SpareParts'
+import { WorkOrderChecklist } from '../components/SopChecklist'
+import { WaterQualityCard, waterQualityOf } from '../components/WaterQualityCard'
 import { ArrowLeft, Camera, CheckCircle2, ClipboardCheck, FileText, Gauge, Link2, MessageSquare, Paperclip, ShieldCheck, StickyNote, X } from 'lucide-react'
 import { useEffect, useState, type ReactNode } from 'react'
 import { Link, useParams } from 'react-router-dom'
 import { incidents, type Incident, type WorkOrder } from '../api'
 import { ago, CATEGORY_LABEL, field, SeverityPill, StatusPill, Stepper } from '../components/incidentUi'
 import { Card, Loading, Notice } from '../components/ui'
+import { AffectedArea } from '../components/Impact'
 import { ClosureCheck } from '../components/ClosureCheck'
 import { AiInvestigation } from '../components/AiInvestigation'
 import { EmergencyCard, EscalationCard } from '../components/Escalation'
@@ -96,6 +100,13 @@ export function IncidentDetail() {
 
       <div className="grid gap-5 xl:grid-cols-3">
         <div className="space-y-5 xl:col-span-2">
+          <AffectedArea incidentRef={i.ref} />
+
+          <WorkOrderChecklist incidentRef={i.ref} />
+
+          <SpareParts query={`incident=${encodeURIComponent(i.ref)}`} request={`incident=${encodeURIComponent(i.ref)}`} />
+
+          <WaterQualityCard incident={i} />
           <Card title="Details">
             <dl className="grid grid-cols-[140px_1fr] gap-x-4 gap-y-2.5 text-[13px]">
               <dt className="text-slate-500">What happened</dt><dd className="whitespace-pre-wrap">{i.description || <span className="text-slate-400">—</span>}</dd>
@@ -209,7 +220,7 @@ export function IncidentDetail() {
                 <div className="mb-2 flex items-center gap-1.5 text-[12px] font-semibold text-violet-700"><ShieldCheck size={14} /> Second-person approval</div>
                 {ownFix && <p className="mb-2 text-[12px] text-violet-700">You sent this fix, so someone else must approve it.</p>}
                 <ClosureCheck incidentRef={i.ref} />
-                <button type="button" disabled={busy || ownFix} onClick={() => act('approve', { note: note.trim() || undefined })} className={`${btn} w-full bg-emerald-600 text-white hover:bg-emerald-700`}>
+                <button type="button" disabled={busy || ownFix || waterQualityOf(i)?.eligible === false} onClick={() => act('approve', { note: note.trim() || undefined })} className={`${btn} w-full bg-emerald-600 text-white hover:bg-emerald-700`}>
                   <CheckCircle2 size={14} className="mr-1 inline" />Approve & close
                 </button>
                 <textarea value={note} onChange={(e) => setNote(e.target.value)} rows={2} placeholder="Reason: needed to send back, or to close without normal readings" className={field} />

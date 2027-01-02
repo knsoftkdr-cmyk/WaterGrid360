@@ -7,6 +7,7 @@ from psycopg.types.json import Jsonb
 
 from .escalation import EscalationRepo, is_equipment_control
 from .incident_flow import SEVERITY_FROM_QUALITY, WorkflowError, plan
+from .nonconformance import closure_blockers, summary
 
 SELECT = """
     select i.id, i.ref, i.title, i.description, i.category, i.severity, i.status,
@@ -79,6 +80,7 @@ class IncidentRepo:
             (row["id"],),
         ).fetchall()
         row["check"] = self._check(row)
+        row["water_quality"] = summary(self.conn, row["id"])
         row["similar"] = self._similar(row)
         row["work_orders"] = self.conn.execute(
             "select id, ref, task, assigned_to, due_at, status, created_by, created_at, done_by, done_at, done_note,"
@@ -202,6 +204,10 @@ class IncidentRepo:
             if action == "approve" and cur["status"] == "pending_approval":
                 from .closure_check import ClosureCheck  # alerts imports this module
                 check = ClosureCheck(self.conn, mode).run(cur["id"])
+            if action == "approve" and cur["status"] == "pending_approval":
+                missing = closure_blockers(self.conn, cur["id"])
+                if missing:
+                    raise WorkflowError(f"Cannot close yet. Still needed: {'; '.join(missing)}")
             step = plan(action, cur["status"], actor,
                         assigned_to=cur["assigned_to"] if action == "acknowledge" else assigned_to,
                         note=note, resolution=resolution, acknowledged_by=cur["acknowledged_by"],

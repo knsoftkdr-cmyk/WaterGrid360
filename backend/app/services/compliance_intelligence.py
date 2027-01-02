@@ -83,11 +83,14 @@ def _water(d: Data, devices: list[dict]) -> list[dict]:
         if not calibrated:
             gaps.append("no approved calibration for the analyser over the period")
         seen = f"{t['out']} of {t['n']} readings outside {limit}" if t["n"] else ""
-        if t["out"]:
+        if t["out"] and calibrated:
             status = BAD
             evidence = "; ".join([f"{seen} (min {t['lo']:.2f}, max {t['hi']:.2f} {unit})", *gaps])
-        elif gaps:
-            status, evidence = UNSURE, "; ".join(gaps)
+        elif gaps or t["out"]:
+            status = UNSURE
+            evidence = "; ".join(([f"{seen}, needs verification"] if t["out"] else []) + gaps)
+            if not t["n"] or not calibrated:
+                evidence = f"Insufficient reliable data: {evidence}"
         else:
             status, evidence = OK, f"All {t['n']} readings within {limit} on every day (online sensor, not a lab result)"
         risk = "high" if t["out"] and (code != "TURBIDITY" or t["hi"] > 5) or code == "CHLORINE" and status != OK else "medium"

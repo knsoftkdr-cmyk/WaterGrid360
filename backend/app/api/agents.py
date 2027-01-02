@@ -4,6 +4,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from pydantic import BaseModel, Field
 
 from ..config import get_settings
+from ..services.leak_findings import findings
 from ..services.conflicts import find_conflicts
 from ..services.emergency import affected_assets, playbook
 from ..services.messages import agent_messages
@@ -245,7 +246,9 @@ def new_distribution_advice(user: User = Depends(require("incident.work")), llm=
 @router.get("/agents/leakage")
 def leakage(conn=Depends(get_conn)) -> dict:
     """Leakage intelligence: balance and night flow checks from fixed rules and the latest saved AI advice."""
-    return {**AgentTools(conn, get_settings().data_mode).leakage_status(), "advice": latest_run(conn, "leakage")}
+    tools = AgentTools(conn, get_settings().data_mode)
+    status = tools.leakage_status()
+    return {**status, **findings(tools, status), "advice": latest_run(conn, "leakage")}
 
 
 @router.post("/agents/leakage")

@@ -5,7 +5,7 @@ The actions come from fixed rules, so they are there at once and without an AI k
 equipment_control needs an authorised person's approval before anyone carries it out.
 """
 from .escalation import is_equipment_control
-from .network_graph import NOTE as NETWORK_UNCONFIRMED
+from .network_graph import NOTE as NETWORK_NOTE
 from .network_graph import network
 
 URGENT = ("critical", "high")
@@ -30,10 +30,10 @@ def affected_assets(conn, incident: dict) -> dict:
         others = conn.execute(
             "select ref, title, severity, status from wg.incident where site_id = %s and id <> %s and status <> 'closed'"
             " order by created_at desc limit 10", (ids["site_id"], ids["id"])).fetchall()
-    downstream = network(incident["site_name"]).get("sends_water_to", []) if incident.get("site_name") else []
+    downstream = network(conn, incident["site_name"]).get("sends_water_to", []) if incident.get("site_name") else []
     return {"site": incident.get("site_name"), "device": incident.get("device_name") or incident.get("device_code"),
             "readings": readings, "open_alerts": alerts, "other_incidents": others, "downstream": downstream,
-            "downstream_note": NETWORK_UNCONFIRMED if downstream else None}
+            "downstream_note": NETWORK_NOTE if downstream else None}
 
 
 def _action(text: str, why: str, priority: str = "soon", equipment: bool = False) -> dict:

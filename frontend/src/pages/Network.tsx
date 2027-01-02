@@ -1,5 +1,6 @@
 // Scheme network diagram (register 096, 109). Links copied from the Mirrant IPS diagram "Copy 3 of SLD 2";
 // confirm them against field records before acceptance.
+import { NetworkAdditions } from '../components/Impact'
 import { useNavigate } from 'react-router-dom'
 import { useLatestIndex } from '../components/process'
 import { Card, Loading, Notice, PageHeader } from '../components/ui'
@@ -100,6 +101,7 @@ export function Network() {
           </svg>
         </div>
       </Card>
+      <div className="mt-5"><NetworkAdditions /></div>
     </>
   )
 }

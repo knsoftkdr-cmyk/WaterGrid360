@@ -100,13 +100,28 @@ def run_due(conn, schedule_id=None) -> dict:
             f" where m.active and m.next_due <= %s and {pending}{one}"
             " on conflict (username, dedupe_key) do nothing returning id",
             [today] * 6 + [today + timedelta(days=DUE_SOON_DAYS), *extra]).fetchall()
-    return {"work_orders": len(made), "notifications": len(told)}
+    reminded = 0
+    if schedule_id is None:
+        from .chlorination import notify as chlorination_notify
+
+        with conn.transaction():
+            reminded = chlorination_notify(conn)
+        from .filters import tick as filter_tick
+
+        filter_tick(conn)
+        from .contracts import tick as contract_tick
+
+        with conn.transaction():
+            reminded += contract_tick(conn)
+    return {"work_orders": len(made), "notifications": len(told) + reminded}
 
 
 def _link(n: dict) -> str:
     """The page an e-mailed notification points to."""
     if n["kind"] in INCIDENT_KINDS and n.get("incident_ref"):
         return f"/incidents/{n['incident_ref']}"
+    if n["kind"] in ("test_due", "test_overdue"):
+        return f"/wtp?tab={'field' if n['title'].startswith('Field') else 'lab'}"
     return f"/incidents?view={'sla' if n['kind'] in SLA_KINDS else 'maintenance'}"
 
 

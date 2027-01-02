@@ -8,11 +8,21 @@ from .config import PROJECT_ROOT
 
 MIGRATIONS_DIR = PROJECT_ROOT / "db" / "migrations"
 
+# Parallel branches reused these numbers, and the files have already run under these names, so they cannot be
+# renamed. Any other shared number is still refused.
+SHARED_NUMBERS = {
+    "0096_sop_purpose.sql",
+    "0096_spare_parts.sql",
+    "0047_shared_crew.sql", "0047_source_risk.sql", "0048_main_corridor.sql", "0048_seasonal_assessment.sql",
+    "0049_rising_main.sql", "0049_source_automation.sql", "0050_distribution_corridor.sql",
+    "0050_location_verification.sql", "0051_asset_share.sql", "0051_pipeline_network.sql",
+}
+
 
 def migration_files(directory: Path = MIGRATIONS_DIR) -> list[Path]:
     files = sorted(p for p in directory.glob("*.sql") if p.name[:4].isdigit())
     prefixes = [p.name[:4] for p in files]
-    if len(prefixes) != len(set(prefixes)):
+    if any(prefixes.count(p.name[:4]) > 1 and p.name not in SHARED_NUMBERS for p in files):
         raise ValueError(f"Duplicate migration number in {directory}")
     return files
 

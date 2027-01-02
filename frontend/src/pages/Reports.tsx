@@ -1,3 +1,4 @@
+import { SpareReports } from '../components/SpareParts'
 import {
   ArrowLeft, BarChart3, CalendarDays, ChevronLeft, ChevronRight, Download, FileSpreadsheet, FileText, Landmark, Lock,
   Printer, Search, Sheet, Waves, Droplets, Info, Wrench, Map as MapIcon, BrainCircuit, ShieldCheck,
@@ -84,7 +85,7 @@ export function Reports() {
   const view = params.get('view') === 'compliance' ? 'compliance' : 'library'
   const tabs = (
     <div className="mb-5 inline-flex gap-1 rounded-xl bg-slate-50 p-1 ring-1 ring-slate-200">
-      {([['library', 'Report library'], ['compliance', 'Compliance']] as const).map(([k, label]) => (
+      {([['library', 'Report library'], ['compliance', 'Compliance']] as const).filter(([k]) => !HIDDEN_TABS.includes(k)).map(([k, label]) => (
         <button key={k} type="button" aria-pressed={view === k} onClick={() => setParams(k === 'library' ? {} : { view: k })}
           className={`rounded-lg px-4 py-2 text-sm font-medium transition ${view === k ? 'bg-water-400 text-navy shadow-sm' : 'text-slate-500 hover:bg-white'}`}>
           {tr(label)}
@@ -129,6 +130,7 @@ function LibraryView({ lib, cat, onCat, onOpen }: { lib: ReportLibrary; cat: num
           {lib.range.last_day && <span className="rounded-full bg-white px-3 py-1 font-medium text-slate-600 ring-1 ring-slate-200">{tr('Data up to')} {nice(lib.range.last_day)}</span>}
         </div>
       </PageHeader>
+      <div className="mb-4"><SpareReports /></div>
 
       <div className="grid gap-6 lg:grid-cols-[290px_1fr]">
         <nav className="h-fit overflow-hidden rounded-lg border border-slate-200 bg-white shadow-sm lg:sticky lg:top-20">
@@ -583,3 +585,8 @@ function TableCard({ t }: { t: ReportTable }) {
     </section>
   )
 }
+
+// Tabs hidden for now. To show one again, put // in front of its line.
+const HIDDEN_TABS: string[] = [
+  'compliance',
+]

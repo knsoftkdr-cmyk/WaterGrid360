@@ -1,3 +1,6 @@
+import { Contractors } from '../components/Contractors'
+import { SopLibrary } from '../components/SopLibrary'
+import { AnnualPlan } from '../components/AnnualPlan'
 import { ClipboardList, Plus, X } from 'lucide-react'
 import { useEffect, useState, type FormEvent } from 'react'
 import { useNavigate, useSearchParams } from 'react-router-dom'
@@ -40,7 +43,7 @@ export function Incidents() {
   const view = (['maintenance', 'sla', 'complaints'] as const).find((v) => v === params.get('view')) ?? 'incidents'
   const views = (
     <div className="mb-5 inline-flex gap-1 rounded-xl bg-slate-50 p-1 ring-1 ring-slate-200">
-      {([['incidents', 'Incidents'], ['maintenance', 'Preventive maintenance'], ['sla', 'SLA'], ['complaints', 'Complaints']] as const).map(([k, label]) => (
+      {([['incidents', 'Incidents'], ['maintenance', 'Preventive maintenance'], ['sla', 'SLA'], ['complaints', 'Complaints']] as const).filter(([k]) => !HIDDEN_TABS.includes(k)).map(([k, label]) => (
         <button key={k} type="button" aria-pressed={view === k} onClick={() => set('view', k === 'incidents' ? null : k)}
           className={`rounded-lg px-4 py-2 text-sm font-medium transition ${view === k ? 'bg-water-400 text-navy shadow-sm' : 'text-slate-500 hover:bg-white'}`}>
           {label}
@@ -74,7 +77,13 @@ export function Incidents() {
       <>
         <PageHeader title="Preventive maintenance" subtitle="Planned work for sites and devices, and what was done on each." />
         {views}
-        <Maintenance />
+        <div role="tablist" className="mb-4 flex gap-1 border-b border-slate-200">
+          {([['', 'Schedules and history'], ['plan', 'Annual Plan'], ['sop', 'SOP Library'], ['amc', 'Contractors & AMC']] as const).map(([tab, label]) => (
+            <button key={label} type="button" role="tab" aria-selected={(params.get('tab') ?? '') === tab} onClick={() => set('tab', tab || null)}
+              className={`min-h-11 px-4 text-sm font-semibold ${(params.get('tab') ?? '') === tab ? 'border-b-2 border-navy text-navy' : 'text-slate-500'}`}>{label}</button>
+          ))}
+        </div>
+        {params.get('tab') === 'amc' ? <Contractors /> : params.get('tab') === 'plan' ? <AnnualPlan /> : params.get('tab') === 'sop' ? <SopLibrary /> : <Maintenance />}
       </>
     )
   }
@@ -271,3 +280,9 @@ function CreateDrawer({ issueId, onClose, onCreated }: { issueId: string | null;
     </div>
   )
 }
+
+// Tabs hidden for now. To show one again, put // in front of its line.
+const HIDDEN_TABS: string[] = [
+  'maintenance',
+  'sla',
+]

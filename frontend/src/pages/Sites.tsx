@@ -1,12 +1,35 @@
+import { ProjectDocuments } from '../components/ProjectDocuments'
 import { LayoutGrid, List, Search } from 'lucide-react'
 import { useState } from 'react'
-import { Link } from 'react-router-dom'
+import { Link, useSearchParams } from 'react-router-dom'
 import { api, qa, type LatestRow } from '../api'
 import { SiteCard } from '../components/SiteCard'
+import { SourceRisk } from '../components/SourceRisk'
 import { FreshDot, Loading, Notice, PageHeader } from '../components/ui'
 import { formatIST, freshness, SITE_TYPE_LABEL, STAGES, timeAgo, useLoad } from '../hooks'
 
+/** The Sites page has two tabs: the site list and the water source risk register. */
 export function Sites() {
+  const [params, setParams] = useSearchParams()
+  const risk = params.get('tab') === 'risk'
+  return (
+    <>
+      <div className="mb-4 flex gap-4 border-b border-slate-200 text-sm font-semibold">
+        {[['Sites', false] as const, ['Source risk', true] as const].filter(([label]) => !HIDDEN_TABS.includes(label)).map(([label, value]) => (
+          <button key={label} type="button" onClick={() => setParams(value ? { tab: 'risk' } : {})}
+            className={`-mb-px border-b-2 px-1 pb-2 ${risk === value ? 'border-water-500 text-ink' : 'border-transparent text-slate-400 hover:text-ink'}`}>
+            {label}
+          </button>
+        ))}
+      </div>
+      {risk ? <SourceRisk /> : <SiteList />}
+
+      <ProjectDocuments />
+    </>
+  )
+}
+
+function SiteList() {
   const sites = useLoad(api.sites, null, 60_000)
   const latest = useLoad(api.latest, null, 60_000)
   const issues = useLoad(() => qa.issues({ status: 'active' }))
@@ -136,3 +159,8 @@ export function Sites() {
     </>
   )
 }
+
+// Tabs hidden for now. To show one again, put // in front of its line.
+const HIDDEN_TABS: string[] = [
+  'Source risk',
+]

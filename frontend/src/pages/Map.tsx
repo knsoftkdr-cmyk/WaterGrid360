@@ -1,11 +1,16 @@
+import { VerificationProgress } from '../components/VerificationProgress'
 import L from 'leaflet'
 import 'leaflet/dist/leaflet.css'
 import { Crosshair, MapPin, X } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { useNavigate } from 'react-router-dom'
-import { gis, type MapSite } from '../api'
+import { Link, useNavigate } from 'react-router-dom'
+import { gis, type MapRisk, type MapSite, type RiskArea, type RiskType } from '../api'
 import { useAuth } from '../auth'
+import { VERIFICATION } from '../components/LocationVerification'
+import { ImpactLayer } from '../components/Impact'
+import { PipelineNetwork } from '../components/PipelineNetwork'
 import { Loading, Notice, PageHeader } from '../components/ui'
+import { RISK_COLOR, RISK_LABEL, riskAreas, riskBadges, riskHtml } from '../riskLayer'
 import { formatIST, freshness, SITE_TYPE_LABEL, timeAgo, useLoad } from '../hooks'
 
 // Status colours (fixed meaning, always paired with a text label in the legend and popup).
@@ -56,17 +61,20 @@ function spread(sites: MapSite[]): Map<string, [number, number]> {
 export function MapPage() {
   const [version, setVersion] = useState(0)
   const res = useLoad(gis.sites, version, 120_000)
+  const risk = useLoad(gis.risks, version, 120_000)
   return (
     <>
       <PageHeader title="Scheme map"
         subtitle="Every site of the scheme on the map, coloured by its current state. Click a site for details." />
       {res.error && <Notice kind="error">{res.error}</Notice>}
-      {!res.data ? <Loading /> : <MapView sites={res.data} onChanged={() => setVersion((v) => v + 1)} />}
+      {!res.data ? <Loading /> : <MapView sites={res.data} risks={risk.data?.risks} areas={risk.data?.areas} riskError={risk.error} onChanged={() => setVersion((v) => v + 1)} />}
     </>
   )
 }
 
-function MapView({ sites, onChanged }: { sites: MapSite[]; onChanged: () => void }) {
+function MapView({ sites, risks, areas, riskError, onChanged }: {
+  sites: MapSite[]; risks?: MapRisk[]; areas?: RiskArea[]; riskError: string | null; onChanged: () => void
+}) {
   const { can } = useAuth()
   const navigate = useNavigate()
   const box = useRef<HTMLDivElement>(null)
@@ -77,6 +85,7 @@ function MapView({ sites, onChanged }: { sites: MapSite[]; onChanged: () => void
   const [picking, setPicking] = useState<MapSite | null>(null)
   const [pick, setPick] = useState<{ lat: string; lon: string }>({ lat: '', lon: '' })
   const [err, setErr] = useState<string | null>(null)
+  const [riskOff, setRiskOff] = useState<RiskType[]>([])
   const pickRef = useRef<MapSite | null>(null)
   pickRef.current = picking
 
@@ -84,6 +93,10 @@ function MapView({ sites, onChanged }: { sites: MapSite[]; onChanged: () => void
   const missing = sites.filter((s) => s.lat == null)
   const pos = useMemo(() => spread(placed), [placed])
   const counts = (Object.keys(STATE) as State[]).map((k) => [k, placed.filter((s) => stateOf(s) === k).length] as const)
+
+  const shown = (risks ?? []).filter((r) => !riskOff.includes(r.type))
+  const siteCount = (t: RiskType) => new Set((risks ?? []).filter((r) => r.type === t).map((r) => r.site_code)).size
+  const unplaced = missing.filter((s) => shown.some((r) => r.site_code === s.code))
 
   // create the map once
   useEffect(() => {
@@ -105,6 +118,9 @@ function MapView({ sites, onChanged }: { sites: MapSite[]; onChanged: () => void
     const m = map.current, g = layer.current
     if (!m || !g) return
     g.clearLayers()
+    // Areas of sites hidden by the Site state filter stay hidden too.
+    const visible = new Set(placed.filter((s) => !hidden.includes(stateOf(s))).map((s) => s.code))
+    riskAreas(areas ?? [], shown.filter((r) => visible.has(r.site_code)), g)
     for (const s of placed) {
       const st = stateOf(s)
       if (hidden.includes(st)) continue
@@ -118,6 +134,8 @@ function MapView({ sites, onChanged }: { sites: MapSite[]; onChanged: () => void
           border:2px ${approx ? 'dashed' : 'solid'} #fff;box-shadow:0 1px 4px rgba(0,0,0,.4);color:#fff;font:600 11px/22px system-ui;
           text-align:center">${LETTER[s.site_type] ?? '•'}</div>`,
       })
+      const mine = shown.filter((r) => r.site_code === s.code)
+      if (mine.length) riskBadges(p, mine).addTo(g)
       const mk = L.marker(p, { icon }).addTo(g)
       const div = document.createElement('div')
       div.style.minWidth = '220px'
@@ -128,20 +146,24 @@ function MapView({ sites, onChanged }: { sites: MapSite[]; onChanged: () => void
         <div style="font-size:12px;color:#334155">Last real data: ${s.last_data_at ? `${formatIST(s.last_data_at)} (${timeAgo(s.last_data_at)})` : 'never'}</div>
         <div style="font-size:12px;color:#334155">Open alerts: <b>${s.open_alerts}</b> · Open incidents: <b>${s.open_incidents}</b></div>
         <div style="font-size:11px;color:${approx ? '#b45309' : '#64748b'};margin-top:6px">Position: ${SOURCE[s.location_source ?? ''] ?? '—'}${s.location_note ? ` — ${s.location_note}` : ''}</div>
-        <div style="margin-top:8px;display:flex;gap:6px">
+        <div style="font-size:11px;margin-top:2px"><span style="color:#64748b">Location verification:</span> <b style="color:${VERIFICATION[s.verification]?.color}">${VERIFICATION[s.verification]?.label ?? '—'}</b></div>
+        ${riskHtml(mine)}
+        <div style="margin-top:8px;display:flex;flex-wrap:wrap;gap:6px">
           <button data-go style="background:#0f2a44;color:#fff;border:0;border-radius:6px;padding:4px 9px;font-size:12px;cursor:pointer">Open site</button>
+          ${can('location.capture') ? '<button data-verify style="border:1px solid #cbd5e1;border-radius:6px;padding:4px 9px;font-size:12px;background:#fff;cursor:pointer">Verify Location</button>' : ''}
           ${can('assets.manage') ? '<button data-fix style="border:1px solid #cbd5e1;border-radius:6px;padding:4px 9px;font-size:12px;background:#fff;cursor:pointer">Correct position</button>' : ''}
         </div>`
       div.querySelector('[data-go]')?.addEventListener('click', () => navigate(`/sites/${s.code}`))
+      div.querySelector('[data-verify]')?.addEventListener('click', () => navigate(`/sites/${s.code}?verify=1`))
       div.querySelector('[data-fix]')?.addEventListener('click', () => { m.closePopup(); startPick(s) })
-      mk.bindPopup(div)
+      mk.bindPopup(div, { maxHeight: 340 })
     }
     if (!fitted.current && placed.length) {
       m.fitBounds(L.latLngBounds(placed.map((s) => pos.get(s.code)!)).pad(0.15))
       fitted.current = true
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [sites, hidden, pos])
+  }, [sites, hidden, pos, risks, areas, riskOff])
 
   // marker for the position being picked
   const pickMarker = useRef<L.CircleMarker | null>(null)
@@ -199,6 +221,22 @@ function MapView({ sites, onChanged }: { sites: MapSite[]; onChanged: () => void
       </div>
 
       <div className="space-y-4">
+        <ImpactLayer map={map} />
+        <PipelineNetwork map={map} sites={sites} />
+        {can('location.verify') && sites.some((s) => s.verification === 'pending') && (
+          <div className="rounded-xl bg-white p-4 shadow-sm ring-1 ring-amber-200">
+            <p className="mb-1 text-[11px] font-semibold uppercase tracking-wide text-amber-600">Locations to review</p>
+            <ul>
+              {sites.filter((s) => s.verification === 'pending').map((s) => (
+                <li key={s.code}>
+                  <Link to={`/sites/${s.code}`} className="flex min-h-10 items-center gap-1.5 text-[12.5px] text-slate-700 underline">
+                    <MapPin size={13} className="text-amber-500" />{s.name}
+                  </Link>
+                </li>
+              ))}
+            </ul>
+          </div>
+        )}
         <div className="rounded-xl bg-white p-4 shadow-sm ring-1 ring-slate-200">
           <p className="mb-2 text-[11px] font-semibold uppercase tracking-wide text-slate-500">Site state</p>
           {counts.map(([k, n]) => (
@@ -210,6 +248,20 @@ function MapView({ sites, onChanged }: { sites: MapSite[]; onChanged: () => void
               <span className="tabular-nums text-slate-500">{n}</span>
             </label>
           ))}
+          <p className="mb-1 mt-3 border-t border-slate-100 pt-3 text-[11px] font-semibold uppercase tracking-wide text-slate-500">Risk type</p>
+          {riskError && <p className="text-[12px] text-red-600">Risks could not be loaded: {riskError}</p>}
+          {(Object.keys(RISK_LABEL) as RiskType[]).map((t) => (
+            <label key={t} className="flex cursor-pointer items-center gap-2 py-0.5 text-[13px]">
+              <input type="checkbox" checked={!riskOff.includes(t)} className="h-3.5 w-3.5 accent-navy"
+                onChange={() => setRiskOff(riskOff.includes(t) ? riskOff.filter((x) => x !== t) : [...riskOff, t])} />
+              <span aria-hidden className={t === 'sensor_data' ? 'w-3 rounded-full text-center text-[9px] font-bold leading-3 text-white' : 'h-1.5 w-3 rounded-full'}
+                style={{ background: RISK_COLOR[t] }}>{t === 'sensor_data' ? '!' : ''}</span>
+              <span className="flex-1 text-slate-700">{RISK_LABEL[t]}</span>
+              <span className="tabular-nums text-slate-500">{risks ? siteCount(t) : '—'}</span>
+            </label>
+          ))}
+          <p className="mt-1 text-[11.5px] text-slate-500">The ring round a site shows its risk types; a faded colour is not confirmed. “!” marks a sensor data issue.</p>
+          {unplaced.length > 0 && <p className="mt-1 text-[11.5px] text-amber-700">At risk but not on the map: {unplaced.map((s) => s.name).join(', ')}</p>}
           <div className="mt-3 border-t border-slate-100 pt-3 text-[11.5px] leading-relaxed text-slate-500">
             <p><b>Letters:</b> I intake · W treatment plant · P pump house · R reservoir · S sump · M bulk meter · O office</p>
             <p className="mt-1"><span className="mr-1 inline-block h-3 w-3 rounded-full border-2 border-dashed border-slate-400 align-middle" /> dashed edge = approximate position (village centre)</p>
@@ -237,11 +289,10 @@ function MapView({ sites, onChanged }: { sites: MapSite[]; onChanged: () => void
               </ul>
             </>
           )}
-          <p className="mt-3 text-[11px] text-slate-400">
-            Pipelines are not drawn yet: Mirrant has no pipeline routes. They will be added from the scheme's engineering drawings.
-          </p>
         </div>
       </div>
+
+      <VerificationProgress />
     </div>
   )
 }

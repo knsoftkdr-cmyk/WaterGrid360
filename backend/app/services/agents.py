@@ -210,8 +210,8 @@ DATA:
 
 NETWORK_NOTE = """
 
-NETWORK LINKS follow (A -> B: A sends water to B), copied from a diagram and not confirmed in the field. When a
-finding may be caused by or affect a linked place, say which place to check next and that the link is unconfirmed.
+NETWORK LINKS follow (A -> B: A sends water to B), taken from verified pipeline records (some may not be mapped yet). When a
+finding may be caused by or affect a linked place, say which place to check next.
 NETWORK LINKS:
 """
 
@@ -312,7 +312,11 @@ class Agent:
     def _system(self, area: str | None = None) -> str:
         """The strict rules plus shared memory, for the advice agents."""
         rules = RULES.format(now=ist(self.tools.data_now())) + self._messages_for(area)
-        rules += NETWORK_NOTE + json.dumps(network()["links"])
+        try:
+            with self.conn.transaction():
+                rules += NETWORK_NOTE + json.dumps(network(self.conn)["links"])
+        except Exception:
+            log.exception("network links could not be read")
         try:
             with self.conn.transaction():
                 memory = self.tools.shared_memory()
@@ -840,7 +844,7 @@ class Agent:
                 kind = g.get("kind") if g.get("kind") in TRIAGE_KINDS else "unknown"
                 groups.append({"title": str(g["title"])[:200], "kind": kind,
                                "root_cause": str(g.get("root_cause", ""))[:600],
-                               "confidence": g.get("confidence") if g.get("confidence") in ("high", "medium", "low") else "medium",
+                               "confidence": g.get("confidence") if g.get("confidence") in ("high", "medium", "low") else "low",
                                "issues": [str(x)[:200] for x in (g.get("issues") or [])[:15]],
                                "evidence": [str(x)[:300] for x in (g.get("evidence") or [])[:5]],
                                "action": str(g.get("action", ""))[:500],
@@ -931,7 +935,7 @@ def clean_suggestion(c: dict | None) -> dict:
         return str(v or "").strip()[:n]
 
     causes = [{"cause": s(x.get("cause"), 300),
-               "likelihood": x.get("likelihood") if x.get("likelihood") in ("high", "medium", "low") else "medium",
+               "likelihood": x.get("likelihood") if x.get("likelihood") in ("high", "medium", "low") else "low",
                "evidence": [s(e, 400) for e in (x.get("evidence") or [])[:6] if s(e)]}
               for x in (c.get("probable_causes") or [])[:3] if isinstance(x, dict) and s(x.get("cause"))]
     work = [{"task": s(x.get("task"), 480), "why": s(x.get("why"), 400)}

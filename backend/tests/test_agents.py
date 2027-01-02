@@ -73,7 +73,7 @@ def test_suggestion_is_parsed_and_trimmed():
                      ' "suggested_work_orders": [{"task": "Check cable", "why": "x"}, {"task": ""}],'
                      ' "data_gaps": [], "extra": "dropped"}\n```')
     c = clean_suggestion(raw)
-    assert c["probable_causes"][0]["likelihood"] == "medium"  # unknown value replaced
+    assert c["probable_causes"][0]["likelihood"] == "low"  # no rating given: never assume a higher one
     assert [w["task"] for w in c["suggested_work_orders"]] == ["Check cable"]
     assert "extra" not in c
     with pytest.raises(AgentError):

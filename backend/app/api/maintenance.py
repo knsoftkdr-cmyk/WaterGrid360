@@ -12,6 +12,8 @@ from ..services.maintenance import InvalidAssignee, MaintenanceError, Maintenanc
 from ..services.maintenance_intelligence import advise, intelligence
 from .agents import get_llm
 from .deps import active_user, get_maintenance_repo, require
+from ..services.rsfp import is_rsfp_schedule
+from ..services.sop import SopRepo
 from .incidents import read_upload
 
 router = APIRouter(prefix="/api/v1/maintenance", tags=["maintenance"])
@@ -127,6 +129,10 @@ def complete(schedule_id: str, body: Completion, user: User = Depends(require("i
     owner = (cur["assigned_to"] or "").lower()
     if owner and owner != user.username.lower() and not user.can("incident.assign"):
         raise HTTPException(403, "Only the assigned person or an engineer can record this work")
+    if is_rsfp_schedule(repo.conn, schedule_id):
+        raise HTTPException(409, "Record this under Water Treatment Plant, Filter Operations, Inspections & Defects")
+    if SopRepo(repo.conn).applicable(schedule_id):
+        raise HTTPException(409, "An approved SOP applies: complete its checklist with this work")
     return _run(lambda: repo.complete(schedule_id, user.username, **body.model_dump()))
 
 
@@ -183,3 +189,42 @@ def notifications(user: User = Depends(active_user),
 def mark_read(user: User = Depends(active_user), repo: MaintenanceRepo = Depends(get_maintenance_repo)) -> dict:
     repo.mark_read(user.username)
     return {"ok": True}
+
+
+from .annual_plan import router as annual_plan_router  # noqa: E402
+
+router.include_router(annual_plan_router)
+
+
+from .sop import router as sop_router  # noqa: E402
+
+router.include_router(sop_router)
+
+
+from .spares import router as spares_router  # noqa: E402
+
+router.include_router(spares_router)
+
+from .contracts import router as contracts_router  # noqa: E402
+
+router.include_router(contracts_router)
+
+from .contracts import router as contracts_router  # noqa: E402
+from .filters import router as filters_router  # noqa: E402
+
+router.include_router(contracts_router)
+router.include_router(filters_router)
+
+
+from .rsfp import router as rsfp_router  # noqa: E402
+
+router.include_router(rsfp_router)
+
+
+from .tank_cleaning import router as tank_cleaning_router  # noqa: E402
+
+router.include_router(tank_cleaning_router)
+
+from .dpr import router as dpr_router  # noqa: E402
+
+router.include_router(dpr_router)

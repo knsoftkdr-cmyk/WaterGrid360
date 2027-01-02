@@ -1,3 +1,5 @@
+import { SopChecklist } from './SopChecklist'
+import { sopApi, type Sheet } from '../sopApi'
 import { useState, type FormEvent, type ReactNode } from 'react'
 import { Link } from 'react-router-dom'
 import { api, maintenance, sla, type MaintenanceHistory, type MaintenanceOutcome, type MaintenanceSchedule, type SlaLevel } from '../api'
@@ -113,6 +115,7 @@ export function Maintenance({ deviceCode }: { deviceCode?: string }) {
                       <td className="px-3 py-2.5">{s.assigned_to ? nameOf(s.assigned_to) : <span className="text-slate-400">unassigned</span>}</td>
                       <td className="py-2.5 text-right whitespace-nowrap">
                         <div className="flex justify-end gap-1.5">
+                          <Link className={secondary} to={`/spares?tab=requests&schedule=${s.id}`}>Request part</Link>
                           {mayRecord(s) && !s.pending_ref && <button type="button" className={secondary} onClick={() => setOpen({ kind: 'done', s })}>Record work</button>}
                           {can('incident.assign') && <>
                             <button type="button" className={secondary} onClick={() => setOpen({ kind: 'edit', s })}>Edit</button>
@@ -287,6 +290,7 @@ function MaintenanceForm({ open, deviceCode, onClose, onSaved }: { open: NonNull
     performed_on: todayIST(), outcome: 'completed' as MaintenanceOutcome, notes: from?.notes ?? '',
   })
   const [files, setFiles] = useState<File[]>([])
+  const [sheets, setSheets] = useState<Sheet[]>([])
   const [busy, setBusy] = useState(false)
   const [err, setErr] = useState<string | null>(null)
   const up = (k: keyof typeof f) => (e: { target: { value: string } }) => setF((x) => ({ ...x, [k]: e.target.value }))
@@ -305,6 +309,7 @@ function MaintenanceForm({ open, deviceCode, onClose, onSaved }: { open: NonNull
       let ref: string | null = null
       if (open.kind === 'new') await maintenance.create({ ...plan, ...where })
       else if (open.kind === 'edit') await maintenance.update(open.s.id, plan)
+      else if (open.kind === 'done' && sheets.length) ref = (await sopApi.completeWork(open.s.id, { ...work, due_on: open.s.next_due, checklists: sheets })).record_ref
       else if (open.kind === 'done') ref = (await maintenance.complete(open.s.id, { ...work, due_on: open.s.next_due })).record_ref
       else ref = (await maintenance.record({ ...work, ...where, title: f.title, component: f.component || undefined })).ref
       onSaved(ref ? await upload(ref, files) : null)
@@ -385,6 +390,7 @@ function MaintenanceForm({ open, deviceCode, onClose, onSaved }: { open: NonNull
             {Object.entries(OUTCOME).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
           </select>
         </label>
+        {open.kind === 'done' && <div className="sm:col-span-2"><SopChecklist scheduleId={open.s.id} onChange={setSheets} /></div>}
         <label className="sm:col-span-2">What was done or found
           <textarea required minLength={10} maxLength={2000} rows={3} value={f.notes} onChange={up('notes')} className={field} />
         </label>

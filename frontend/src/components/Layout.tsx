@@ -1,3 +1,4 @@
+import { Package } from 'lucide-react'
 import { AlertToasts } from './AlertToasts'
 import {
   AlertOctagon, AlertTriangle, Factory, Waves, CalendarDays, ChevronDown, ChevronRight, ClipboardList, Clock, Cpu, Database, Home,
@@ -13,6 +14,7 @@ import { ChangePassword } from '../pages/Login'
 import { AskWaterGrid } from './AskWaterGrid'
 import { ErrorBoundary } from './ErrorBoundary'
 import { LanguageMenu } from './LanguageMenu'
+import { LocationSync } from './LocationVerification'
 import { tr } from '../i18n'
 import { formatIST, freshness, setDataNow, useLoad, useLoadingCount } from '../hooks'
 
@@ -44,6 +46,7 @@ const GROUPS: { title: string; items: Item[] }[] = [
     title: 'Operations',
     items: [
       { to: '/alerts', label: 'Alerts', icon: <Bell size={18} />, badge: 'alerts' },
+      { to: '/spares', label: 'Spare Parts', icon: <Package size={18} /> },
       { to: '/incidents', label: 'Incidents', icon: <ClipboardList size={18} /> },
     ],
   },
@@ -339,6 +342,7 @@ export function Layout() {
                   className="w-56 rounded-full border border-slate-200 py-1.5 pl-8 pr-3 text-[13px] outline-none transition-[width] focus:w-72 focus:border-water-400 focus:ring-4 focus:ring-water-400/15" />
               </form>
             </div>
+            <LocationSync />
             <div key={`${pathname}|${asOf ?? ''}`} className="animate-fade-up px-5 py-6 lg:px-7">
               <ErrorBoundary label="Page" resetKey={pathname}><Outlet /></ErrorBoundary>
             </div>

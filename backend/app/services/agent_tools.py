@@ -499,11 +499,13 @@ class AgentTools:
             change = hours_to_low = None
             if state in ("ok", "low", "overflow"):
                 old = self.conn.execute(
-                    """select value from wg.observation where tag_num = %s and ts <= %s and ts > %s
+                    """select value, ts from wg.observation where tag_num = %s and ts <= %s and ts > %s
                        and quality & %s = 0 order by ts desc limit 1""",
                     (r["num"], r["ts"] - timedelta(hours=6), r["ts"] - timedelta(hours=30), BAD_BITS)).fetchone()
                 if old:
-                    change = round(value - float(old["value"]), 2)
+                    # the earlier reading may be well over 6 hours old: use the real time between the two
+                    hours = (r["ts"] - old["ts"]).total_seconds() / 3600
+                    change = round((value - float(old["value"])) * 6 / hours, 2)
                     if change < -0.05 and value > low:
                         hours_to_low = round((value - low) / (-change / 6), 1)
             tanks.append({"site": r["site"], "name": r["name"], "tag": r["tag"], "unit": r["unit"],
@@ -538,6 +540,14 @@ class AgentTools:
                              "unit": r["unit"], "value": _num(value), "at": ist(r["ts"]), "state": state,
                              "low_limit": low, "high_limit": high,
                              "min_24h": _num(day["mn"]) if day else None, "max_24h": _num(day["mx"]) if day else None})
+        from .analyser_monitor import status as analyser_status
+
+        checked = {a["num"]: a for a in analyser_status(self.conn, now=now)}
+        for r, row in zip(readings, rows):
+            a = checked.get(row["num"])
+            if a:
+                r.update(calibration=a["calibration"], confirmed_violation=a["limit"] == "violation",
+                         needs_verification=a["limit"] == "needs_verification" or a["to_verify"])
         order = ["outside", "check_sensor", "no_recent_data", "ok", "raw"]
         readings.sort(key=lambda x: order.index(x["state"]))
         return {"data_as_of": ist(now), "readings": readings}
@@ -803,7 +813,7 @@ class AgentTools:
                 "work_orders": [{**w, "task": person_text(w["task"]), "done_note": person_text(w["done_note"])} for w in wos]}
 
     def network_links(self, place: str = "") -> dict:
-        return network(str(place))
+        return network(self.conn, str(place))
 
     def quality_issues(self, site_code: str | None = None) -> dict:
         where, args = ["q.status <> 'resolved'"], []

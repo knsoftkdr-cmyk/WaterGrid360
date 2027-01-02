@@ -136,4 +136,9 @@ def import_manifest(conn, root: Path, dry_run: bool = False, log: Callable[[dict
         r = import_one(conn, root / m["folder"] / f["file"], f["device"], f["tag"], m["exported"], dry_run)
         log(r)
         out.append(r)
+    if not dry_run:
+        from .analyser_monitor import run as monitor_analysers
+
+        monitor_analysers(conn)
+        conn.commit()
     return out

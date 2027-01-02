@@ -221,6 +221,14 @@ export const TE_MORE: Record<string, string> = {
   'Give them a temporary password. They will be signed out and must choose a new one at next sign-in. This also unlocks the account.':
     'తాత్కాలిక పాస్‌వర్డ్ ఇవ్వండి. వారు సైన్ అవుట్ అయి, తర్వాతి సైన్ ఇన్‌లో కొత్తది ఎంచుకోవాలి. ఇది ఖాతా లాక్‌ను కూడా తీసేస్తుంది.',
   'e.g. K. Ravi Kumar': 'ఉదా. కె. రవి కుమార్', 'e.g. ravi.k': 'ఉదా. ravi.k',
+  // location verification
+  'Verify Location': 'స్థానాన్ని ధృవీకరించండి', 'Location verification': 'స్థాన ధృవీకరణ', 'Location verification:': 'స్థాన ధృవీకరణ:',
+  'Not Verified': 'ధృవీకరించలేదు', Verified: 'ధృవీకరించబడింది',
+  'Take photo': 'ఫోటో తీయండి', 'Upload photo': 'ఫోటో అప్‌లోడ్ చేయండి', 'Submit for review': 'సమీక్షకు పంపండి',
+  'Read GPS again': 'GPS మళ్లీ చదవండి', 'Reading GPS. Stand at the asset.': 'GPS చదువుతోంది. ఆస్తి వద్ద నిలబడండి.',
+  Accuracy: 'ఖచ్చితత్వం', 'Note (optional)': 'గమనిక (ఐచ్ఛికం)', 'Waiting to send': 'పంపడానికి వేచి ఉంది', 'Send now': 'ఇప్పుడే పంపండి',
+  'Locations to review': 'సమీక్షించవలసిన స్థానాలు',
+  'Saved on this phone. It will be sent when there is internet.': 'ఈ ఫోన్‌లో భద్రపరచబడింది. ఇంటర్నెట్ వచ్చినప్పుడు పంపబడుతుంది.',
   'Report library': 'నివేదికల జాబితా', 'Compliance': 'నిబంధనల పాటింపు', 'Compliance intelligence': 'నిబంధనల పాటింపు విశ్లేషణ',
   'Compliant': 'నిబంధనలకు అనుగుణం', 'Non-compliant': 'నిబంధనలకు విరుద్ధం', 'Needs verification': 'ధృవీకరణ అవసరం', 'Get AI risk analysis': 'AI ప్రమాద విశ్లేషణ పొందండి',
   'Service history': 'సర్వీస్ చరిత్ర', 'Record service': 'సర్వీస్ నమోదు చేయండి', 'AI maintenance intelligence': 'AI నిర్వహణ విశ్లేషణ',

@@ -96,6 +96,13 @@ def get_incident_repo(request: Request):
         yield IncidentRepo(conn)
 
 
+def get_location_repo(request: Request):
+    from ..services.location_verification import LocationRepo
+
+    with tenant_conn(request) as conn:
+        yield LocationRepo(conn)
+
+
 # ---- login -----------------------------------------------------------------------------------------
 
 
@@ -156,3 +163,31 @@ def get_certificate_repo(request: Request):
 
     with tenant_conn(request) as conn:
         yield CertificateRepo(conn)
+
+
+def get_source_repo(request: Request):
+    from ..services.source_risk import SourceRepo
+
+    with tenant_conn(request) as conn:
+        yield SourceRepo(conn)
+
+
+def get_spatial_risk_repo(request: Request):
+    from ..services.spatial_risk import SpatialRiskRepo
+
+    with tenant_conn(request) as conn:
+        yield SpatialRiskRepo(conn, get_settings().data_mode)
+
+
+def get_device_verification_repo(request: Request):
+    from ..services.device_verification import DeviceVerificationRepo
+
+    with tenant_conn(request) as conn:
+        yield DeviceVerificationRepo(conn)
+
+
+def get_verification_progress_repo(request: Request):
+    from ..services.verification_progress import VerificationProgressRepo
+
+    with tenant_conn(request) as conn:
+        yield VerificationProgressRepo(conn)

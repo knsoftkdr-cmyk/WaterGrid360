@@ -1,7 +1,10 @@
+import { TankCleaning } from '../components/TankCleaning'
+import { AnalyserStatus } from '../components/AnalyserStatus'
 import { ArrowLeft } from 'lucide-react'
 import { useEffect, useMemo, useState } from 'react'
 import { Link, useParams } from 'react-router-dom'
 import { api, type DeviceRow, type TagRow } from '../api'
+import { LocationVerification } from '../components/LocationVerification'
 import { TagTile } from '../components/TagTile'
 import { TrendChart } from '../components/TrendChart'
 import { Badge, Card, FreshDot, Loading, Notice, PageHeader } from '../components/ui'
@@ -88,7 +91,13 @@ export function SiteDetail() {
   const [deviceCode, setDeviceCode] = useState<string | null>(null)
 
   if (site.loading && !site.data) return <Loading />
-  if (site.error) return <Notice kind="error">{site.error}</Notice>
+  // a site never opened before cannot be shown offline, but its location can still be captured
+  if (site.error) return (
+    <>
+      <Notice kind="error">{site.error}</Notice>
+      {!navigator.onLine && <div className="mt-4"><LocationVerification key={code} code={code} name={sites.data?.find((x) => x.code === code)?.name ?? code} /></div>}
+    </>
+  )
   const s = site.data!
   const device = s.devices.find((d) => d.code === deviceCode) ?? s.devices[0]
   const lastAt = sites.data?.find((x) => x.code === s.code)?.last_data_at ?? null
@@ -114,6 +123,12 @@ export function SiteDetail() {
           {lastAt && <span className="hidden text-xs text-slate-400 sm:inline">· {formatIST(lastAt)}</span>}
         </div>
       </PageHeader>
+
+      <AnalyserStatus key={`q-${s.code}`} site={s.code} />
+
+      <TankCleaning key={`clean-${s.code}`} site={s.code} />
+
+      <LocationVerification key={s.code} code={s.code} name={s.name} />
 
       {s.devices.length > 1 && (
         <div className="mb-5 flex flex-wrap gap-2">

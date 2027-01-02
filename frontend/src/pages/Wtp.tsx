@@ -1,6 +1,10 @@
+import { FilterOps } from '../components/FilterOps'
 import { QualityCard, TreatmentCard } from '../components/AiCards'
 import { Activity, ArrowRight, Droplets, FlaskConical, Gauge, Zap } from 'lucide-react'
-import { Link, useNavigate } from 'react-router-dom'
+import { Link, useNavigate, useSearchParams } from 'react-router-dom'
+import { Laboratory } from '../components/Laboratory'
+import { Chlorination } from '../components/Chlorination'
+import { FieldTesting } from '../components/FieldTesting'
 import { api } from '../api'
 import { MultiTrend } from '../components/MultiTrend'
 import { DEEP, Legend, MeterSym, NAVY, Pipe, PumpSym, pumpState, PUMP_COLOR, PUMP_WORD, Readout, SchematicFrame, TankSym, useLatestIndex, WATER } from '../components/process'
@@ -18,6 +22,22 @@ const CWPH_PUMPS = [1, 2, 3, 4, 5]
 const PUMP_X = [1090, 990, 890, 790, 690]
 
 export function Wtp() {
+  const [params, setParams] = useSearchParams()
+  const tab = params.get('tab') ?? 'plant'
+  return (
+    <>
+      <div role="tablist" className="mb-4 flex gap-1 border-b border-slate-200">
+        {[['plant', 'Plant'], ['lab', 'Laboratory testing'], ['field', 'Field testing']].map(([key, label]) => (
+          <button key={key} role="tab" type="button" aria-selected={tab === key} onClick={() => setParams(key === 'plant' ? {} : { tab: key })}
+            className={`min-h-11 px-4 text-sm font-semibold ${tab === key ? 'border-b-2 border-navy text-navy' : 'text-slate-500'}`}>{label}</button>
+        ))}
+      </div>
+      {tab === 'lab' ? <Laboratory /> : tab === 'field' ? <FieldTesting /> : <Plant />}
+    </>
+  )
+}
+
+function Plant() {
   const L = useLatestIndex()
   const nav = useNavigate()
   const go = (d: string) => () => nav(`/devices/${d}`)
@@ -53,6 +73,7 @@ export function Wtp() {
           Pumping stations <ArrowRight size={14} />
         </Link>
       </PageHeader>
+
 
       <div className="mb-5 grid grid-cols-2 gap-4 md:grid-cols-3 2xl:grid-cols-6">
         <Kpi icon={<Droplets size={13} />} label="Raw water in" value={<AnimatedValue value={intakeFlow || inletFlow} unit="m3/h" />} hint="intake well meters" />
@@ -249,6 +270,10 @@ export function Wtp() {
       <TreatmentCard />
 
       <QualityCard />
+
+      <Chlorination site="WTP-BALAPPAKONA" />
+
+      <FilterOps site="WTP-BALAPPAKONA" />
 
       <Card className="mt-5" title="Plant trends">
         {plantTags.data

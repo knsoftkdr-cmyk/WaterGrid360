@@ -1,7 +1,9 @@
+import { SpareParts } from '../components/SpareParts'
 import { ArrowLeft, ChevronDown, Info, MapPin, Plus } from 'lucide-react'
 import { useEffect, useMemo, useState, type ReactNode } from 'react'
 import { Link, useParams, useSearchParams } from 'react-router-dom'
 import { api, qa, type DeviceListRow, type TagRow } from '../api'
+import { AssetVerification } from '../components/AssetVerification'
 import { Maintenance } from '../components/Maintenance'
 import { MeterCertificate } from '../components/MeterCertificate'
 import { LiveNtuChart } from '../components/LiveNtuChart'
@@ -266,6 +268,11 @@ export function DeviceDetail() {
       )}
 
       {tags.data?.some((t) => t.quantity === 'turbidity') && <LiveNtuChart key={d.code} deviceCode={d.code} tagCode={tags.data.find((t) => t.quantity === 'turbidity')!.code} />}
+
+
+      <div className="mb-5"><SpareParts title="Spare parts and replacement history" query={`device=${encodeURIComponent(d.code)}`} request={`device=${encodeURIComponent(d.code)}`} /></div>
+
+      <AssetVerification key={`verify-${d.code}`} code={d.code} />
 
       <MeterCertificate key={d.code} code={d.code} />
 
