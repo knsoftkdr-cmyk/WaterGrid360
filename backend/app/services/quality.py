@@ -58,8 +58,13 @@ class QualityEngine:
         self.counts: dict[str, int] = {}
 
     # -- helpers
+    def _param(self, rule: str, key: str, default: float) -> float:
+        return ((self.rules.get(rule) or {}).get("params") or {}).get(key, default)
+
     def _issue(self, rule: str, fingerprint: str, started, ended, detail: dict, tag_id=None, device_id=None,
                severity: str | None = None) -> None:
+        if rule not in self.rules:      # switched off
+            return
         sev = severity or self.rules[rule]["severity"]
         row = self.conn.execute(
             """
@@ -105,7 +110,7 @@ class QualityEngine:
             }, tag_id=r["id"])
 
     def rate_spike(self) -> None:
-        frac = self.rules["RATE_SPIKE"]["params"].get("fraction_of_span", 0.5)
+        frac = self._param("RATE_SPIKE", "fraction_of_span", 0.5)
         rows = self.conn.execute(
             """
             with x as (
@@ -125,7 +130,7 @@ class QualityEngine:
                         {"jumps": r["n"], "biggest_jump": r["biggest"]}, tag_id=r["id"])
 
     def flatline(self) -> None:
-        hours = self.rules["FLATLINE"]["params"].get("min_hours", 12)
+        hours = self._param("FLATLINE", "min_hours", 12)
         rows = self.conn.execute(
             """
             with x as (
@@ -141,7 +146,7 @@ class QualityEngine:
             )
             select t.id, t.quantity, r.st, r.en, r.v, extract(epoch from r.en - r.st) / 3600 h
             from runs r join wg.tag t on t.num = r.tag_num
-            where r.en - r.st >= make_interval(hours => %s)
+            where r.en - r.st >= make_interval(secs => %s * 3600)
               and not (t.quantity = 'flow_rate' and r.v = 0)   -- idle line at zero flow is normal
             order by t.id, h desc
             """,
@@ -159,7 +164,7 @@ class QualityEngine:
 
     def missing(self) -> None:
         """Gaps between stored rows. Storage keeps a heartbeat every 15 min, so a longer gap is missing data."""
-        min_gap = self.rules["MISSING"]["params"].get("min_gap_minutes", 30)
+        min_gap = self._param("MISSING", "min_gap_minutes", 30)
         self.conn.execute("delete from wg.tag_quality_summary")
         rows = self.conn.execute(
             """
@@ -169,7 +174,7 @@ class QualityEngine:
                 where t.kind not in ('hourly_total', 'daily_total')
             ), s as (
                 select tag_num, min(ts) first_ts, max(ts) last_ts,
-                       count(*) filter (where nx - ts > make_interval(mins => %s)) gaps,
+                       count(*) filter (where nx - ts > make_interval(secs => %s * 60)) gaps,
                        coalesce(sum(extract(epoch from nx - ts) - 30) filter (where nx - ts > interval '16 minutes'), 0) missing_s,
                        max(nx - ts) longest
                 from x group by tag_num
@@ -219,7 +224,7 @@ class QualityEngine:
                         {"decreases": r["n"], "biggest_drop": r["biggest_drop"]}, tag_id=r["id"])
 
     def comm_loss(self) -> None:
-        silence = timedelta(minutes=self.rules["COMM_LOSS"]["params"].get("max_silence_minutes", 60))
+        silence = timedelta(minutes=self._param("COMM_LOSS", "max_silence_minutes", 60))
         for d in self.conn.execute(
             """
             select d.id, d.code, d.name, max(tl.ts) last_ts
@@ -252,7 +257,7 @@ class QualityEngine:
             if d["last_known"] and d["last_known"] + timedelta(days=d["calibration_interval_days"]) < self.as_of.date():
                 self._issue("CAL_EXPIRED", f"CAL|{d['id']}", self.as_of, None, {
                     "last_known_calibration": d["last_known"], "interval_days": d["calibration_interval_days"],
-                }, device_id=d["id"], severity=self.rules["CAL_EXPIRED"]["severity"])
+                }, device_id=d["id"])
             else:
                 self._issue("CAL_UNKNOWN", f"CAL|{d['id']}", self.as_of, None, {
                     "last_known_calibration": d["last_known"],
@@ -275,9 +280,20 @@ class QualityEngine:
                 "batch_id": r["batch_id"],
             }, tag_id=r["tag_id"])
 
+    def duplicates(self) -> None:
+        """Files where the same time appears more than once. Conflicting values raise the severity."""
+        for b in self.conn.execute(
+            "select id, file_name, tag_id, rows_duplicate, rows_conflict, first_ts, last_ts from wg.import_batch "
+            "where rows_duplicate > 0 and status = 'done'"
+        ).fetchall():
+            self._issue("DUPLICATE_ROW", f"DUPLICATE_ROW|{b['id']}", b["first_ts"] or self.as_of, b["last_ts"], {
+                "file": b["file_name"], "repeated_rows": b["rows_duplicate"], "different_values": b["rows_conflict"],
+                "kept": "the last row of each time",
+            }, tag_id=b["tag_id"], severity="warning" if b["rows_conflict"] else None)
+
     def cross_sensor(self) -> None:
         """Pump running with no flow, or flow with all pumps stopped, for >= min_minutes."""
-        min_minutes = self.rules["CROSS_SENSOR_MISMATCH"]["params"].get("min_minutes", 30)
+        min_minutes = self._param("CROSS_SENSOR_MISMATCH", "min_minutes", 30)
         devices = self.conn.execute(
             """
             select d.id, array_agg(t.num) filter (where t.code ~ '^P\\d_STATUS$') pumps,
@@ -356,7 +372,7 @@ class QualityEngine:
             return {"as_of": None, "note": "no observations"}
         with self.conn.transaction():
             for check in (self.out_of_range, self.rate_spike, self.flatline, self.missing, self.counter_reset,
-                          self.comm_loss, self.calibration, self.rejected_rows, self.cross_sensor):
+                          self.comm_loss, self.calibration, self.rejected_rows, self.duplicates, self.cross_sensor):
                 check()
             from .analyser_monitor import flag_suspicious
 
@@ -371,3 +387,22 @@ class QualityEngine:
                 (ENGINE_VERSION, json.dumps({"as_of": self.as_of, "issues": self.counts, "cleared": cleared}, default=str)),
             )
         return {"as_of": self.as_of, "issues": self.counts, "auto_resolved": cleared}
+
+
+def run_if_needed(conn, force: bool = False) -> dict:
+    """Run the checks when data or a rule changed since the last run. Several servers share one database, so a lock
+    makes sure only one of them runs the checks at a time."""
+    if not conn.execute("select pg_try_advisory_xact_lock(7360, 6) ok").fetchone()["ok"]:
+        return {"skipped": "already running"}
+    if not force:
+        new = conn.execute(
+            """with last as (select max(at) t from wg.audit_log where entity = 'quality' and action = 'evaluate')
+               select last.t is null
+                   or exists (select 1 from wg.import_batch where finished_at > last.t)
+                   or exists (select 1 from wg.rejected_row where resolved_at > last.t)
+                   or exists (select 1 from wg.tag_latest where updated_at > last.t)
+                   or exists (select 1 from wg.rule_history where domain = 'quality' and valid_from > last.t) as needed
+               from last""").fetchone()["needed"]
+        if not new:
+            return {"skipped": "nothing new"}
+    return QualityEngine(conn).run()

@@ -5,10 +5,12 @@ from datetime import date, datetime, timedelta, timezone
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
+from starlette.concurrency import run_in_threadpool
 
 from ..services.auth import User
 from ..services.certificate_repo import CertificateRepo, DuplicateCertificate
 from .deps import get_certificate_repo, require
+from .incidents import check_file
 
 router = APIRouter(prefix="/api/v1", tags=["certificates"])
 MAX_PDF = 8 * 1024 * 1024
@@ -54,6 +56,7 @@ async def upload_certificate(
         raise HTTPException(422, "The file is empty")
     if not data.startswith(b"%PDF-"):
         raise HTTPException(415, "The file is not a valid PDF")
+    await run_in_threadpool(check_file, bytes(data), "application/pdf", name)
     try:
         return repo.add(_device(repo, code), user.username, {
             "serial_number": serial_number, "certificate_number": certificate_number,

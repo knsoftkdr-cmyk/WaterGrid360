@@ -128,9 +128,12 @@ class ParsedFile:
     rows_bad: int
     rejected: list[tuple[int, str, str]]  # (line number, raw line, reason code)
     size: int = 0
+    duplicates: int = 0        # rows whose time was already in the file; the last one is kept
+    conflicts: int = 0         # of those, rows that carried another value
 
 
-def parse_file(path: Path | str) -> ParsedFile:
+def parse_file(path: Path | str, latest: datetime | None = None) -> ParsedFile:
+    """Rows later than `latest` are rejected as FUTURE_TIMESTAMP."""
     data = Path(path).read_bytes()
     text = data.decode("utf-8-sig")
     header = text.split("\n", 1)[0]
@@ -139,7 +142,7 @@ def parse_file(path: Path | str) -> ParsedFile:
     next(reader, None)
     by_ts: dict[datetime, float] = {}
     rejected: list[tuple[int, str, str]] = []
-    read = 0
+    read = duplicates = conflicts = 0
     for rec in reader:
         if not rec or not any(c.strip() for c in rec):
             continue
@@ -156,9 +159,16 @@ def parse_file(path: Path | str) -> ParsedFile:
         if value is None:
             rejected.append((line_no, sep.join(rec), "NULL_VALUE"))
             continue
+        if latest is not None and ts > latest:
+            rejected.append((line_no, sep.join(rec), "FUTURE_TIMESTAMP"))
+            continue
+        if ts in by_ts:
+            duplicates += 1
+            conflicts += by_ts[ts] != value
         by_ts[ts] = value
     rows = sorted(by_ts.items())
-    return ParsedFile(hashlib.sha256(data).hexdigest(), rows, read, len(rejected), rejected, len(data))
+    return ParsedFile(hashlib.sha256(data).hexdigest(), rows, read, len(rejected), rejected, len(data),
+                      duplicates, conflicts)
 
 
 def compress(rows: list[tuple[datetime, float]], heartbeat: timedelta = HEARTBEAT) -> list[tuple[datetime, float]]:

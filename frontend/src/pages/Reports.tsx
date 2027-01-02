@@ -12,6 +12,7 @@ import {
   reportLibrary, type LibraryCategory, type LibraryReport, type ReportCell, type ReportChart, type ReportFormat,
   type ReportLibrary, type ReportQuery, type ReportResult, type ReportTable,
 } from '../api'
+import { FreezeButton, LineagePanel, Snapshots } from '../components/Lineage'
 import { ComplianceIntelligence } from '../components/ComplianceIntelligence'
 import { ChartSkeleton, Loading, Notice, PageHeader } from '../components/ui'
 import { useLoad } from '../hooks'
@@ -107,6 +108,7 @@ export function Reports() {
       {tabs}
       <LibraryView lib={data} cat={Number(params.get('c')) || 1}
         onCat={(c) => setParams({ c: String(c) })} onOpen={(r) => setParams({ c: String(r.category), r: r.id })} />
+      <Snapshots />
     </>
   )
 }
@@ -232,6 +234,7 @@ function ReportView({ lib, report, onBack }: { lib: ReportLibrary; report: Libra
   const [site, setSite] = useState('')
   const [busy, setBusy] = useState<string | null>(null)
   const [failed, setFailed] = useState<string | null>(null)
+  const [trace, setTrace] = useState<string | null>(null)   // the clicked row, '' = the whole report
 
   const span = daysBetween(period.start, period.end)
   const invalid = period.end < period.start ? 'The end date is before the start date.'
@@ -275,6 +278,8 @@ function ReportView({ lib, report, onBack }: { lib: ReportLibrary; report: Libra
           <ExportButton icon={<FileSpreadsheet size={16} />} label="Excel" busy={busy === 'xlsx'} disabled={!!invalid || !!busy} onClick={() => run('xlsx')} />
           <ExportButton icon={<Sheet size={16} />} label="CSV" busy={busy === 'csv'} disabled={!!invalid || !!busy} onClick={() => run('csv')} />
           <ExportButton icon={<Printer size={16} />} label="Print" busy={busy === 'print'} disabled={!!invalid || !!busy} onClick={() => run('print')} />
+          <ExportButton icon={<Info size={16} />} label={tr('Sources')} busy={false} disabled={!!invalid} onClick={() => setTrace('')} />
+          <FreezeButton key={JSON.stringify(query)} reportId={report.id} query={query} disabled={!!invalid || !!busy} />
         </div>
       </div>
 
@@ -287,7 +292,8 @@ function ReportView({ lib, report, onBack }: { lib: ReportLibrary; report: Libra
       {!invalid && !result.data && result.loading && <PreviewSkeleton />}
       {!invalid && result.data && (
         <div className={result.loading ? 'loading-dim' : ''}>
-          <Preview r={result.data} />
+          {trace !== null && <div className="mb-5"><LineagePanel key={trace} reportId={report.id} query={query} period={period} focus={trace} onClose={() => setTrace(null)} /></div>}
+          <Preview r={result.data} onTrace={(row) => { setTrace(row); window.scrollTo({ top: 0, behavior: 'smooth' }) }} />
         </div>
       )}
     </div>
@@ -300,7 +306,7 @@ function ExportButton({ icon, label, onClick, busy, disabled, primary = false }:
       className={`inline-flex items-center gap-2 rounded-lg px-3.5 py-2 text-sm font-semibold shadow-sm transition disabled:cursor-not-allowed disabled:opacity-50 ${primary ? 'bg-water-600 text-white hover:bg-water-700' : 'bg-white text-slate-700 ring-1 ring-slate-200 hover:bg-slate-50'}`}>
       {busy ? <span className={`h-4 w-4 animate-spin rounded-full border-2 ${primary ? 'border-white/40 border-t-white' : 'border-slate-200 border-t-water-600'}`} /> : icon}
       {label === 'Print' ? tr('Print') : label}
-      {label !== 'Print' && !busy && <Download size={13} className="opacity-60" />}
+      {['PDF', 'Excel', 'CSV'].includes(label) && !busy && <Download size={13} className="opacity-60" />}
     </button>
   )
 }
@@ -412,7 +418,7 @@ const KPI_TONE: Record<string, { bar: string; text: string }> = {
   neutral: { bar: 'bg-water-400', text: 'text-slate-900' },
 }
 
-function Preview({ r }: { r: ReportResult }) {
+function Preview({ r, onTrace }: { r: ReportResult; onTrace: (row: string) => void }) {
   return (
     <div className="space-y-5">
       <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-slate-500">
@@ -457,7 +463,7 @@ function Preview({ r }: { r: ReportResult }) {
 
       {r.chart && r.chart.rows.length > 0 && <ChartCard chart={r.chart} />}
 
-      {r.tables.map((t) => <TableCard key={t.title} t={t} />)}
+      {r.tables.map((t) => <TableCard key={t.title} t={t} onTrace={onTrace} />)}
 
       <div className="rounded-lg border border-slate-200 bg-white px-5 py-4 text-sm shadow-sm">
         <h3 className="mb-2 text-[12px] font-semibold uppercase tracking-wider text-slate-500">{tr('Notes and verification')}</h3>
@@ -525,7 +531,7 @@ function ChartCard({ chart }: { chart: ReportChart }) {
 
 const PAGE_ROWS = 100
 
-function TableCard({ t }: { t: ReportTable }) {
+function TableCard({ t, onTrace }: { t: ReportTable; onTrace: (row: string) => void }) {
   const [all, setAll] = useState(false)
   const rows = all ? t.rows : t.rows.slice(0, PAGE_ROWS)
   const first = t.columns[0]?.key
@@ -560,7 +566,7 @@ function TableCard({ t }: { t: ReportTable }) {
                         const tone = !c.num && typeof v === 'string' && ['status', 'verdict', 'action', 'priority'].includes(c.key) ? toneFor(v) : ''
                         return (
                           <td key={c.key} className={`px-3 py-2 ${c.num ? 'text-right tabular-nums' : ''} ${v === null ? 'text-slate-300' : 'text-slate-700'} ${tone && `font-medium ${tone}`} ${i === 0 ? `sticky left-0 font-medium ${total ? 'bg-water-50' : 'bg-inherit'}` : ''}`}>
-                            {fmt(v)}
+                            {i === 0 ? <button type="button" title={tr('See the source of this row')} className="text-left hover:text-water-600 hover:underline" onClick={() => onTrace(total ? '' : t.columns.filter((x) => !x.num).map((x) => r[x.key] ?? '').join(' '))}>{fmt(v)}</button> : fmt(v)}
                           </td>
                         )
                       })}

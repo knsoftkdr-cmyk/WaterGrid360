@@ -10,7 +10,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from . import __version__
 from .api import (
     activity, agents, alerts, analytics, auth, certificates, health, hr,
-    complaints, incidents, maintenance, monitoring, public, sla, quality, registry, reports, telemetry,
+    complaints, incidents, maintenance, monitoring, platform, public, sla, quality, registry, reports, telemetry,
 )
 from .api import location
 from .api.deps import active_user
@@ -31,6 +31,8 @@ async def lifespan(_app: FastAPI):
         tasks.append(asyncio.create_task(_maintenance_loop(settings.maintenance_interval_minutes * 60)))
     if settings.database_configured and settings.source_interval_minutes > 0:
         tasks.append(asyncio.create_task(_source_loop(settings.source_interval_minutes * 60)))
+    if settings.database_configured and settings.quality_interval_minutes > 0:
+        tasks.append(asyncio.create_task(_quality_loop(settings.quality_interval_minutes * 60)))
     if settings.database_configured and 0 <= settings.daily_report_hour <= 23:
         tasks.append(asyncio.create_task(_daily_report_loop(settings.daily_report_hour, settings.data_mode)))
     yield
@@ -93,10 +95,14 @@ def _check_sla() -> dict:
     from .services.sla import SlaRepo
 
     from .services.maintenance import send_emails
+    from .services.rules import RuleRepo
+    from .services.workflow import WorkflowRepo
 
     with get_pool().connection() as conn:
         done = SlaRepo(conn).run()
         conn.commit()  # release the incident row locks before talking to the mail server
+        done = {**done, "rules_applied": RuleRepo(conn).apply_due(), "workflow_escalated": WorkflowRepo(conn).escalate_due()}
+        conn.commit()
         return {**done, "emails": send_emails(conn)}
 
 
@@ -109,6 +115,25 @@ async def _sla_loop(every: float) -> None:
         except Exception as exc:  # keep checking even if one run fails
             log.exception("sla check failed")
             record_run("sla", False, f"{type(exc).__name__}: {exc}")
+        await asyncio.sleep(every)
+
+
+def _check_quality() -> dict:
+    from .services.quality import run_if_needed
+
+    with get_pool().connection() as conn:
+        return run_if_needed(conn)
+
+
+async def _quality_loop(every: float) -> None:
+    await asyncio.sleep(90)
+    while True:
+        try:
+            log.info("data quality checked: %s", await asyncio.to_thread(_check_quality))
+            record_run("quality", True)
+        except Exception as exc:  # keep checking even if one run fails
+            log.exception("data quality check failed")
+            record_run("quality", False, f"{type(exc).__name__}: {exc}")
         await asyncio.sleep(every)
 
 
@@ -179,7 +204,7 @@ def create_app() -> FastAPI:
     app.include_router(public.router)   # citizens: no sign-in, own checks and rate limits
     # Every data endpoint needs a signed-in user; write endpoints check the role's permissions as well.
     signed_in = [Depends(active_user)]
-    for module in (activity, registry, telemetry, quality, incidents, analytics, alerts, agents, reports, certificates, monitoring, maintenance, sla, complaints, hr):
+    for module in (activity, registry, telemetry, quality, incidents, analytics, alerts, agents, reports, certificates, monitoring, maintenance, sla, complaints, hr, platform):
         app.include_router(module.router, dependencies=signed_in)
     from .api import sources as source_api
     app.include_router(source_api.router, dependencies=signed_in)

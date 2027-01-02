@@ -196,7 +196,7 @@ def test_dashboard_endpoints_and_tenant_isolation(env):
     assert client.get("/api/v1/sla/summary", params={"days": 7}).json()["counts"]["breached"] >= 1
     assert any(e["item_ref"] == inc["ref"] for e in client.get("/api/v1/sla/escalations").json())
 
-    own = str(conn.execute("select id from wg.tenant limit 1").fetchone()["id"])
+    own = str(conn.execute("select id from wg.tenant order by created_at limit 1").fetchone()["id"])
     try:
         conn.execute("set role wg_tenant_app")
         conn.execute("select set_config('wg.tenant_id', %s, false)", (own,))

@@ -388,9 +388,9 @@ class MaintenanceRepo:
                 raise MaintenanceError(f"A record can hold {MAX_FILES} files")
             self.conn.execute(
                 "insert into wg.maintenance_file(record_id, filename, content_type, size_bytes, sha256, data,"
-                " uploaded_by) values (%s,%s,%s,%s,%s,%s,%s)",
+                " uploaded_by, scan_status) values (%s,%s,%s,%s,%s,%s,%s,%s)",
                 (record_id, file["filename"], file["content_type"], len(file["data"]), file["sha256"],
-                 file["data"], actor))
+                 file["data"], actor, file.get("scan_status")))
             self._audit(actor, "file added", record_id, {"file": file["filename"], "sha256": file["sha256"]})
 
     def file(self, file_id: str) -> dict | None:

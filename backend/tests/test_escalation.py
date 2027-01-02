@@ -297,7 +297,7 @@ def test_signed_in_tenant_role_can_use_it(env):
     """The API runs under wg_tenant_app: the grants and row-level security must allow the new writes."""
     as_user, device, conn = env
     inc = _new(as_user, device)
-    tenant = str(conn.execute("select id from wg.tenant limit 1").fetchone()["id"])
+    tenant = str(conn.execute("select id from wg.tenant order by created_at limit 1").fetchone()["id"])
     try:
         conn.execute("set role wg_tenant_app")
         conn.execute("select set_config('wg.tenant_id', %s, false)", (tenant,))

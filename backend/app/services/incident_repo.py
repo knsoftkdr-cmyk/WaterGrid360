@@ -273,9 +273,10 @@ class IncidentRepo:
                 " returning id", (cur["id"], actor, kind, description, url)).fetchone()
             if file:
                 self.conn.execute(
-                    "insert into wg.evidence_file(evidence_id, filename, content_type, size_bytes, sha256, data) "
-                    "values (%s, %s, %s, %s, %s, %s)",
-                    (ev["id"], file["filename"], file["content_type"], len(file["data"]), file["sha256"], file["data"]))
+                    "insert into wg.evidence_file(evidence_id, filename, content_type, size_bytes, sha256, scan_status, data) "
+                    "values (%s, %s, %s, %s, %s, %s, %s)",
+                    (ev["id"], file["filename"], file["content_type"], len(file["data"]), file["sha256"],
+                     file.get("scan_status"), file["data"]))
             self._event(cur["id"], actor, f"evidence ({kind})", cur["status"], cur["status"], description)
             self._audit(actor, "evidence", cur["id"], {"ref": cur["ref"], "kind": kind,
                                                        **({"file": file["filename"], "sha256": file["sha256"]} if file else {})})
@@ -283,7 +284,9 @@ class IncidentRepo:
 
     def evidence_file(self, evidence_id: int) -> dict | None:
         return self.conn.execute(
-            "select f.filename, f.content_type, f.data from wg.evidence_file f where f.evidence_id = %s",
+            "select f.filename, f.content_type, f.sha256, f.data from wg.evidence_file f "
+            "join wg.incident_evidence e on e.id = f.evidence_id join wg.incident i on i.id = e.incident_id "
+            "where f.evidence_id = %s",
             (evidence_id,)).fetchone()
 
     # ---- work orders: field tasks inside an incident ------------------------------------------------

@@ -21,7 +21,7 @@ from collections.abc import Callable
 from datetime import datetime, timedelta
 from pathlib import Path
 
-from .importer import _month_after, _record_evidence, _record_rejected, _refresh_latest, _schema_version
+from .importer import _month_after, _record_evidence, _record_rejected, _refresh_latest, _schema_version, latest_allowed
 from .mirrant_csv import IST, PARSER_VERSION, compress, parse_file
 from .quality import Q_OUT_OF_RANGE, Q_RATE_SPIKE
 from .sample_data import QUALITY_SAMPLE
@@ -76,7 +76,7 @@ def disagrees(old: list[tuple[datetime, float]], new: list[tuple[datetime, float
 
 
 def import_one(conn, path: Path, device: str, tag_code: str, day: str, dry_run: bool) -> dict:
-    parsed = parse_file(path)
+    parsed = parse_file(path, latest_allowed(conn))
     length = bucket_length(path.name)
     tag = conn.execute(
         "select t.id, t.num, t.kind, t.quantity, t.range_min, t.range_max from wg.tag t "
@@ -116,10 +116,11 @@ def import_one(conn, path: Path, device: str, tag_code: str, day: str, dry_run: 
                          (f"superseded by {SOURCE} {day}: readings did not match Mirrant for this tag", tag["id"]))
         _refresh_latest(conn, tag["id"], tag["num"])
         batch = conn.execute(
-            "insert into wg.import_batch(source, file_name, file_sha256, tag_id, rows_read, rows_loaded, rows_bad, first_ts, "
-            " last_ts, status, finished_at, evidence_id, parser_version, schema_version) "
-            "values (%s, %s, %s, %s, %s, %s, %s, %s, %s, 'done', now(), %s, %s, %s) returning id",
-            (SOURCE, path.name, parsed.sha256, tag["id"], parsed.rows_read, len(rows), parsed.rows_bad, first, last,
+            "insert into wg.import_batch(source, file_name, file_sha256, tag_id, rows_read, rows_loaded, rows_bad, rows_duplicate, "
+            " rows_conflict, first_ts, last_ts, status, finished_at, evidence_id, parser_version, schema_version) "
+            "values (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, 'done', now(), %s, %s, %s) returning id",
+            (SOURCE, path.name, parsed.sha256, tag["id"], parsed.rows_read, len(rows), parsed.rows_bad, parsed.duplicates,
+             parsed.conflicts, first, last,
              _record_evidence(conn, path, parsed), PARSER_VERSION, _schema_version(conn))).fetchone()["id"]
         _record_rejected(conn, batch, parsed)
     return res

@@ -1,4 +1,4 @@
-/** Task 069: affected area on an incident and on the Map, and the connections added to the Network page. */
+/** Task 069: affected area on an incident and on the Map. */
 import L from 'leaflet'
 import { useEffect, type RefObject } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
@@ -67,19 +67,5 @@ export function ImpactLayer({ map }: { map: RefObject<L.Map | null> }) {
       {data && <p>Pink rings and shapes are potentially affected.{unplaced > 0 && ` ${unplaced} affected place(s) have no map position; see the incident.`}</p>}
       <button type="button" className="underline" onClick={() => setParams({})}>Clear highlight</button>
     </div>
-  )
-}
-
-export function NetworkAdditions() {
-  const { data } = useLoad(topologyApi.overview)
-  const added = data?.links.filter((x) => !x.sources.includes('diagram')) ?? []
-  if (!data || (!added.length && !data.incomplete.length)) return null
-  return (
-    <Card title="Connections from pipeline mapping">
-      <ul className="space-y-1 text-[13px]">
-        {added.map((x) => <li key={x.from + x.to}>{x.from} → {x.to} <span className="text-slate-500">(verified pipeline {x.pipes.join(', ')})</span></li>)}
-        {data.incomplete.map((u) => <li key={u.code} className="text-amber-600">Not used yet: {unsureText(u)}</li>)}
-      </ul>
-    </Card>
   )
 }

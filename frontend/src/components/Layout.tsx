@@ -4,6 +4,7 @@ import {
   AlertOctagon, AlertTriangle, Factory, Waves, CalendarDays, ChevronDown, ChevronRight, ClipboardList, Clock, Cpu, Database, Home,
   LayoutDashboard, MapPin, Menu, Search, WifiOff,
   UsersRound, LogOut, KeyRound, BarChart3, Bell, Map as MapIcon, Network, FileText,
+  CheckSquare, Files, FolderOpen, ListTree, ClipboardPen,
 } from 'lucide-react'
 import { useEffect, useState, type FormEvent, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
@@ -28,7 +29,6 @@ const GROUPS: { title: string; items: Item[] }[] = [
       { to: '/twin', label: 'Digital twin', icon: <Network size={18} /> },
       { to: '/wtp', label: 'WTP', icon: <Factory size={18} /> },
       { to: '/ips', label: 'IPS', icon: <Waves size={18} /> },
-      { to: '/network', label: 'Network', icon: <Waves size={18} /> },
       { to: '/devices', label: 'Devices', icon: <Cpu size={18} />, badge: 'silent' },
       { to: '/map', label: 'Map', icon: <MapIcon size={18} /> },
       { to: '/sites', label: 'Sites', icon: <MapPin size={18} /> },
@@ -41,13 +41,15 @@ const GROUPS: { title: string; items: Item[] }[] = [
       { to: '/reports', label: 'Reports', icon: <FileText size={18} /> },
     ],
   },
-  { title: 'Data', items: [{ to: '/quality', label: 'Data quality', icon: <AlertTriangle size={18} />, badge: 'issues' }] },
+  { title: 'Data', items: [{ to: '/quality', label: 'Data quality', icon: <AlertTriangle size={18} />, badge: 'issues' }, { to: '/master-data', label: 'Villages & places', icon: <ListTree size={18} /> }, { to: '/documents', label: 'Documents', icon: <Files size={18} /> }, { to: '/evidence', label: 'Evidence files', icon: <FolderOpen size={18} /> }] },
   {
     title: 'Operations',
     items: [
       { to: '/alerts', label: 'Alerts', icon: <Bell size={18} />, badge: 'alerts' },
       { to: '/spares', label: 'Spare Parts', icon: <Package size={18} /> },
       { to: '/incidents', label: 'Incidents', icon: <ClipboardList size={18} /> },
+      { to: '/approvals', label: 'Approvals', icon: <CheckSquare size={18} /> },
+      { to: '/forms', label: 'Field forms', icon: <ClipboardPen size={18} /> },
     ],
   },
   { title: 'Admin', items: [{ to: '/users', label: 'Users & roles', icon: <UsersRound size={18} /> }, { to: '/employees', label: 'Employees', icon: <UsersRound size={18} /> }, { to: '/components', label: 'Components', icon: <UsersRound size={18} /> }, { to: '/norms', label: 'Staffing norms', icon: <UsersRound size={18} /> }, { to: '/activity', label: 'Activity log', icon: <ClipboardList size={18} /> }] },
@@ -58,7 +60,6 @@ const PAGE: Record<string, { title: string; icon: ReactNode }> = {
   twin: { title: 'Digital twin', icon: <Network size={16} /> },
   wtp: { title: 'Water treatment plant', icon: <Factory size={16} /> },
   ips: { title: 'Pumping stations', icon: <Waves size={16} /> },
-  network: { title: 'Pumping network', icon: <Waves size={16} /> },
   sites: { title: 'Sites', icon: <MapPin size={16} /> },
   devices: { title: 'Devices', icon: <Cpu size={16} /> },
   map: { title: 'Scheme map', icon: <MapIcon size={16} /> },
@@ -67,6 +68,11 @@ const PAGE: Record<string, { title: string; icon: ReactNode }> = {
   analytics: { title: 'Operations analytics', icon: <BarChart3 size={16} /> },
   reports: { title: 'Reports', icon: <FileText size={16} /> },
   quality: { title: 'Data quality', icon: <AlertTriangle size={16} /> },
+  approvals: { title: 'Approvals', icon: <CheckSquare size={16} /> },
+  forms: { title: 'Field forms', icon: <ClipboardPen size={16} /> },
+  'master-data': { title: 'Villages & places', icon: <ListTree size={16} /> },
+  evidence: { title: 'Evidence files', icon: <FolderOpen size={16} /> },
+  documents: { title: 'Documents', icon: <Files size={16} /> },
   users: { title: 'Users & roles', icon: <UsersRound size={16} /> },
   employees: { title: 'Employees', icon: <UsersRound size={16} /> },
   norms: { title: 'Staffing norms', icon: <UsersRound size={16} /> },

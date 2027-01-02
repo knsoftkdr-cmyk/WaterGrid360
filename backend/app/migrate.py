@@ -16,6 +16,7 @@ SHARED_NUMBERS = {
     "0047_shared_crew.sql", "0047_source_risk.sql", "0048_main_corridor.sql", "0048_seasonal_assessment.sql",
     "0049_rising_main.sql", "0049_source_automation.sql", "0050_distribution_corridor.sql",
     "0050_location_verification.sql", "0051_asset_share.sql", "0051_pipeline_network.sql",
+    "0100_evidence_security.sql", "0100_rsfp_inspections.sql", "0101_quality_continuous.sql", "0101_network_inspections.sql",
 }
 
 
@@ -42,6 +43,6 @@ def apply_migrations(database_url: str, directory: Path = MIGRATIONS_DIR) -> lis
                 continue
             with conn.transaction():
                 conn.execute(path.read_text(encoding="utf-8"))
-                conn.execute("insert into wg.schema_migrations(name) values (%s)", (path.name,))
+                conn.execute("insert into wg.schema_migrations(name) values (%s) on conflict do nothing", (path.name,))
             applied.append(path.name)
     return applied
